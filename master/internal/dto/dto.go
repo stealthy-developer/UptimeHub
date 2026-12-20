@@ -105,6 +105,40 @@ type AdminLoginResponse struct {
 	Token string `json:"token"`
 	Name  string `json:"name"`
 	Email string `json:"email"`
+	Role  string `json:"role"`
+}
+
+type AdminUserResponse struct {
+	ID        uuid.UUID `json:"id"`
+	Email     string    `json:"email"`
+	Name      string    `json:"name"`
+	Role      string    `json:"role"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type ChangePasswordRequest struct {
+	CurrentPassword string `json:"current_password" binding:"required"`
+	NewPassword     string `json:"new_password" binding:"required"`
+}
+
+type ChangePasswordResponse struct {
+	Message string `json:"message"`
+	// Token replaces the caller's token; other sessions are signed out
+	Token string `json:"token"`
+}
+
+type CreateUserRequest struct {
+	Email    string `json:"email" binding:"required,email"`
+	Name     string `json:"name"`
+	Role     string `json:"role" binding:"required,oneof=admin viewer"`
+	Password string `json:"password" binding:"required"`
+}
+
+type UpdateUserRequest struct {
+	Name *string `json:"name"`
+	Role *string `json:"role" binding:"omitempty,oneof=admin viewer"`
+	// Password sets a new password for the user and signs out their sessions
+	Password *string `json:"password"`
 }
 
 type CreateServiceRequest struct {

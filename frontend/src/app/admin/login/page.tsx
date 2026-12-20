@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { login } from '@/lib/api';
+import { login, apiErrorMessage } from '@/lib/api';
 import { Activity, Lock } from 'lucide-react';
 
 export default function LoginPage() {
@@ -23,10 +23,12 @@ export default function LoginPage() {
             localStorage.setItem('uptimehub_user', JSON.stringify({
                 name: res.data.name,
                 email: res.data.email,
+                role: res.data.role,
             }));
             router.push('/admin');
-        } catch {
-            setError('Invalid email or password');
+        } catch (err) {
+            const status = (err as { response?: { status?: number } })?.response?.status;
+            setError(status === 429 ? apiErrorMessage(err) : 'Invalid email or password');
         } finally {
             setLoading(false);
         }

@@ -89,10 +89,21 @@ export interface Service {
     agent?: Agent;
 }
 
+export type AdminRole = 'admin' | 'viewer';
+
 export interface LoginResponse {
     token: string;
     name: string;
     email: string;
+    role: AdminRole;
+}
+
+export interface AdminUser {
+    id: string;
+    email: string;
+    name: string;
+    role: AdminRole;
+    created_at: string;
 }
 
 export interface NotificationChannel {

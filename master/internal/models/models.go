@@ -126,6 +126,7 @@ type AdminUser struct {
 	PasswordHash string         `gorm:"size:255;not null" json:"-"`
 	Name         string         `gorm:"size:255" json:"name"`
 	Role         string         `gorm:"size:20;default:'admin'" json:"role"`
+	TokenVersion int            `gorm:"not null;default:0" json:"-"` // bumped to sign out all sessions
 	CreatedAt    time.Time      `json:"created_at"`
 	UpdatedAt    time.Time      `json:"updated_at"`
 	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
