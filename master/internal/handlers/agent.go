@@ -14,6 +14,7 @@ import (
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/security"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
@@ -45,7 +46,7 @@ func (h *AgentHandler) Register(c *gin.Context) {
 	enrollmentToken := authHeader[7:]
 
 	var group models.AgentGroup
-	if err := h.db.Where("token = ?", enrollmentToken).First(&group).Error; err != nil {
+	if err := h.db.Where("token = ?", security.HashToken(enrollmentToken)).First(&group).Error; err != nil {
 		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "Invalid enrollment token"})
 		return
 	}
@@ -63,7 +64,7 @@ func (h *AgentHandler) Register(c *gin.Context) {
 		agent = models.Agent{
 			Name:         req.Name,
 			AgentGroupID: &group.ID,
-			Token:        token,
+			Token:        security.HashToken(token),
 			Status:       services.AgentStatusActive,
 			Metadata:     models.JSON(req.Metadata),
 		}
@@ -73,7 +74,7 @@ func (h *AgentHandler) Register(c *gin.Context) {
 		}
 	} else {
 		// Update existing agent
-		agent.Token = token
+		agent.Token = security.HashToken(token)
 		agent.Metadata = models.JSON(req.Metadata)
 		agent.Status = services.AgentStatusActive
 		if err := h.db.Save(&agent).Error; err != nil {

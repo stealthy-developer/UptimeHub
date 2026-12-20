@@ -15,6 +15,7 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
 	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/security"
 )
 
 // AdminHandler handles admin-related API endpoints
@@ -96,7 +97,7 @@ func (h *AdminHandler) CreateAgentGroup(c *gin.Context) {
 
 	group := models.AgentGroup{
 		Name:  req.Name,
-		Token: token,
+		Token: security.HashToken(token), // only the digest is stored
 	}
 
 	if err := h.db.Create(&group).Error; err != nil {
@@ -107,7 +108,7 @@ func (h *AdminHandler) CreateAgentGroup(c *gin.Context) {
 	c.JSON(http.StatusCreated, dto.AgentGroupResponse{
 		ID:        group.ID,
 		Name:      group.Name,
-		Token:     group.Token, // Return token ONLY on creation
+		Token:     token, // plaintext is returned ONLY on creation
 		CreatedAt: group.CreatedAt,
 	})
 }

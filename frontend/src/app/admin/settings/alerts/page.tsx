@@ -74,6 +74,12 @@ export default function AlertsPage() {
             };
         }
 
+        // When editing, keep settings this form doesn't show (such as webhook
+        // headers). Hidden secrets come back masked and the server keeps them.
+        if (editingChannel && editingChannel.type === channelType) {
+            config = { ...editingChannel.config, ...config };
+        }
+
         const payload = {
             name,
             type: channelType,
@@ -176,6 +182,7 @@ export default function AlertsPage() {
                                 <div>
                                     <label className="block text-sm font-medium text-slate-300 mb-1">Password</label>
                                     <input name="password" type="password" className="input-field" placeholder="password" defaultValue={(editingChannel?.config as any)?.password} />
+                                    {editingChannel && <p className="text-xs text-slate-500 mt-1">The saved value is hidden. Leave it as is to keep it.</p>}
                                 </div>
                                 <div>
                                     <label className="block text-sm font-medium text-slate-300 mb-1">From Email</label>
@@ -194,6 +201,7 @@ export default function AlertsPage() {
                                 <div>
                                     <label className="block text-sm font-medium text-slate-300 mb-1">Webhook URL</label>
                                     <input name="webhook_url" className="input-field" placeholder="https://hooks.slack.com/services/..." defaultValue={(editingChannel?.config as any)?.webhook_url} required />
+                                    {editingChannel && <p className="text-xs text-slate-500 mt-1">The saved value is hidden. Leave it as is to keep it.</p>}
                                 </div>
                                 <div>
                                     <label className="block text-sm font-medium text-slate-300 mb-1">Channel (Optional)</label>
@@ -206,6 +214,7 @@ export default function AlertsPage() {
                             <div>
                                 <label className="block text-sm font-medium text-slate-300 mb-1">Target URL</label>
                                 <input name="url" className="input-field" placeholder="https://api.pagerduty.com/..." defaultValue={(editingChannel?.config as any)?.url} required />
+                                {editingChannel && <p className="text-xs text-slate-500 mt-1">The saved value is hidden. Leave it as is to keep it.</p>}
                             </div>
                         )}
 
