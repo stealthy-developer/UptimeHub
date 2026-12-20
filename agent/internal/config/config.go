@@ -37,6 +37,10 @@ type Config struct {
 	// Kubernetes
 	KubeNamespace string // empty = all namespaces
 	InCluster     bool
+
+	// HealthAddr is where /livez, /readyz and /metrics are served
+	// (empty turns them off)
+	HealthAddr string
 }
 
 // Load reads agent config from environment variables
@@ -57,6 +61,7 @@ func Load() *Config {
 		ResultBufferSize:   getEnvInt("RESULT_BUFFER_SIZE", 10000),
 		KubeNamespace:      getEnv("KUBE_NAMESPACE", ""),
 		InCluster:          getEnvBool("IN_CLUSTER", true),
+		HealthAddr:         getEnv("HEALTH_ADDR", ":8081"),
 	}
 }
 

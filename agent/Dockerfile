@@ -20,4 +20,7 @@ COPY --from=builder /agent /agent
 
 USER nonroot:nonroot
 
+# /livez, /readyz and /metrics (HEALTH_ADDR)
+EXPOSE 8081
+
 ENTRYPOINT ["/agent"]

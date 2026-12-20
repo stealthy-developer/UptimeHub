@@ -12,6 +12,7 @@ import (
 	"github.com/stealthy-developer/UptimeHub/agent/internal/checker"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/config"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/discovery"
+	"github.com/stealthy-developer/UptimeHub/agent/internal/health"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/heartbeat"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/reporter"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/scheduler"
@@ -33,6 +34,10 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	// Probes and metrics start first, so liveness works while registering
+	state := health.NewState()
+	health.Serve(ctx, cfg.HealthAddr, state)
+
 	rep := reporter.NewReporter(cfg.MasterURL, cfg.AgentToken)
 	auth := &authenticator{rep: rep, cfg: cfg}
 
@@ -45,6 +50,7 @@ func main() {
 			return
 		}
 	}
+	state.SetRegistered()
 
 	// Initialize Kubernetes discovery (optional — may fail outside K8s)
 	disc, err := discovery.NewDiscovery(cfg.InCluster, cfg.KubeNamespace)
@@ -56,6 +62,7 @@ func main() {
 
 	chk := checker.NewChecker(cfg.DefaultTimeout)
 	results := scheduler.NewBuffer(cfg.ResultBufferSize)
+	state.SetBufferLen(results.Len)
 	sched := scheduler.New(chk.Check, results, scheduler.Options{
 		DefaultInterval: cfg.DefaultInterval,
 		RecheckInterval: cfg.RecheckInterval,
@@ -69,8 +76,8 @@ func main() {
 	var wg sync.WaitGroup
 	wg.Add(3)
 	go func() { defer wg.Done(); sched.Run(ctx) }()
-	go func() { defer wg.Done(); runConfigSync(ctx, cfg, disc, rep, sched, auth) }()
-	go func() { defer wg.Done(); runReporter(ctx, cfg, rep, results, auth) }()
+	go func() { defer wg.Done(); runConfigSync(ctx, cfg, disc, rep, sched, auth, state) }()
+	go func() { defer wg.Done(); runReporter(ctx, cfg, rep, results, auth, state) }()
 
 	<-ctx.Done()
 	log.Println("🛑 Shutting down agent...")
@@ -91,7 +98,7 @@ func main() {
 // runConfigSync keeps the scheduler's targets in line with the master's
 // config, and reports discovered Kubernetes services first so they are part
 // of that config
-func runConfigSync(ctx context.Context, cfg *config.Config, disc *discovery.Discovery, rep *reporter.Reporter, sched *scheduler.Scheduler, auth *authenticator) {
+func runConfigSync(ctx context.Context, cfg *config.Config, disc *discovery.Discovery, rep *reporter.Reporter, sched *scheduler.Scheduler, auth *authenticator, state *health.State) {
 	synced := false
 	for {
 		syncDiscovery(ctx, disc, rep, auth)
@@ -100,6 +107,7 @@ func runConfigSync(ctx context.Context, cfg *config.Config, disc *discovery.Disc
 		switch {
 		case err == nil:
 			sched.SetTargets(targetsFrom(masterConfig))
+			state.ConfigSynced(len(masterConfig.Services))
 			synced = true
 			log.Printf("🔄 Config synced: %d services", len(masterConfig.Services))
 		case ctx.Err() != nil:
@@ -142,7 +150,7 @@ func targetsFrom(cfg *reporter.ConfigResponse) []checker.Target {
 // runReporter sends buffered results to the master every report interval.
 // When the master is unreachable the results stay in the buffer and the
 // agent waits longer between attempts, up to one minute.
-func runReporter(ctx context.Context, cfg *config.Config, rep *reporter.Reporter, results *scheduler.Buffer, auth *authenticator) {
+func runReporter(ctx context.Context, cfg *config.Config, rep *reporter.Reporter, results *scheduler.Buffer, auth *authenticator, state *health.State) {
 	wait := cfg.ReportInterval
 	for {
 		select {
@@ -151,7 +159,12 @@ func runReporter(ctx context.Context, cfg *config.Config, rep *reporter.Reporter
 		case <-time.After(wait):
 		}
 
-		if err := flush(ctx, rep, results); err != nil {
+		pending := results.Len()
+		err := flush(ctx, rep, results)
+		if pending > 0 && ctx.Err() == nil {
+			state.ReportResult(err, time.Now())
+		}
+		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
@@ -163,6 +176,7 @@ func runReporter(ctx context.Context, cfg *config.Config, rep *reporter.Reporter
 		}
 
 		if dropped := results.Dropped(); dropped > 0 {
+			state.AddDropped(uint64(dropped))
 			log.Printf("⚠️  Result buffer full: dropped %d oldest results", dropped)
 		}
 	}
