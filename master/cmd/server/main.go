@@ -116,9 +116,6 @@ func main() {
 		admin.GET("/maintenance", adminHandler.ListMaintenance)
 		admin.POST("/maintenance", adminHandler.CreateMaintenance)
 
-		// Config
-		admin.PUT("/config", adminHandler.UpdateConfig)
-
 		// ─── Alerts ─────────────────────────────────────────────────────
 		alertHandler := handlers.NewAlertHandler(db, notifierSvc)
 		alerts := admin.Group("/alerts")

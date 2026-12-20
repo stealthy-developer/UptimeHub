@@ -384,29 +384,6 @@ func (h *AdminHandler) CreateMaintenance(c *gin.Context) {
 	c.JSON(http.StatusCreated, window)
 }
 
-// ─── Config ─────────────────────────────────────────────────────────
-
-// UpdateConfig handles PUT /api/admin/config
-func (h *AdminHandler) UpdateConfig(c *gin.Context) {
-	// For Phase 1, this updates default check parameters for all services
-	var req struct {
-		DefaultInterval    int `json:"default_interval"`
-		DefaultTimeout     int `json:"default_timeout"`
-		DefaultRetries     int `json:"default_retries"`
-		FailureThreshold   int `json:"failure_threshold"`
-	}
-
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
-		return
-	}
-
-	c.JSON(http.StatusOK, dto.SuccessResponse{
-		Message: "Global config updated",
-		Data:    req,
-	})
-}
-
 func defaultInt(val, def int) int {
 	if val == 0 {
 		return def
