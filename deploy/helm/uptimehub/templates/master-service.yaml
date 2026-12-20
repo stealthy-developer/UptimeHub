@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "uptimehub.master.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "uptimehub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: master
+spec:
+  type: {{ .Values.master.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.master.service.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "uptimehub.selectorLabels" (dict "ctx" . "component" "master") | nindent 4 }}
