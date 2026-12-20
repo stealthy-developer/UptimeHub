@@ -149,7 +149,8 @@ func Serve(ctx context.Context, addr string, s *State) {
 	srv := &http.Server{Addr: addr, Handler: Handler(s), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		// ctx is already done here, so keep its values but not its cancellation.
+		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 	}()
