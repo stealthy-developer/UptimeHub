@@ -8,11 +8,11 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sneaky-developer/UptimeHub/agent/internal/checker"
-	"github.com/sneaky-developer/UptimeHub/agent/internal/config"
-	"github.com/sneaky-developer/UptimeHub/agent/internal/discovery"
-	"github.com/sneaky-developer/UptimeHub/agent/internal/heartbeat"
-	"github.com/sneaky-developer/UptimeHub/agent/internal/reporter"
+	"github.com/stealthy-developer/UptimeHub/agent/internal/checker"
+	"github.com/stealthy-developer/UptimeHub/agent/internal/config"
+	"github.com/stealthy-developer/UptimeHub/agent/internal/discovery"
+	"github.com/stealthy-developer/UptimeHub/agent/internal/heartbeat"
+	"github.com/stealthy-developer/UptimeHub/agent/internal/reporter"
 )
 
 func main() {

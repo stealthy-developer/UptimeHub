@@ -5,8 +5,8 @@ import (
 	"log"
 	"time"
 
-	"github.com/sneaky-developer/UptimeHub/master/internal/config"
-	"github.com/sneaky-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/config"
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sneaky-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
 type EmailConfig struct {

@@ -8,12 +8,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/sneaky-developer/UptimeHub/master/internal/config"
-	"github.com/sneaky-developer/UptimeHub/master/internal/database"
-	"github.com/sneaky-developer/UptimeHub/master/internal/handlers"
-	"github.com/sneaky-developer/UptimeHub/master/internal/middleware"
-	"github.com/sneaky-developer/UptimeHub/master/internal/notifier"
-	"github.com/sneaky-developer/UptimeHub/master/internal/services"
+	"github.com/stealthy-developer/UptimeHub/master/internal/config"
+	"github.com/stealthy-developer/UptimeHub/master/internal/database"
+	"github.com/stealthy-developer/UptimeHub/master/internal/handlers"
+	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
+	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
+	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
 func main() {

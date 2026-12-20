@@ -1,7 +1,7 @@
 # Default values for uptimehub-agent.
 
 image:
-  repository: ghcr.io/sneaky-developer/uptimehub-agent
+  repository: ghcr.io/stealthy-developer/uptimehub-agent
   tag: ""            # defaults to Chart appVersion
   pullPolicy: IfNotPresent
 

@@ -2,7 +2,7 @@
 
 A self-hosted **Kubernetes uptime monitoring system** with a public status page, admin dashboard, and alerting — think of it as a status page that lives inside your clusters.
 
-![CI](https://github.com/sneaky-developer/UptimeHub/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/stealthy-developer/UptimeHub/actions/workflows/ci.yml/badge.svg)
 ![Go](https://img.shields.io/badge/Go-1.22-00ADD8?logo=go)
 ![Next.js](https://img.shields.io/badge/Next.js-15-000000?logo=next.js)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?logo=postgresql)

@@ -3,7 +3,7 @@ package services
 import (
 	"testing"
 
-	"github.com/sneaky-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
 func checks(ups ...bool) []models.CheckResult {

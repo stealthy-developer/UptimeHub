@@ -4,9 +4,9 @@ description: UptimeHub worker agent — discovers and health-checks services in 
 type: application
 version: 0.1.0
 appVersion: "0.1.0"
-home: https://github.com/sneaky-developer/UptimeHub
+home: https://github.com/stealthy-developer/UptimeHub
 sources:
-  - https://github.com/sneaky-developer/UptimeHub
+  - https://github.com/stealthy-developer/UptimeHub
 keywords:
   - monitoring
   - uptime

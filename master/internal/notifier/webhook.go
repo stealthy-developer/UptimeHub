@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/sneaky-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
 type WebhookConfig struct {

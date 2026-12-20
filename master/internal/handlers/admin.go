@@ -12,9 +12,9 @@ import (
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
-	"github.com/sneaky-developer/UptimeHub/master/internal/dto"
-	"github.com/sneaky-developer/UptimeHub/master/internal/middleware"
-	"github.com/sneaky-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
+	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
 // AdminHandler handles admin-related API endpoints
