@@ -110,13 +110,13 @@ func (h *AgentHandler) Status(c *gin.Context) {
 		})
 	}
 
-	received, err := h.monitor.ProcessCheckResults(agentID, checkResults)
+	received, rejected, err := h.monitor.ProcessCheckResults(agentID, checkResults)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to process results"})
 		return
 	}
 
-	c.JSON(http.StatusOK, dto.AgentStatusResponse{Received: received})
+	c.JSON(http.StatusOK, dto.AgentStatusResponse{Received: received, Rejected: rejected})
 }
 
 // Config handles GET /api/agent/config

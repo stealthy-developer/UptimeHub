@@ -34,6 +34,9 @@ type AgentStatusRequest struct {
 
 type AgentStatusResponse struct {
 	Received int `json:"received"`
+	// Rejected counts results for services that are not assigned to the
+	// reporting agent; they are dropped.
+	Rejected int `json:"rejected,omitempty"`
 }
 
 type AgentConfigResponse struct {
@@ -138,8 +141,8 @@ type CreateIncidentRequest struct {
 }
 
 type UpdateIncidentRequest struct {
-	Status   string `json:"status" binding:"required,oneof=investigating identified monitoring resolved"`
-	Message  string `json:"message" binding:"required"`
+	Status  string `json:"status" binding:"required,oneof=investigating identified monitoring resolved"`
+	Message string `json:"message" binding:"required"`
 }
 
 type CreateMaintenanceRequest struct {
@@ -153,13 +156,42 @@ type CreateMaintenanceRequest struct {
 // ─── Public DTOs ────────────────────────────────────────────────────
 
 type PublicServiceStatus struct {
-	ID        uuid.UUID          `json:"id"`
-	Name      string             `json:"name"`
-	Type      string             `json:"type"`
-	Status    string             `json:"status"`
-	GroupName string             `json:"group_name"`
-	UptimePct float64            `json:"uptime_pct"`
-	History   []UptimeDayStatus  `json:"history,omitempty"`
+	ID        uuid.UUID         `json:"id"`
+	Name      string            `json:"name"`
+	Type      string            `json:"type"`
+	Status    string            `json:"status"`
+	GroupName string            `json:"group_name"`
+	UptimePct float64           `json:"uptime_pct"`
+	History   []UptimeDayStatus `json:"history,omitempty"`
+}
+
+// PublicIncident is the incident shape exposed on the public status page.
+// It deliberately leaves out internal details such as service URLs, agent
+// IDs and discovery keys.
+type PublicIncident struct {
+	ID          uuid.UUID              `json:"id"`
+	ServiceID   *uuid.UUID             `json:"service_id"`
+	Title       string                 `json:"title"`
+	Description string                 `json:"description"`
+	Status      string                 `json:"status"`
+	Severity    string                 `json:"severity"`
+	StartedAt   time.Time              `json:"started_at"`
+	ResolvedAt  *time.Time             `json:"resolved_at"`
+	Updates     []PublicIncidentUpdate `json:"updates"`
+	Service     *PublicServiceRef      `json:"service,omitempty"`
+}
+
+type PublicIncidentUpdate struct {
+	ID        uuid.UUID `json:"id"`
+	Status    string    `json:"status"`
+	Message   string    `json:"message"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type PublicServiceRef struct {
+	ID     uuid.UUID `json:"id"`
+	Name   string    `json:"name"`
+	Status string    `json:"status"`
 }
 
 type UptimeDayStatus struct {

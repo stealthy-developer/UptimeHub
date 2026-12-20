@@ -23,40 +23,80 @@ func NewMonitorService(db *gorm.DB, notifier *notifier.Service) *MonitorService 
 	return &MonitorService{db: db, notifier: notifier}
 }
 
-// ProcessCheckResults processes a batch of check results from an agent
-func (s *MonitorService) ProcessCheckResults(agentID uuid.UUID, results []models.CheckResult) (int, error) {
+// ProcessCheckResults stores a batch of check results from an agent and
+// updates the affected services. Results for services that are not assigned
+// to the reporting agent are dropped, so one cluster's agent cannot fake
+// outages (or recoveries) for services owned by another. It returns how many
+// results were accepted and how many were rejected.
+func (s *MonitorService) ProcessCheckResults(agentID uuid.UUID, results []models.CheckResult) (accepted, rejected int, err error) {
 	if len(results) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 
-	// Bulk insert check results
-	for i := range results {
-		results[i].AgentID = agentID
+	var owned []uuid.UUID
+	if err := s.db.Model(&models.Service{}).
+		Where("agent_id = ? AND id IN ?", agentID, uniqueServiceIDs(results)).
+		Pluck("id", &owned).Error; err != nil {
+		return 0, 0, fmt.Errorf("failed to look up agent services: %w", err)
 	}
 
-	if err := s.db.Create(&results).Error; err != nil {
-		return 0, fmt.Errorf("failed to insert check results: %w", err)
+	valid := filterOwnedResults(results, owned)
+	rejected = len(results) - len(valid)
+	if rejected > 0 {
+		log.Printf("⚠️  Dropped %d check results from agent %s for services it does not own", rejected, agentID)
+	}
+	if len(valid) == 0 {
+		return 0, rejected, nil
+	}
+
+	for i := range valid {
+		valid[i].AgentID = agentID
+	}
+
+	if err := s.db.Create(&valid).Error; err != nil {
+		return 0, rejected, fmt.Errorf("failed to insert check results: %w", err)
 	}
 
 	// Update each affected service's status once, sequentially in a single
 	// goroutine — concurrent updates for the same service can race and
 	// double-create incidents
-	seen := make(map[uuid.UUID]bool, len(results))
-	serviceIDs := make([]uuid.UUID, 0, len(results))
-	for _, result := range results {
-		if !seen[result.ServiceID] {
-			seen[result.ServiceID] = true
-			serviceIDs = append(serviceIDs, result.ServiceID)
-		}
-	}
-
+	serviceIDs := uniqueServiceIDs(valid)
 	go func() {
 		for _, id := range serviceIDs {
 			s.updateServiceStatus(id)
 		}
 	}()
 
-	return len(results), nil
+	return len(valid), rejected, nil
+}
+
+// uniqueServiceIDs returns the distinct service IDs in results, in order of
+// first appearance
+func uniqueServiceIDs(results []models.CheckResult) []uuid.UUID {
+	seen := make(map[uuid.UUID]bool, len(results))
+	ids := make([]uuid.UUID, 0, len(results))
+	for _, r := range results {
+		if !seen[r.ServiceID] {
+			seen[r.ServiceID] = true
+			ids = append(ids, r.ServiceID)
+		}
+	}
+	return ids
+}
+
+// filterOwnedResults keeps only the results whose service is in owned
+func filterOwnedResults(results []models.CheckResult, owned []uuid.UUID) []models.CheckResult {
+	allowed := make(map[uuid.UUID]bool, len(owned))
+	for _, id := range owned {
+		allowed[id] = true
+	}
+	kept := make([]models.CheckResult, 0, len(results))
+	for _, r := range results {
+		if allowed[r.ServiceID] {
+			kept = append(kept, r)
+		}
+	}
+	return kept
 }
 
 // updateServiceStatus recalculates a service's status based on recent checks
@@ -126,7 +166,7 @@ func (s *MonitorService) createAutoIncident(service *models.Service) {
 	incident := models.Incident{
 		ServiceID:   &service.ID,
 		Title:       fmt.Sprintf("%s is experiencing issues", service.Name),
-		Description: fmt.Sprintf("Automated incident: %s (%s) is not responding", service.Name, service.URL),
+		Description: AutoIncidentDescription(service.Name),
 		Status:      "investigating",
 		Severity:    "major",
 		StartedAt:   time.Now(),
@@ -153,6 +193,13 @@ func (s *MonitorService) createAutoIncident(service *models.Service) {
 
 	// Trigger Alert
 	go s.notifier.Notify(&incident)
+}
+
+// AutoIncidentDescription is the description used for automatically created
+// incidents. It intentionally leaves out the service URL, which is often a
+// cluster-internal address, because incidents are shown on the public page.
+func AutoIncidentDescription(serviceName string) string {
+	return fmt.Sprintf("Automated incident: %s is not responding", serviceName)
 }
 
 // resolveAutoIncidents resolves any open auto-incidents for a recovered service

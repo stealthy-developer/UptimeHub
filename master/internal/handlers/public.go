@@ -10,6 +10,7 @@ import (
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
 // PublicHandler handles public status page API endpoints (no auth required)
@@ -24,11 +25,11 @@ func NewPublicHandler(db *gorm.DB) *PublicHandler {
 
 // Status handles GET /api/status — returns current status of all public services
 func (h *PublicHandler) Status(c *gin.Context) {
-	var services []models.Service
-	h.db.Where("is_public = true").Order("group_name, name").Find(&services)
+	var svcs []models.Service
+	h.db.Where("is_public = true").Order("group_name, name").Find(&svcs)
 
-	result := make([]dto.PublicServiceStatus, 0, len(services))
-	for _, svc := range services {
+	result := make([]dto.PublicServiceStatus, 0, len(svcs))
+	for _, svc := range svcs {
 		// Calculate overall uptime from daily aggregations (last 90 days)
 		var avgUptime float64
 		h.db.Model(&models.UptimeAggregation{}).
@@ -79,18 +80,71 @@ func (h *PublicHandler) ServiceHistory(c *gin.Context) {
 	})
 }
 
-// Incidents handles GET /api/incidents — returns recent public incidents
+// Incidents handles GET /api/incidents — returns recent incidents for public
+// services, plus incidents not tied to any service. Incidents of private
+// services are left out, and internal details (URLs, agent IDs, discovery
+// keys) are never returned.
 func (h *PublicHandler) Incidents(c *gin.Context) {
+	publicServices := h.db.Model(&models.Service{}).Select("id").Where("is_public = true")
+
 	var incidents []models.Incident
-	h.db.Preload("Updates", func(db *gorm.DB) *gorm.DB {
+	if err := h.db.Preload("Updates", func(db *gorm.DB) *gorm.DB {
 		return db.Order("created_at ASC")
 	}).Preload("Service").
 		Where("started_at > ?", time.Now().AddDate(0, 0, -90)).
+		Where("service_id IS NULL OR service_id IN (?)", publicServices).
 		Order("started_at DESC").
 		Limit(50).
-		Find(&incidents)
+		Find(&incidents).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load incidents"})
+		return
+	}
 
-	c.JSON(http.StatusOK, incidents)
+	result := make([]dto.PublicIncident, 0, len(incidents))
+	for _, inc := range incidents {
+		result = append(result, toPublicIncident(inc))
+	}
+
+	c.JSON(http.StatusOK, result)
+}
+
+// toPublicIncident converts an incident to its public representation
+func toPublicIncident(inc models.Incident) dto.PublicIncident {
+	out := dto.PublicIncident{
+		ID:          inc.ID,
+		ServiceID:   inc.ServiceID,
+		Title:       inc.Title,
+		Description: inc.Description,
+		Status:      inc.Status,
+		Severity:    inc.Severity,
+		StartedAt:   inc.StartedAt,
+		ResolvedAt:  inc.ResolvedAt,
+		Updates:     make([]dto.PublicIncidentUpdate, 0, len(inc.Updates)),
+	}
+
+	if inc.Service != nil {
+		out.Service = &dto.PublicServiceRef{
+			ID:     inc.Service.ID,
+			Name:   inc.Service.Name,
+			Status: inc.Service.Status,
+		}
+		// Older automatic incidents embedded the service URL in their
+		// description; always show the URL-free wording publicly
+		if !inc.IsManual {
+			out.Description = services.AutoIncidentDescription(inc.Service.Name)
+		}
+	}
+
+	for _, u := range inc.Updates {
+		out.Updates = append(out.Updates, dto.PublicIncidentUpdate{
+			ID:        u.ID,
+			Status:    u.Status,
+			Message:   u.Message,
+			CreatedAt: u.CreatedAt,
+		})
+	}
+
+	return out
 }
 
 // Maintenance handles GET /api/maintenance — returns upcoming and active maintenance

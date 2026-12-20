@@ -3,6 +3,8 @@ package services
 import (
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
@@ -39,5 +41,44 @@ func TestComputeStatus(t *testing.T) {
 				t.Errorf("computeStatus(%v, %d) = %q, want %q", tt.checks, tt.threshold, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestFilterOwnedResults(t *testing.T) {
+	own1, own2, other := uuid.New(), uuid.New(), uuid.New()
+	results := []models.CheckResult{
+		{ServiceID: own1, IsUp: true},
+		{ServiceID: other, IsUp: false},
+		{ServiceID: own2, IsUp: true},
+		{ServiceID: own1, IsUp: false},
+	}
+
+	kept := filterOwnedResults(results, []uuid.UUID{own1, own2})
+	if len(kept) != 3 {
+		t.Fatalf("kept %d results, want 3", len(kept))
+	}
+	for _, r := range kept {
+		if r.ServiceID == other {
+			t.Errorf("result for a service the agent does not own was kept")
+		}
+	}
+
+	if got := filterOwnedResults(results, nil); len(got) != 0 {
+		t.Errorf("with no owned services kept %d results, want 0", len(got))
+	}
+}
+
+func TestUniqueServiceIDs(t *testing.T) {
+	a, b := uuid.New(), uuid.New()
+	ids := uniqueServiceIDs([]models.CheckResult{{ServiceID: a}, {ServiceID: b}, {ServiceID: a}})
+	if len(ids) != 2 || ids[0] != a || ids[1] != b {
+		t.Errorf("uniqueServiceIDs = %v, want [%v %v]", ids, a, b)
+	}
+}
+
+func TestAutoIncidentDescriptionHasNoURL(t *testing.T) {
+	got := AutoIncidentDescription("payments")
+	if got != "Automated incident: payments is not responding" {
+		t.Errorf("AutoIncidentDescription = %q", got)
 	}
 }
