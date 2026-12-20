@@ -1,5 +1,5 @@
 # ─── Build Stage ─────────────────────────────────────────────────────
-FROM golang:1.22-bookworm AS builder
+FROM golang:1.27 AS builder
 
 WORKDIR /app
 

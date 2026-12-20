@@ -1,4 +1,4 @@
-.PHONY: help dev dev-down master-run master-test agent-test frontend-dev db-up db-down lint
+.PHONY: help dev dev-down dev-logs db-up db-down master-run master-test master-lint master-build agent-run agent-test agent-lint agent-build frontend-dev frontend-build frontend-typecheck lint vulncheck docker-master docker-agent docker-frontend
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -56,8 +56,16 @@ frontend-dev: ## Run frontend dev server
 frontend-build: ## Build frontend for production
 	cd frontend && npm run build
 
-frontend-test: ## Run frontend tests
-	cd frontend && npm test
+frontend-typecheck: ## Type-check the frontend
+	cd frontend && npm run typecheck
+
+# ─── Checks ──────────────────────────────────────────────────────────
+
+lint: master-lint agent-lint ## Lint both Go modules (needs golangci-lint v2)
+
+vulncheck: ## Scan Go modules for known vulnerabilities (needs govulncheck)
+	cd master && govulncheck ./...
+	cd agent && govulncheck ./...
 
 # ─── Docker ──────────────────────────────────────────────────────────
 

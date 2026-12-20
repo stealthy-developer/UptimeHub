@@ -5,46 +5,78 @@ on:
     branches: [main]
     tags: ["v*"]
   pull_request:
-    branches: [main]
 
 permissions:
   contents: read
 
-jobs:
-  master:
-    name: Master (build + test)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: master
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.22"
-          cache-dependency-path: master/go.sum
-      - run: go build ./...
-      - run: go vet ./...
-      - run: go test ./... -cover
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-  agent:
-    name: Agent (build + test)
+env:
+  # Keep this on a Go release that still gets security fixes.
+  # https://go.dev/doc/devel/release#policy
+  GO_VERSION: "1.27"
+  # Must be a release built with GO_VERSION or newer (v2.13+ for Go 1.27).
+  GOLANGCI_LINT_VERSION: "v2.16"
+
+jobs:
+  go:
+    name: Go ${{ matrix.module }} (build + test)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [master, agent]
     defaults:
       run:
-        working-directory: agent
+        working-directory: ${{ matrix.module }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
-          cache-dependency-path: agent/go.sum
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: ${{ matrix.module }}/go.sum
       - run: go build ./...
       - run: go vet ./...
-      - run: go test ./... -cover
+      - run: go test ./... -race -cover
+
+  lint:
+    name: Go ${{ matrix.module }} (golangci-lint)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [master, agent]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          working-directory: ${{ matrix.module }}
+          # Existing code predates the linter: only fail on issues a change introduces.
+          only-new-issues: true
+
+  vulncheck:
+    name: Go ${{ matrix.module }} (govulncheck)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [master, agent]
+    steps:
+      - uses: golang/govulncheck-action@v1
+        with:
+          go-version-input: ${{ env.GO_VERSION }}
+          work-dir: ${{ matrix.module }}
+          go-package: ./...
 
   frontend:
-    name: Frontend (build)
+    name: Frontend (typecheck + build + audit)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -53,11 +85,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
+      - run: npm run typecheck
       - run: npm run build
+      - name: npm audit (production dependencies)
+        run: npm audit --omit=dev --audit-level=high
 
   helm:
     name: Helm chart (lint)
@@ -71,11 +106,9 @@ jobs:
             --set master.enrollmentToken=ci-lint-token
 
   docker:
-    name: Docker images (${{ matrix.component }})
+    name: Docker image (${{ matrix.component }})
     runs-on: ubuntu-latest
-    needs: [master, agent, frontend]
-    # Publish images only on pushes to main or version tags
-    if: github.event_name == 'push'
+    needs: [go, frontend]
     permissions:
       contents: read
       packages: write
@@ -86,6 +119,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
+        # Pull requests only check that the image builds; nothing is published.
+        if: github.event_name == 'push'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -96,12 +131,13 @@ jobs:
           images: ghcr.io/${{ github.repository_owner }}/uptimehub-${{ matrix.component }}
           tags: |
             type=ref,event=branch
+            type=ref,event=pr
             type=semver,pattern={{version}}
             type=raw,value=latest,enable={{is_default_branch}}
       - uses: docker/build-push-action@v6
         with:
           context: ./${{ matrix.component }}
-          push: true
+          push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.component }}

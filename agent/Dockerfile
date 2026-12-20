@@ -1,9 +1,8 @@
 # ─── Build Stage ─────────────────────────────────────────────────────
-FROM golang:1.22-bookworm AS builder
+FROM golang:1.27 AS builder
 
 WORKDIR /app
 
-# git is already in bookworm
 COPY go.mod go.sum ./
 RUN go mod download
 

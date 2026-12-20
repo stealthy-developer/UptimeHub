@@ -1,0 +1,36 @@
+# Keeps dependencies and CI actions up to date with weekly pull requests.
+# Minor and patch updates are grouped per ecosystem to keep the PR count low.
+version: 2
+updates:
+  - package-ecosystem: gomod
+    directories: ["/master", "/agent"]
+    schedule:
+      interval: weekly
+    groups:
+      go-minor-patch:
+        update-types: ["minor", "patch"]
+    labels: ["dependencies", "go"]
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    groups:
+      npm-minor-patch:
+        update-types: ["minor", "patch"]
+    labels: ["dependencies", "frontend"]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    labels: ["dependencies", "ci"]
+
+  - package-ecosystem: docker
+    directories: ["/master", "/agent", "/frontend"]
+    schedule:
+      interval: weekly
+    labels: ["dependencies", "docker"]
