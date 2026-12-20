@@ -4,7 +4,7 @@ Thanks for your interest in contributing! This document covers the basics.
 
 ## Development setup
 
-Prerequisites: Docker, Go 1.22+, Node.js 20+.
+Prerequisites: Docker, Go 1.22+ (CI builds with a supported Go release, currently 1.27), Node.js 22+. Optional: golangci-lint v2 and govulncheck for `make lint` and `make vulncheck`.
 
 ```bash
 # Start everything
@@ -28,8 +28,11 @@ make agent-test
 cd master && go vet ./...
 cd agent && go vet ./...
 
+make lint             # golangci-lint (CI only fails on new issues)
+make vulncheck        # govulncheck
+
 # Frontend
-cd frontend && npm run build
+cd frontend && npm run typecheck && npm run build
 
 # Helm chart (if you touched it)
 helm lint deploy/helm/uptimehub-agent \
