@@ -65,7 +65,8 @@ func (s *Service) sendSlack(channel models.NotificationChannel, incident *models
 		return err
 	}
 
-	resp, err := http.Post(cfg.WebhookURL, "application/json", bytes.NewBuffer(payloadBytes))
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Post(cfg.WebhookURL, "application/json", bytes.NewBuffer(payloadBytes))
 	if err != nil {
 		return err
 	}

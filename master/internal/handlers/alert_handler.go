@@ -110,17 +110,6 @@ func (h *AlertHandler) TestChannel(c *gin.Context) {
 		StartedAt:   time.Now(),
 	}
 
-	// We abuse the notifier internal methods here?
-	// The notifier doesn't expose `SendToChannel`.
-	// Ideally `notifier` should expose a usage method.
-	// But `SendToChannel` is private.
-	// I'll update `notifier/notifier.go` to export `SendToChannel`?
-	// Or just create a temporary workaround:
-	// Use a new method `TestChannel(channel, incident)` in notifier.
-	
-	// I'll come back to this. For now returning "Not Implemented" or just skipping logic?
-	// I should update notifier to allow testing specific channel.
-	
 	err := h.notifier.TestChannel(channel, &dummyIncident)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Test failed", Message: err.Error()})

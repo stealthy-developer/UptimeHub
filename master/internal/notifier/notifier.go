@@ -6,8 +6,9 @@ import (
 	"log"
 	"time"
 
-	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"gorm.io/gorm"
+
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
 // Service manages notification channels and sends alerts
@@ -20,14 +21,10 @@ func NewService(db *gorm.DB) *Service {
 	return &Service{db: db}
 }
 
-// Notify sends alerts for a given incident to all enabled channels
+// Notify sends alerts for a given incident to all enabled channels and
+// records each attempt in the alert log
 func (s *Service) Notify(incident *models.Incident) {
-	var channels []models.NotificationChannel
-	if err := s.db.Where("enabled = ?", true).Find(&channels).Error; err != nil {
-		log.Printf("Failed to fetch notification channels: %v", err)
-		return
-	}
-
+	channels := s.enabledChannels()
 	if len(channels) == 0 {
 		return
 	}
@@ -39,19 +36,18 @@ func (s *Service) Notify(incident *models.Incident) {
 	}
 }
 
-func (s *Service) sendToChannel(channel models.NotificationChannel, incident *models.Incident) {
-	var err error
-	
-	switch channel.Type {
-	case "email":
-		err = s.sendEmail(channel, incident)
-	case "slack":
-		err = s.sendSlack(channel, incident)
-	case "webhook":
-		err = s.sendWebhook(channel, incident)
-	default:
-		err = fmt.Errorf("unknown channel type: %s", channel.Type)
+func (s *Service) enabledChannels() []models.NotificationChannel {
+	var channels []models.NotificationChannel
+	if err := s.db.Where("enabled = ?", true).Find(&channels).Error; err != nil {
+		log.Printf("Failed to fetch notification channels: %v", err)
+		return nil
 	}
+	return channels
+}
+
+// sendToChannel delivers an incident alert and records the attempt
+func (s *Service) sendToChannel(channel models.NotificationChannel, incident *models.Incident) {
+	err := s.deliver(channel, incident)
 
 	status := "sent"
 	errorMsg := ""
@@ -63,7 +59,6 @@ func (s *Service) sendToChannel(channel models.NotificationChannel, incident *mo
 		log.Printf("✅ Alert sent to %s", channel.Name)
 	}
 
-	// Log the attempt
 	alertLog := models.AlertLog{
 		ChannelID:  channel.ID,
 		IncidentID: incident.ID,
@@ -71,21 +66,13 @@ func (s *Service) sendToChannel(channel models.NotificationChannel, incident *mo
 		Error:      errorMsg,
 		CreatedAt:  time.Now(),
 	}
-	s.db.Create(&alertLog)
+	if err := s.db.Create(&alertLog).Error; err != nil {
+		log.Printf("Failed to record alert log: %v", err)
+	}
 }
 
-// TestChannel sends a test alert to a specific channel
-func (s *Service) TestChannel(channel models.NotificationChannel, incident *models.Incident) error {
-	// Attempt to send
-	s.sendToChannel(channel, incident)
-	// sendToChannel handles logging, but doesn't return error directly (it swallows it)
-	// I should refactor sendToChannel to return error?
-	// Or just check the log.
-	
-	// Let's refactor sendToChannel.
-	// Oh wait, sendToChannel is async in Notify but sync here?
-	// I'll refactor sendToChannel to return error and log inside a wrapper.
-	
+// deliver sends one alert to one channel
+func (s *Service) deliver(channel models.NotificationChannel, incident *models.Incident) error {
 	switch channel.Type {
 	case "email":
 		return s.sendEmail(channel, incident)
@@ -98,7 +85,13 @@ func (s *Service) TestChannel(channel models.NotificationChannel, incident *mode
 	}
 }
 
-// Helper to parse config
+// TestChannel sends one test alert to a channel and returns the result. Test
+// alerts are not written to the alert log.
+func (s *Service) TestChannel(channel models.NotificationChannel, incident *models.Incident) error {
+	return s.deliver(channel, incident)
+}
+
+// parseConfig decodes a channel's JSON config into target
 func parseConfig(config models.JSON, target interface{}) error {
 	bytes, err := json.Marshal(config)
 	if err != nil {
