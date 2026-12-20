@@ -3,7 +3,6 @@ package models
 import (
 	"database/sql/driver"
 	"encoding/json"
-	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -24,9 +23,9 @@ func (j *JSON) Scan(value interface{}) error {
 		*j = JSON{}
 		return nil
 	}
-	bytes, ok := value.([]byte)
-	if !ok {
-		return errors.New("type assertion to []byte failed")
+	bytes, err := scanBytes(value)
+	if err != nil {
+		return err
 	}
 	return json.Unmarshal(bytes, j)
 }
@@ -54,9 +53,9 @@ func (a *UUIDArray) Scan(value interface{}) error {
 		*a = UUIDArray{}
 		return nil
 	}
-	bytes, ok := value.([]byte)
-	if !ok {
-		return errors.New("type assertion to []byte failed")
+	bytes, err := scanBytes(value)
+	if err != nil {
+		return err
 	}
 
 	str := string(bytes)
@@ -98,4 +97,18 @@ func splitPGArray(s string) []string {
 		parts = append(parts, current)
 	}
 	return parts
+}
+
+// scanBytes accepts the forms PostgreSQL drivers return text-like values in:
+// []byte, or string (pgx returns string for jsonb and arrays in some paths,
+// for example values read back with RETURNING after an insert).
+func scanBytes(value interface{}) ([]byte, error) {
+	switch v := value.(type) {
+	case []byte:
+		return v, nil
+	case string:
+		return []byte(v), nil
+	default:
+		return nil, fmt.Errorf("unsupported type %T", value)
+	}
 }
