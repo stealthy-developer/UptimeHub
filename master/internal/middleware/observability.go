@@ -89,14 +89,14 @@ func AccessLog(m *HTTPMetrics) gin.HandlerFunc {
 			level = slog.LevelDebug
 		}
 		slog.Log(c.Request.Context(), level, "request",
-			"request_id", c.GetString("request_id"),
+			"request_id", logSafe(c.GetString("request_id")),
 			"method", method,
-			"route", route,
+			"route", logSafe(route),
 			"path", logSafe(c.Request.URL.Path),
 			"status", status,
 			"duration_ms", float64(elapsed.Microseconds())/1000,
 			"bytes", c.Writer.Size(),
-			"client_ip", c.ClientIP(),
+			"client_ip", logSafe(c.ClientIP()),
 		)
 	}
 }
@@ -115,8 +115,11 @@ func knownMethod(m string) string {
 // maxLoggedPathLen caps how much of a client-supplied path goes in a log line.
 const maxLoggedPathLen = 512
 
-// logSafe removes line breaks from client-supplied text and caps its length,
-// so it can't fake extra log lines with a plain-text log handler.
+// logSafe removes line breaks from text that came from a request and caps its
+// length, so it can't fake extra log lines with a plain-text log handler. The
+// request ID and client IP are already validated, and the route is the matched
+// pattern, but they go through it too so every request-derived field is treated
+// the same way.
 func logSafe(s string) string {
 	s = strings.ReplaceAll(s, "\n", "")
 	s = strings.ReplaceAll(s, "\r", "")
