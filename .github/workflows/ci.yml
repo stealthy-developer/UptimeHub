@@ -17,7 +17,8 @@ env:
   # Keep this on a Go release that still gets security fixes.
   # https://go.dev/doc/devel/release#policy
   GO_VERSION: "1.27"
-  GOLANGCI_LINT_VERSION: "v2.5"
+  # Must be a release built with GO_VERSION or newer (v2.13+ for Go 1.27).
+  GOLANGCI_LINT_VERSION: "v2.16"
 
 jobs:
   go:
