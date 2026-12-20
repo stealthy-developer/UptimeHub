@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -166,5 +167,57 @@ func TestCheckAll(t *testing.T) {
 		if !r.IsUp {
 			t.Errorf("service %s expected up: %s", r.ServiceID, r.ErrorMessage)
 		}
+	}
+}
+
+func TestCheckDoesNotRetryAfterTimeout(t *testing.T) {
+	var attempts int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&attempts, 1)
+		time.Sleep(300 * time.Millisecond)
+	}))
+	defer srv.Close()
+
+	c := NewChecker(5 * time.Second)
+	start := time.Now()
+	result := c.Check(context.Background(), Target{
+		ServiceID: "svc-1",
+		Type:      "http",
+		URL:       srv.URL,
+		Timeout:   50 * time.Millisecond,
+		Retries:   3,
+	})
+
+	if result.IsUp {
+		t.Fatal("expected down on timeout")
+	}
+	if got := atomic.LoadInt32(&attempts); got != 1 {
+		t.Errorf("attempts = %d, want 1 (no retry after a timeout)", got)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("check took %s, want well under a second", elapsed)
+	}
+}
+
+func TestCheckRetriesFastFailures(t *testing.T) {
+	old := retryPause
+	retryPause = 10 * time.Millisecond
+	defer func() { retryPause = old }()
+
+	var attempts int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&attempts, 1)
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer srv.Close()
+
+	c := NewChecker(5 * time.Second)
+	result := c.Check(context.Background(), Target{ServiceID: "svc-1", Type: "http", URL: srv.URL, Retries: 3})
+
+	if result.IsUp {
+		t.Fatal("expected down")
+	}
+	if got := atomic.LoadInt32(&attempts); got != 3 {
+		t.Errorf("attempts = %d, want 3", got)
 	}
 }

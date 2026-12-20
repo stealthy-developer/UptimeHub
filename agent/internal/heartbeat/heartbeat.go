@@ -2,8 +2,8 @@ package heartbeat
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -12,29 +12,37 @@ import (
 
 // Heartbeat manages periodic heartbeats to the Master server
 type Heartbeat struct {
-	client    *http.Client
-	masterURL string
-	token     string
-	interval  time.Duration
-	stopCh    chan struct{}
+	client         *http.Client
+	masterURL      string
+	token          func() string
+	onUnauthorized func()
+	interval       time.Duration
+	stopCh         chan struct{}
+	done           chan struct{}
 }
 
-// NewHeartbeat creates a new Heartbeat manager
-func NewHeartbeat(masterURL, token string, interval time.Duration) *Heartbeat {
+// NewHeartbeat creates a new Heartbeat manager. token returns the current
+// agent token. onUnauthorized, if not nil, is called when the master rejects
+// the token so the agent can register again.
+func NewHeartbeat(masterURL string, token func() string, interval time.Duration, onUnauthorized func()) *Heartbeat {
 	return &Heartbeat{
 		client: &http.Client{
 			Timeout: 10 * time.Second,
 		},
-		masterURL: masterURL,
-		token:     token,
-		interval:  interval,
-		stopCh:    make(chan struct{}),
+		masterURL:      masterURL,
+		token:          token,
+		onUnauthorized: onUnauthorized,
+		interval:       interval,
+		stopCh:         make(chan struct{}),
+		done:           make(chan struct{}),
 	}
 }
 
 // Start begins sending periodic heartbeats
 func (h *Heartbeat) Start() {
 	go func() {
+		defer close(h.done)
+
 		// Send initial heartbeat
 		h.send()
 
@@ -55,9 +63,10 @@ func (h *Heartbeat) Start() {
 	log.Printf("💓 Heartbeat started (every %s)", h.interval)
 }
 
-// Stop stops the heartbeat loop
+// Stop stops the heartbeat loop and waits for it to exit
 func (h *Heartbeat) Stop() {
 	close(h.stopCh)
+	<-h.done
 }
 
 func (h *Heartbeat) send() {
@@ -73,14 +82,25 @@ func (h *Heartbeat) send() {
 		return
 	}
 
-	req, err := http.NewRequest(http.MethodPost, h.masterURL+"/api/agent/heartbeat", bytes.NewReader(data))
+	// Abort an in-flight heartbeat when the agent shuts down
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-h.stopCh:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.masterURL+"/api/agent/heartbeat", bytes.NewReader(data))
 	if err != nil {
 		log.Printf("Error creating heartbeat request: %v", err)
 		return
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+h.token)
+	req.Header.Set("Authorization", "Bearer "+h.token())
 
 	resp, err := h.client.Do(req)
 	if err != nil {
@@ -89,49 +109,19 @@ func (h *Heartbeat) send() {
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode == http.StatusUnauthorized {
+		log.Println("⚠️  Heartbeat rejected: agent token is no longer valid")
+		if h.onUnauthorized != nil {
+			h.onUnauthorized()
+		}
+		return
+	}
+
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 		log.Printf("⚠️  Heartbeat rejected (status %d): %s", resp.StatusCode, string(body))
 		return
 	}
 
 	log.Println("💓 Heartbeat sent")
-}
-
-// SendWithRetry sends a heartbeat with retry logic for resilience
-func (h *Heartbeat) SendWithRetry(maxRetries int) error {
-	for attempt := 0; attempt < maxRetries; attempt++ {
-		payload := map[string]interface{}{
-			"metadata": map[string]interface{}{
-				"timestamp": time.Now().UTC().Format(time.RFC3339),
-				"attempt":   attempt + 1,
-			},
-		}
-
-		data, _ := json.Marshal(payload)
-		req, err := http.NewRequest(http.MethodPost, h.masterURL+"/api/agent/heartbeat", bytes.NewReader(data))
-		if err != nil {
-			continue
-		}
-
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+h.token)
-
-		resp, err := h.client.Do(req)
-		if err != nil {
-			backoff := time.Duration(1<<uint(attempt)) * time.Second
-			log.Printf("⚠️  Heartbeat attempt %d failed, retrying in %s: %v", attempt+1, backoff, err)
-			time.Sleep(backoff)
-			continue
-		}
-		resp.Body.Close()
-
-		if resp.StatusCode == http.StatusOK {
-			return nil
-		}
-
-		return fmt.Errorf("heartbeat rejected with status %d", resp.StatusCode)
-	}
-
-	return fmt.Errorf("heartbeat failed after %d retries", maxRetries)
 }

@@ -3,6 +3,7 @@ package checker
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -20,6 +21,9 @@ type CheckResult struct {
 	IsUp         bool
 	ErrorMessage string
 	CheckedAt    time.Time
+
+	// timedOut is set when the attempt failed because the timeout ran out
+	timedOut bool
 }
 
 // Target represents an endpoint to be health-checked
@@ -27,10 +31,16 @@ type Target struct {
 	ServiceID        string
 	Type             string
 	URL              string
+	Interval         time.Duration
 	Timeout          time.Duration
 	Retries          int
 	FailureThreshold int
 }
+
+// retryPause is the pause between attempts of one check. It is short on
+// purpose: retries only filter out brief blips, while the master's failure
+// threshold decides when a service is down.
+var retryPause = time.Second
 
 // Checker performs HTTP health checks
 type Checker struct {
@@ -80,35 +90,42 @@ func (c *Checker) CheckAll(ctx context.Context, targets []Target) []CheckResult 
 	return results
 }
 
-// checkWithRetries performs a health check with retries
+// Check runs one health check for a target, with retries
+func (c *Checker) Check(ctx context.Context, target Target) CheckResult {
+	return c.checkWithRetries(ctx, target)
+}
+
+// checkWithRetries performs a health check with up to target.Retries
+// attempts. A failed attempt is retried after a short pause, except when it
+// timed out: waiting the full timeout again would only delay the result.
 func (c *Checker) checkWithRetries(ctx context.Context, target Target) CheckResult {
-	retries := target.Retries
-	if retries < 1 {
-		retries = 1
+	attempts := target.Retries
+	if attempts < 1 {
+		attempts = 1
 	}
 
 	var lastResult CheckResult
 
-	for attempt := 0; attempt < retries; attempt++ {
+	for attempt := 0; attempt < attempts; attempt++ {
 		lastResult = c.check(ctx, target)
 
-		if lastResult.IsUp {
-			return lastResult
+		if lastResult.IsUp || lastResult.timedOut {
+			break
 		}
 
-		if attempt < retries-1 {
-			// Wait before retry (exponential backoff: 1s, 2s, 4s...)
-			backoff := time.Duration(1<<uint(attempt)) * time.Second
+		if attempt < attempts-1 {
 			select {
 			case <-ctx.Done():
 				lastResult.ErrorMessage = "context cancelled"
 				return lastResult
-			case <-time.After(backoff):
+			case <-time.After(retryPause):
 			}
 		}
 	}
 
-	log.Printf("❌ Health check failed after %d retries: %s — %s", retries, target.URL, lastResult.ErrorMessage)
+	if !lastResult.IsUp {
+		log.Printf("❌ Health check failed: %s — %s", target.URL, lastResult.ErrorMessage)
+	}
 	return lastResult
 }
 
@@ -134,22 +151,23 @@ func (c *Checker) checkTCP(ctx context.Context, target Target) CheckResult {
 	}
 
 	start := time.Now()
-	
+
 	// Create a dialer with timeout
 	dialer := net.Dialer{Timeout: timeout}
-	
+
 	// DialContext allows the connection attempt to be cancelled via context
 	conn, err := dialer.DialContext(ctx, "tcp", target.URL)
 	elapsed := time.Since(start)
-	
+
 	result.ResponseTime = int(elapsed.Milliseconds())
 
 	if err != nil {
 		result.IsUp = false
 		result.ErrorMessage = fmt.Sprintf("TCP connection failed: %v", err)
+		result.timedOut = isTimeout(err)
 		return result
 	}
-	
+
 	defer conn.Close()
 	result.IsUp = true
 	result.StatusCode = 200 // Mock status code for TCP success
@@ -193,6 +211,7 @@ func (c *Checker) checkHTTP(ctx context.Context, target Target) CheckResult {
 	if err != nil {
 		result.IsUp = false
 		result.ErrorMessage = fmt.Sprintf("request failed: %v", err)
+		result.timedOut = isTimeout(err)
 		return result
 	}
 	defer resp.Body.Close()
@@ -205,4 +224,10 @@ func (c *Checker) checkHTTP(ctx context.Context, target Target) CheckResult {
 	}
 
 	return result
+}
+
+// isTimeout reports whether err is a network timeout
+func isTimeout(err error) bool {
+	var netErr net.Error
+	return errors.As(err, &netErr) && netErr.Timeout()
 }

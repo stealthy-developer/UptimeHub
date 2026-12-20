@@ -2,9 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
-	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -13,152 +14,204 @@ import (
 	"github.com/stealthy-developer/UptimeHub/agent/internal/discovery"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/heartbeat"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/reporter"
+	"github.com/stealthy-developer/UptimeHub/agent/internal/scheduler"
 )
+
+// maxBatch is the most check results sent to the master in one request
+const maxBatch = 500
 
 func main() {
 	log.Println("🚀 UptimeHub Agent starting...")
 
-	// Load configuration
 	cfg := config.Load()
-
-	// Initialize reporter (Master communication)
-	rep := reporter.NewReporter(cfg.MasterURL, cfg.AgentToken)
 
 	// Enforce strict enrollment token policy
 	if cfg.EnrollmentToken == "" {
 		log.Fatalf("❌ FATAL: ENROLLMENT_TOKEN environment variable is missing. The agent cannot register without an authorized group token.")
 	}
 
-	// Register with Master if no token provided
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	rep := reporter.NewReporter(cfg.MasterURL, cfg.AgentToken)
+	auth := &authenticator{rep: rep, cfg: cfg}
+
+	// Register with Master if no token provided. Keep trying while the master
+	// is unreachable instead of crashing.
 	if cfg.AgentToken == "" {
 		log.Println("📝 No agent token found, registering with Master...")
-
-		result, err := registerWithRetry(rep, cfg, 5)
-		if err != nil {
-			log.Fatalf("❌ Failed to register with Master: %v", err)
+		if err := auth.registerUntilDone(ctx); err != nil {
+			log.Printf("🛑 Stopped before registering: %v", err)
+			return
 		}
-
-		cfg.AgentToken = result.Token
-		rep.SetToken(result.Token)
-		log.Printf("✅ Registered as agent %s", result.AgentID)
 	}
 
 	// Initialize Kubernetes discovery (optional — may fail outside K8s)
-	var disc *discovery.Discovery
 	disc, err := discovery.NewDiscovery(cfg.InCluster, cfg.KubeNamespace)
 	if err != nil {
 		log.Printf("⚠️  Kubernetes discovery unavailable: %v", err)
 		log.Println("   Agent will only monitor services configured in Master")
+		disc = nil
 	}
 
-	// Initialize health checker
 	chk := checker.NewChecker(cfg.DefaultTimeout)
+	results := scheduler.NewBuffer(cfg.ResultBufferSize)
+	sched := scheduler.New(chk.Check, results, scheduler.Options{
+		DefaultInterval: cfg.DefaultInterval,
+		RecheckInterval: cfg.RecheckInterval,
+	})
 
-	// Start heartbeat
-	hb := heartbeat.NewHeartbeat(cfg.MasterURL, cfg.AgentToken, cfg.HeartbeatInterval)
+	hb := heartbeat.NewHeartbeat(cfg.MasterURL, rep.Token, cfg.HeartbeatInterval, func() {
+		auth.reregister(ctx)
+	})
 	hb.Start()
 
-	// Setup context for graceful shutdown
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() { defer wg.Done(); sched.Run(ctx) }()
+	go func() { defer wg.Done(); runConfigSync(ctx, cfg, disc, rep, sched, auth) }()
+	go func() { defer wg.Done(); runReporter(ctx, cfg, rep, results, auth) }()
 
-	// Main monitoring loop
-	go runMonitoringLoop(ctx, cfg, disc, chk, rep)
-
-	// Wait for shutdown signal
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
-
+	<-ctx.Done()
 	log.Println("🛑 Shutting down agent...")
-	cancel()
+
 	hb.Stop()
-	time.Sleep(time.Second) // Allow goroutines to finish
+	wg.Wait()
+
+	// Send what is left in the buffer before exiting
+	flushCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := flush(flushCtx, rep, results); err != nil {
+		log.Printf("⚠️  Could not send %d remaining results: %v", results.Len(), err)
+	}
+
 	log.Println("✅ Agent stopped")
 }
 
-func runMonitoringLoop(ctx context.Context, cfg *config.Config, disc *discovery.Discovery, chk *checker.Checker, rep *reporter.Reporter) {
-	// Discover and report K8s services first so they are part of the initial config
-	syncDiscovery(ctx, disc, rep)
-
-	// Fetch initial config from Master
-	masterConfig, err := rep.FetchConfig()
-	if err != nil {
-		log.Printf("⚠️  Failed to fetch initial config from Master: %v", err)
-	}
-
-	configSyncTicker := time.NewTicker(cfg.ConfigSyncInterval)
-	defer configSyncTicker.Stop()
-
-	checkTicker := time.NewTicker(cfg.DefaultInterval)
-	defer checkTicker.Stop()
-
+// runConfigSync keeps the scheduler's targets in line with the master's
+// config, and reports discovered Kubernetes services first so they are part
+// of that config
+func runConfigSync(ctx context.Context, cfg *config.Config, disc *discovery.Discovery, rep *reporter.Reporter, sched *scheduler.Scheduler, auth *authenticator) {
+	synced := false
 	for {
+		syncDiscovery(ctx, disc, rep, auth)
+
+		masterConfig, err := rep.FetchConfig(ctx)
+		switch {
+		case err == nil:
+			sched.SetTargets(targetsFrom(masterConfig))
+			synced = true
+			log.Printf("🔄 Config synced: %d services", len(masterConfig.Services))
+		case ctx.Err() != nil:
+			return
+		default:
+			log.Printf("⚠️  Config sync failed: %v", err)
+			auth.handle(ctx, err)
+		}
+
+		// Until the first config arrives, retry quickly so checks start soon
+		wait := cfg.ConfigSyncInterval
+		if !synced && wait > 5*time.Second {
+			wait = 5 * time.Second
+		}
 		select {
 		case <-ctx.Done():
 			return
-
-		case <-configSyncTicker.C:
-			// Re-discover K8s services and sync them to Master first, so the
-			// config fetched below already includes newly discovered services
-			syncDiscovery(ctx, disc, rep)
-
-			// Resync config from Master
-			newConfig, err := rep.FetchConfig()
-			if err != nil {
-				log.Printf("⚠️  Config sync failed: %v", err)
-			} else {
-				masterConfig = newConfig
-				log.Printf("🔄 Config synced: %d services", len(masterConfig.Services))
-			}
-
-		case <-checkTicker.C:
-			// Build targets from Master config
-			var targets []checker.Target
-
-			if masterConfig != nil {
-				for _, svc := range masterConfig.Services {
-					targets = append(targets, checker.Target{
-						ServiceID: svc.ID,
-						Type:      svc.Type,
-						URL:       svc.URL,
-						Timeout:   time.Duration(svc.Timeout) * time.Second,
-						Retries:   svc.Retries,
-					})
-				}
-			}
-
-			if len(targets) == 0 {
-				continue
-			}
-
-			// Run health checks
-			results := chk.CheckAll(ctx, targets)
-
-			// Convert to reporter format and send
-			var payloads []reporter.CheckResultPayload
-			for _, r := range results {
-				payloads = append(payloads, reporter.CheckResultPayload{
-					ServiceID:    r.ServiceID,
-					URL:          r.URL,
-					StatusCode:   r.StatusCode,
-					ResponseTime: r.ResponseTime,
-					IsUp:         r.IsUp,
-					ErrorMessage: r.ErrorMessage,
-					CheckedAt:    r.CheckedAt,
-				})
-			}
-
-			if err := rep.ReportResults(payloads); err != nil {
-				log.Printf("⚠️  Failed to report results: %v", err)
-			}
+		case <-time.After(wait):
 		}
 	}
 }
 
+// targetsFrom converts the master's service config into check targets
+func targetsFrom(cfg *reporter.ConfigResponse) []checker.Target {
+	targets := make([]checker.Target, 0, len(cfg.Services))
+	for _, svc := range cfg.Services {
+		targets = append(targets, checker.Target{
+			ServiceID:        svc.ID,
+			Type:             svc.Type,
+			URL:              svc.URL,
+			Interval:         time.Duration(svc.CheckInterval) * time.Second,
+			Timeout:          time.Duration(svc.Timeout) * time.Second,
+			Retries:          svc.Retries,
+			FailureThreshold: svc.FailureThreshold,
+		})
+	}
+	return targets
+}
+
+// runReporter sends buffered results to the master every report interval.
+// When the master is unreachable the results stay in the buffer and the
+// agent waits longer between attempts, up to one minute.
+func runReporter(ctx context.Context, cfg *config.Config, rep *reporter.Reporter, results *scheduler.Buffer, auth *authenticator) {
+	wait := cfg.ReportInterval
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+
+		if err := flush(ctx, rep, results); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			log.Printf("⚠️  Failed to report results (%d buffered): %v", results.Len(), err)
+			auth.handle(ctx, err)
+			wait = nextBackoff(wait, cfg.ReportInterval, time.Minute)
+		} else {
+			wait = cfg.ReportInterval
+		}
+
+		if dropped := results.Dropped(); dropped > 0 {
+			log.Printf("⚠️  Result buffer full: dropped %d oldest results", dropped)
+		}
+	}
+}
+
+// nextBackoff doubles the wait after a failure, capped at max
+func nextBackoff(current, base, max time.Duration) time.Duration {
+	if current < base {
+		current = base
+	}
+	next := current * 2
+	if next > max {
+		next = max
+	}
+	return next
+}
+
+// flush sends all buffered results in batches. On failure the unsent batch
+// goes back to the front of the buffer.
+func flush(ctx context.Context, rep *reporter.Reporter, results *scheduler.Buffer) error {
+	for results.Len() > 0 {
+		batch := results.Take(maxBatch)
+		if err := rep.ReportResults(ctx, toPayloads(batch)); err != nil {
+			results.Requeue(batch)
+			return err
+		}
+	}
+	return nil
+}
+
+func toPayloads(results []checker.CheckResult) []reporter.CheckResultPayload {
+	payloads := make([]reporter.CheckResultPayload, 0, len(results))
+	for _, r := range results {
+		payloads = append(payloads, reporter.CheckResultPayload{
+			ServiceID:    r.ServiceID,
+			URL:          r.URL,
+			StatusCode:   r.StatusCode,
+			ResponseTime: r.ResponseTime,
+			IsUp:         r.IsUp,
+			ErrorMessage: r.ErrorMessage,
+			CheckedAt:    r.CheckedAt,
+		})
+	}
+	return payloads
+}
+
 // syncDiscovery discovers K8s services and reports them to the Master so they
 // become monitored services assigned to this agent.
-func syncDiscovery(ctx context.Context, disc *discovery.Discovery, rep *reporter.Reporter) {
+func syncDiscovery(ctx context.Context, disc *discovery.Discovery, rep *reporter.Reporter, auth *authenticator) {
 	if disc == nil {
 		return
 	}
@@ -179,27 +232,76 @@ func syncDiscovery(ctx context.Context, disc *discovery.Discovery, rep *reporter
 		})
 	}
 
-	if err := rep.ReportDiscovered(payloads, complete); err != nil {
+	if err := rep.ReportDiscovered(ctx, payloads, complete); err != nil {
 		log.Printf("⚠️  Failed to report discovered services: %v", err)
+		auth.handle(ctx, err)
 	}
 }
 
-func registerWithRetry(rep *reporter.Reporter, cfg *config.Config, maxRetries int) (*reporter.RegisterResponse, error) {
-	var lastErr error
+// authenticator (re-)registers the agent with the master using the
+// enrollment token, for example after the master rejected the agent token
+type authenticator struct {
+	rep *reporter.Reporter
+	cfg *config.Config
 
-	for attempt := 0; attempt < maxRetries; attempt++ {
-		result, err := rep.Register(cfg.AgentName, cfg.EnrollmentToken, map[string]interface{}{
-			"version": "1.0.0",
-		})
-		if err == nil {
-			return result, nil
-		}
+	mu          sync.Mutex
+	lastAttempt time.Time
+}
 
-		lastErr = err
-		backoff := time.Duration(1<<uint(attempt)) * time.Second
-		log.Printf("⚠️  Registration attempt %d failed, retrying in %s: %v", attempt+1, backoff, err)
-		time.Sleep(backoff)
+// minReregisterGap stops several failing calls from registering at once
+const minReregisterGap = 10 * time.Second
+
+// handle re-registers when err says the agent token was rejected
+func (a *authenticator) handle(ctx context.Context, err error) {
+	if errors.Is(err, reporter.ErrUnauthorized) {
+		a.reregister(ctx)
 	}
+}
 
-	return nil, lastErr
+// reregister registers again, at most once every minReregisterGap
+func (a *authenticator) reregister(ctx context.Context) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if time.Since(a.lastAttempt) < minReregisterGap {
+		return
+	}
+	a.lastAttempt = time.Now()
+
+	log.Println("🔑 Agent token rejected by master, registering again...")
+	if err := a.registerOnce(ctx); err != nil {
+		log.Printf("⚠️  Re-registration failed: %v", err)
+	}
+}
+
+func (a *authenticator) registerOnce(ctx context.Context) error {
+	result, err := a.rep.Register(ctx, a.cfg.AgentName, a.cfg.EnrollmentToken, map[string]interface{}{
+		"version": "1.0.0",
+	})
+	if err != nil {
+		return err
+	}
+	a.rep.SetToken(result.Token)
+	log.Printf("✅ Registered as agent %s", result.AgentID)
+	return nil
+}
+
+// registerUntilDone retries registration with backoff (up to one minute
+// between attempts) until it succeeds or ctx is cancelled
+func (a *authenticator) registerUntilDone(ctx context.Context) error {
+	wait := time.Second
+	for {
+		err := a.registerOnce(ctx)
+		if err == nil {
+			return nil
+		}
+		log.Printf("⚠️  Registration failed, retrying in %s: %v", wait, err)
+
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+		wait = nextBackoff(wait, time.Second, time.Minute)
+	}
 }

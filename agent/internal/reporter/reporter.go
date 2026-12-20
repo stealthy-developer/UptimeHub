@@ -2,19 +2,29 @@ package reporter
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"sync"
 	"time"
 )
+
+// ErrUnauthorized is returned when the master rejects the agent token, for
+// example because the agent was deleted or the master's database was reset.
+// The agent should register again.
+var ErrUnauthorized = errors.New("master rejected the agent token")
 
 // Reporter sends health check results to the Master server
 type Reporter struct {
 	client    *http.Client
 	masterURL string
-	token     string
+
+	mu    sync.RWMutex
+	token string
 }
 
 // NewReporter creates a new Reporter
@@ -30,7 +40,26 @@ func NewReporter(masterURL, token string) *Reporter {
 
 // SetToken updates the authentication token
 func (r *Reporter) SetToken(token string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.token = token
+}
+
+// Token returns the current authentication token
+func (r *Reporter) Token() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.token
+}
+
+// statusError turns a non-success response into an error, mapping 401 to
+// ErrUnauthorized
+func statusError(resp *http.Response) error {
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf("%w (status 401): %s", ErrUnauthorized, string(body))
+	}
+	return fmt.Errorf("master returned status %d: %s", resp.StatusCode, string(body))
 }
 
 // CheckResultPayload matches the Master's expected format
@@ -50,7 +79,7 @@ type StatusRequest struct {
 }
 
 // ReportResults sends a batch of check results to the Master
-func (r *Reporter) ReportResults(results []CheckResultPayload) error {
+func (r *Reporter) ReportResults(ctx context.Context, results []CheckResultPayload) error {
 	body := StatusRequest{Results: results}
 
 	data, err := json.Marshal(body)
@@ -58,13 +87,13 @@ func (r *Reporter) ReportResults(results []CheckResultPayload) error {
 		return fmt.Errorf("failed to marshal results: %w", err)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, r.masterURL+"/api/agent/status", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.masterURL+"/api/agent/status", bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+r.token)
+	req.Header.Set("Authorization", "Bearer "+r.Token())
 
 	resp, err := r.client.Do(req)
 	if err != nil {
@@ -73,8 +102,7 @@ func (r *Reporter) ReportResults(results []CheckResultPayload) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("master returned status %d: %s", resp.StatusCode, string(body))
+		return statusError(resp)
 	}
 
 	log.Printf("📤 Reported %d check results to master", len(results))
@@ -98,7 +126,7 @@ type DiscoveryRequest struct {
 // ReportDiscovered sends the current set of discovered services to the Master.
 // complete indicates the list covers all sources, allowing the Master to prune
 // services that no longer exist in the cluster.
-func (r *Reporter) ReportDiscovered(services []DiscoveredServicePayload, complete bool) error {
+func (r *Reporter) ReportDiscovered(ctx context.Context, services []DiscoveredServicePayload, complete bool) error {
 	body := DiscoveryRequest{Complete: complete, Services: services}
 
 	data, err := json.Marshal(body)
@@ -106,13 +134,13 @@ func (r *Reporter) ReportDiscovered(services []DiscoveredServicePayload, complet
 		return fmt.Errorf("failed to marshal discovered services: %w", err)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, r.masterURL+"/api/agent/discovery", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.masterURL+"/api/agent/discovery", bytes.NewReader(data))
 	if err != nil {
 		return fmt.Errorf("failed to create request: %w", err)
 	}
 
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+r.token)
+	req.Header.Set("Authorization", "Bearer "+r.Token())
 
 	resp, err := r.client.Do(req)
 	if err != nil {
@@ -121,8 +149,7 @@ func (r *Reporter) ReportDiscovered(services []DiscoveredServicePayload, complet
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("master returned status %d: %s", resp.StatusCode, string(respBody))
+		return statusError(resp)
 	}
 
 	log.Printf("📡 Synced %d discovered services with master", len(services))
@@ -142,7 +169,7 @@ type RegisterResponse struct {
 }
 
 // Register registers the agent with the Master and returns the session token
-func (r *Reporter) Register(name, enrollmentToken string, metadata map[string]interface{}) (*RegisterResponse, error) {
+func (r *Reporter) Register(ctx context.Context, name, enrollmentToken string, metadata map[string]interface{}) (*RegisterResponse, error) {
 	body := RegisterRequest{
 		Name:     name,
 		Metadata: metadata,
@@ -153,7 +180,7 @@ func (r *Reporter) Register(name, enrollmentToken string, metadata map[string]in
 		return nil, fmt.Errorf("failed to marshal registration: %w", err)
 	}
 
-	req, err := http.NewRequest(http.MethodPost, r.masterURL+"/api/agent/register", bytes.NewReader(data))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.masterURL+"/api/agent/register", bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
@@ -202,13 +229,13 @@ type ConfigResponse struct {
 }
 
 // FetchConfig retrieves the current config from the Master
-func (r *Reporter) FetchConfig() (*ConfigResponse, error) {
-	req, err := http.NewRequest(http.MethodGet, r.masterURL+"/api/agent/config", nil)
+func (r *Reporter) FetchConfig(ctx context.Context) (*ConfigResponse, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.masterURL+"/api/agent/config", nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}
 
-	req.Header.Set("Authorization", "Bearer "+r.token)
+	req.Header.Set("Authorization", "Bearer "+r.Token())
 
 	resp, err := r.client.Do(req)
 	if err != nil {
@@ -217,7 +244,7 @@ func (r *Reporter) FetchConfig() (*ConfigResponse, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("master returned status %d", resp.StatusCode)
+		return nil, statusError(resp)
 	}
 
 	var config ConfigResponse
