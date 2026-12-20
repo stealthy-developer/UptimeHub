@@ -29,11 +29,15 @@ agent:
   defaultTimeout: 10
   heartbeatInterval: 60
   configSyncInterval: 60
+  # How soon a failing service is checked again
+  recheckInterval: 10
+  # How often check results are sent to the master
+  reportInterval: 5
 
 # Extra environment variables for the agent container
 extraEnv: []
-#  - name: DEFAULT_RETRIES
-#    value: "3"
+#  - name: RESULT_BUFFER_SIZE   # results kept while the master is unreachable
+#    value: "10000"
 
 # ─── RBAC ───────────────────────────────────────────────────────────
 serviceAccount:
