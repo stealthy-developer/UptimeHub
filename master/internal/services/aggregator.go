@@ -1,13 +1,15 @@
 package services
 
 import (
+	"context"
 	"log"
 	"math"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
 
-	"github.com/sneaky-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
 // AggregatorService computes hourly/daily uptime aggregations and prunes
@@ -15,6 +17,7 @@ import (
 type AggregatorService struct {
 	db            *gorm.DB
 	retentionDays int
+	wg            sync.WaitGroup
 }
 
 // NewAggregatorService creates a new AggregatorService. retentionDays controls
@@ -26,46 +29,40 @@ func NewAggregatorService(db *gorm.DB, retentionDays int) *AggregatorService {
 	return &AggregatorService{db: db, retentionDays: retentionDays}
 }
 
-// Start begins the periodic aggregation workers
-func (s *AggregatorService) Start() {
-	go s.runHourlyAggregation()
-	go s.runDailyAggregation()
-	go s.runRetention()
+// Start begins the periodic aggregation workers. They stop when ctx is
+// cancelled; Wait blocks until they have finished their current run.
+func (s *AggregatorService) Start(ctx context.Context) {
+	// Hourly stats every hour; today's daily stats hourly too, so a new
+	// install doesn't show an empty status page until midnight
+	s.every(ctx, time.Hour, func() { s.aggregate("hourly", time.Hour) })
+	s.every(ctx, time.Hour, func() { s.aggregate("daily", 24*time.Hour) })
+	// Prune raw check results past the retention window once a day
+	s.every(ctx, 24*time.Hour, s.pruneCheckResults)
 	log.Println("📊 Aggregation workers started")
 }
 
-func (s *AggregatorService) runHourlyAggregation() {
-	// Run immediately, then every hour
-	s.aggregate("hourly", time.Hour)
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
-
-	for range ticker.C {
-		s.aggregate("hourly", time.Hour)
-	}
+// Wait blocks until all workers have stopped
+func (s *AggregatorService) Wait() {
+	s.wg.Wait()
 }
 
-func (s *AggregatorService) runDailyAggregation() {
-	// Run immediately, then hourly so today's partial stats stay fresh —
-	// without this a new install shows an empty status page until midnight
-	s.aggregate("daily", 24*time.Hour)
-	ticker := time.NewTicker(time.Hour)
-	defer ticker.Stop()
-
-	for range ticker.C {
-		s.aggregate("daily", 24*time.Hour)
-	}
-}
-
-// runRetention prunes raw check results past the retention window once a day
-func (s *AggregatorService) runRetention() {
-	s.pruneCheckResults()
-	ticker := time.NewTicker(24 * time.Hour)
-	defer ticker.Stop()
-
-	for range ticker.C {
-		s.pruneCheckResults()
-	}
+// every runs fn now and then every interval until ctx is cancelled
+func (s *AggregatorService) every(ctx context.Context, interval time.Duration, fn func()) {
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		fn()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				fn()
+			}
+		}
+	}()
 }
 
 func (s *AggregatorService) pruneCheckResults() {

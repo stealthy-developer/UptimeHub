@@ -7,8 +7,50 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/sneaky-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
+
+// WebhookPayload is the JSON body sent to webhook channels. It carries the
+// incident and the service's name and status, without internal details such
+// as agent IDs or discovery keys.
+type WebhookPayload struct {
+	ID          string          `json:"id"`
+	Title       string          `json:"title"`
+	Description string          `json:"description"`
+	Status      string          `json:"status"`
+	Severity    string          `json:"severity"`
+	StartedAt   time.Time       `json:"started_at"`
+	ResolvedAt  *time.Time      `json:"resolved_at"`
+	Service     *WebhookService `json:"service,omitempty"`
+}
+
+type WebhookService struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Status string `json:"status"`
+	Group  string `json:"group,omitempty"`
+}
+
+func newWebhookPayload(incident *models.Incident) WebhookPayload {
+	p := WebhookPayload{
+		ID:          incident.ID.String(),
+		Title:       incident.Title,
+		Description: incident.Description,
+		Status:      incident.Status,
+		Severity:    incident.Severity,
+		StartedAt:   incident.StartedAt,
+		ResolvedAt:  incident.ResolvedAt,
+	}
+	if incident.Service != nil {
+		p.Service = &WebhookService{
+			ID:     incident.Service.ID.String(),
+			Name:   incident.Service.Name,
+			Status: incident.Service.Status,
+			Group:  incident.Service.GroupName,
+		}
+	}
+	return p
+}
 
 type WebhookConfig struct {
 	URL     string            `json:"url"`
@@ -26,7 +68,7 @@ func (s *Service) sendWebhook(channel models.NotificationChannel, incident *mode
 	}
 
 	// Send the incident as JSON payload
-	payloadBytes, err := json.Marshal(incident)
+	payloadBytes, err := json.Marshal(newWebhookPayload(incident))
 	if err != nil {
 		return err
 	}

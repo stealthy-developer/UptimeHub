@@ -1,4 +1,4 @@
-module github.com/sneaky-developer/UptimeHub/master
+module github.com/stealthy-developer/UptimeHub/master
 
 go 1.22
 

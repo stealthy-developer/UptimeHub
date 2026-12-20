@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 )
 
 // Config holds all application configuration
@@ -23,32 +24,37 @@ type Config struct {
 
 	// CheckRetentionDays is how long raw check results are kept
 	CheckRetentionDays int
+
+	// AgentOfflineAfter is how long an agent may go without a heartbeat
+	// before it is marked offline and its services are set to "unknown"
+	AgentOfflineAfter time.Duration
 }
 
 // Load reads configuration from environment variables
 func Load() *Config {
 	return &Config{
-		AppEnv:      getEnv("APP_ENV", "development"),
-		AppPort:     getEnv("APP_PORT", "8080"),
-		DBHost:      getEnv("DB_HOST", "localhost"),
-		DBPort:      getEnv("DB_PORT", "5432"),
-		DBUser:      getEnv("DB_USER", "uptimehub"),
-		DBPassword:  getEnv("DB_PASSWORD", "uptimehub_secret"),
-		DBName:      getEnv("DB_NAME", "uptimehub"),
-		DBSSLMode:   getEnv("DB_SSLMODE", "disable"),
+		AppEnv:        getEnv("APP_ENV", "development"),
+		AppPort:       getEnv("APP_PORT", "8080"),
+		DBHost:        getEnv("DB_HOST", "localhost"),
+		DBPort:        getEnv("DB_PORT", "5432"),
+		DBUser:        getEnv("DB_USER", "uptimehub"),
+		DBPassword:    getEnv("DB_PASSWORD", "uptimehub_secret"),
+		DBName:        getEnv("DB_NAME", "uptimehub"),
+		DBSSLMode:     getEnv("DB_SSLMODE", "disable"),
 		JWTSecret:     getEnv("JWT_SECRET", "change-me-in-production"),
 		CORSOrigins:   getEnv("CORS_ORIGINS", "http://localhost:3000"),
 		AdminEmail:    getEnv("ADMIN_EMAIL", "admin@uptimehub.local"),
 		AdminPassword: getEnv("ADMIN_PASSWORD", ""),
 
 		CheckRetentionDays: getEnvInt("CHECK_RETENTION_DAYS", 90),
+		AgentOfflineAfter:  time.Duration(getEnvInt("AGENT_OFFLINE_AFTER", 180)) * time.Second,
 	}
 }
 
 // insecureJWTSecrets are placeholder values that must never reach production
 var insecureJWTSecrets = map[string]bool{
-	"":                                   true,
-	"change-me-in-production":            true,
+	"":                                    true,
+	"change-me-in-production":             true,
 	"dev-jwt-secret-change-in-production": true,
 }
 

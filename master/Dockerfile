@@ -13,18 +13,15 @@ COPY . .
 # Build the binary
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /server cmd/server/main.go
 
-# ─── Runtime Stage ───────────────────────────────────────────────────
-FROM debian:bookworm-slim
+# ─── Runtime Stage (Distroless) ──────────────────────────────────────
+# distroless/static ships CA certificates (needed for HTTPS to Slack,
+# webhooks and SMTP with TLS) and time zone data, and runs as non-root
+FROM gcr.io/distroless/static:nonroot
 
-# Skipping apt-get update to avoid network hangups
-# Most Go binaries don't need additional runtime packages on debian-slim
-WORKDIR /app
+COPY --from=builder /server /server
 
-# Copy binary from builder
-COPY --from=builder /server /usr/local/bin/server
+USER nonroot:nonroot
 
-# Expose port
 EXPOSE 8080
 
-# Run
-CMD ["server"]
+ENTRYPOINT ["/server"]

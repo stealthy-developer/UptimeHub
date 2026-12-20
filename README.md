@@ -2,7 +2,7 @@
 
 A self-hosted **Kubernetes uptime monitoring system** with a public status page, admin dashboard, and alerting — think of it as a status page that lives inside your clusters.
 
-![CI](https://github.com/sneaky-developer/UptimeHub/actions/workflows/ci.yml/badge.svg)
+![CI](https://github.com/stealthy-developer/UptimeHub/actions/workflows/ci.yml/badge.svg)
 ![Go](https://img.shields.io/badge/Go-1.22-00ADD8?logo=go)
 ![Next.js](https://img.shields.io/badge/Next.js-15-000000?logo=next.js)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?logo=postgresql)
@@ -61,6 +61,11 @@ docker compose up --build -d
 The bundled agent registers automatically once you create an agent group
 (Admin → Agents) and set its token as `ENROLLMENT_TOKEN` in `docker-compose.yml`.
 
+Data lives in the `pgdata` volume, so `docker compose down` keeps it
+(`docker compose down -v` deletes it). The frontend forwards `/api` requests
+to the master set in its `API_URL` environment variable at runtime, so the
+published frontend image works with any master address.
+
 ### Deploy an agent to Kubernetes
 
 1. In the admin dashboard, create an **agent group** and copy its enrollment token.
@@ -102,6 +107,7 @@ The master is configured entirely via environment variables — see
 | `JWT_SECRET` | — | **Required in production** (32+ chars, `openssl rand -hex 32`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@uptimehub.local` / generated | Initial admin; production generates a random password and logs it once |
 | `CHECK_RETENTION_DAYS` | `90` | Raw check results older than this are pruned daily |
+| `AGENT_OFFLINE_AFTER` | `180` | Seconds without a heartbeat before an agent is marked offline, its services show "unknown" and an alert is sent |
 
 Agent settings (master URL, enrollment token, check intervals, namespace scope)
 are exposed as Helm values — see

@@ -3,8 +3,8 @@ FROM node:20 AS builder
 
 WORKDIR /app
 
-COPY package.json package-lock.json* ./
-RUN npm install
+COPY package.json package-lock.json ./
+RUN npm ci
 
 COPY . .
 RUN npm run build
@@ -26,5 +26,7 @@ USER nextjs
 EXPOSE 3000
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
+# Address of the UptimeHub master; the frontend forwards /api requests there
+ENV API_URL=http://localhost:8080
 
 CMD ["node", "server.js"]

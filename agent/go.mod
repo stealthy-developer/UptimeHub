@@ -1,4 +1,4 @@
-module github.com/sneaky-developer/UptimeHub/agent
+module github.com/stealthy-developer/UptimeHub/agent
 
 go 1.22.0
 

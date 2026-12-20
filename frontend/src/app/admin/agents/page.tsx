@@ -106,7 +106,7 @@ export default function AgentsPage() {
                                                 </div>
                                             </div>
                                         </div>
-                                        <span className={`status-badge ${agent.status === 'active' ? 'status-up' : agent.status === 'pending' ? 'status-degraded' : 'status-unknown'}`}>
+                                        <span className={`status-badge ${agent.status === 'active' ? 'status-up' : agent.status === 'pending' ? 'status-degraded' : agent.status === 'offline' ? 'status-down' : 'status-unknown'}`}>
                                             {agent.status}
                                         </span>
                                     </div>

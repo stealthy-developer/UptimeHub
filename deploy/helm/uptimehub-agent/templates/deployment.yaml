@@ -51,6 +51,10 @@ spec:
               value: {{ .Values.agent.heartbeatInterval | quote }}
             - name: CONFIG_SYNC_INTERVAL
               value: {{ .Values.agent.configSyncInterval | quote }}
+            - name: RECHECK_INTERVAL
+              value: {{ .Values.agent.recheckInterval | quote }}
+            - name: REPORT_INTERVAL
+              value: {{ .Values.agent.reportInterval | quote }}
             - name: ENROLLMENT_TOKEN
               valueFrom:
                 secretKeyRef:

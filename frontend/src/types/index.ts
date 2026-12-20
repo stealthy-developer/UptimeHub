@@ -66,7 +66,7 @@ export interface Agent {
     id: string;
     name: string;
     group?: AgentGroup;
-    status: 'pending' | 'active' | 'inactive';
+    status: 'pending' | 'active' | 'offline' | 'inactive';
     last_heartbeat: string | null;
     metadata: Record<string, unknown>;
     created_at: string;

@@ -1,19 +1,23 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/sneaky-developer/UptimeHub/master/internal/config"
-	"github.com/sneaky-developer/UptimeHub/master/internal/database"
-	"github.com/sneaky-developer/UptimeHub/master/internal/handlers"
-	"github.com/sneaky-developer/UptimeHub/master/internal/middleware"
-	"github.com/sneaky-developer/UptimeHub/master/internal/notifier"
-	"github.com/sneaky-developer/UptimeHub/master/internal/services"
+	"github.com/stealthy-developer/UptimeHub/master/internal/config"
+	"github.com/stealthy-developer/UptimeHub/master/internal/database"
+	"github.com/stealthy-developer/UptimeHub/master/internal/handlers"
+	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
+	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
+	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
 func main() {
@@ -42,11 +46,18 @@ func main() {
 	monitorSvc := services.NewMonitorService(db, notifierSvc)
 	aggregatorSvc := services.NewAggregatorService(db, cfg.CheckRetentionDays)
 
+	agentHealthSvc := services.NewAgentHealthService(db, notifierSvc, cfg.AgentOfflineAfter)
+
+	// Stop on SIGINT/SIGTERM; background workers stop with this context
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	// Start background workers
-	aggregatorSvc.Start()
+	aggregatorSvc.Start(ctx)
+	agentHealthSvc.Start(ctx)
 
 	// Initialize handlers
-	agentHandler := handlers.NewAgentHandler(db, monitorSvc)
+	agentHandler := handlers.NewAgentHandler(db, monitorSvc, agentHealthSvc)
 	adminHandler := handlers.NewAdminHandler(db, cfg.JWTSecret)
 	publicHandler := handlers.NewPublicHandler(db)
 
@@ -112,9 +123,6 @@ func main() {
 		admin.GET("/maintenance", adminHandler.ListMaintenance)
 		admin.POST("/maintenance", adminHandler.CreateMaintenance)
 
-		// Config
-		admin.PUT("/config", adminHandler.UpdateConfig)
-
 		// ─── Alerts ─────────────────────────────────────────────────────
 		alertHandler := handlers.NewAlertHandler(db, notifierSvc)
 		alerts := admin.Group("/alerts")
@@ -127,24 +135,46 @@ func main() {
 		}
 	}
 
-	// ─── Graceful shutdown ──────────────────────────────────────────
-	quit := make(chan os.Signal, 1)
-	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	// ─── Serve with graceful shutdown ───────────────────────────────
+	srv := &http.Server{
+		Addr:              ":" + cfg.AppPort,
+		Handler:           r,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 
+	serverErr := make(chan error, 1)
 	go func() {
 		log.Printf("🚀 UptimeHub Master starting on :%s", cfg.AppPort)
-		if err := r.Run(":" + cfg.AppPort); err != nil {
-			log.Fatalf("❌ Server failed: %v", err)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- err
 		}
 	}()
 
-	<-quit
-	log.Println("🛑 Shutting down server...")
+	failed := false
+	select {
+	case <-ctx.Done():
+		log.Println("🛑 Shutting down server...")
+	case err := <-serverErr:
+		log.Printf("❌ Server failed: %v", err)
+		failed = true
+		stop()
+	}
 
-	sqlDB, _ := db.DB()
-	if sqlDB != nil {
+	// Let in-flight requests finish, then stop the workers and close the DB
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("⚠️  HTTP shutdown did not finish cleanly: %v", err)
+	}
+
+	aggregatorSvc.Wait()
+
+	if sqlDB, err := db.DB(); err == nil && sqlDB != nil {
 		sqlDB.Close()
 	}
 
+	if failed {
+		os.Exit(1)
+	}
 	log.Println("✅ Server stopped gracefully")
 }

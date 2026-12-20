@@ -1,6 +1,9 @@
 import axios from 'axios';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080';
+// By default the browser calls the frontend's own /api routes, which forward
+// to the master (see src/app/api/[...path]/route.ts and API_URL). Set
+// NEXT_PUBLIC_API_URL at build time only to call a master directly.
+const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 
 // ─── Public API (no auth) ───────────────────────────────────────────
 

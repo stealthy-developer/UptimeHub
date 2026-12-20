@@ -1,12 +1,15 @@
 package notifier
 
 import (
+	"crypto/tls"
 	"fmt"
+	"net"
 	"net/smtp"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/sneaky-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
 type EmailConfig struct {
@@ -49,11 +52,63 @@ func (s *Service) sendEmail(channel models.NotificationChannel, incident *models
 		auth = smtp.PlainAuth("", cfg.User, cfg.Password, cfg.Host)
 	}
 
-	// Send
-	addr := fmt.Sprintf("%s:%d", cfg.Host, cfg.Port)
-	
-	// Skip TLS verification for development/testing if needed, or use proper TLS
-	// For simplicity using standard SendMail which handles StartTLS
-	// But in production might need more specific TLS config
-	return smtp.SendMail(addr, auth, cfg.From, cfg.To, msg)
+	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port))
+	return sendMail(addr, cfg.Host, auth, cfg.From, cfg.To, msg, smtpTimeout)
+}
+
+// smtpTimeout bounds the whole SMTP conversation so a stuck mail server can't
+// hang alert delivery forever
+const smtpTimeout = 30 * time.Second
+
+// sendMail works like smtp.SendMail (STARTTLS when the server offers it, then
+// optional auth) but with a dial timeout and a deadline on the connection.
+func sendMail(addr, host string, auth smtp.Auth, from string, to []string, msg []byte, timeout time.Duration) error {
+	conn, err := net.DialTimeout("tcp", addr, timeout)
+	if err != nil {
+		return fmt.Errorf("connect to SMTP server: %w", err)
+	}
+	if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+		conn.Close()
+		return err
+	}
+
+	c, err := smtp.NewClient(conn, host)
+	if err != nil {
+		conn.Close()
+		return fmt.Errorf("start SMTP session: %w", err)
+	}
+	defer c.Close()
+
+	if ok, _ := c.Extension("STARTTLS"); ok {
+		if err := c.StartTLS(&tls.Config{ServerName: host}); err != nil {
+			return fmt.Errorf("STARTTLS: %w", err)
+		}
+	}
+	if auth != nil {
+		if ok, _ := c.Extension("AUTH"); !ok {
+			return fmt.Errorf("SMTP server does not support AUTH")
+		}
+		if err := c.Auth(auth); err != nil {
+			return fmt.Errorf("SMTP auth: %w", err)
+		}
+	}
+	if err := c.Mail(from); err != nil {
+		return err
+	}
+	for _, rcpt := range to {
+		if err := c.Rcpt(rcpt); err != nil {
+			return err
+		}
+	}
+	w, err := c.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := w.Write(msg); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	return c.Quit()
 }
