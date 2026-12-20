@@ -28,8 +28,8 @@ master-run: ## Run the master server locally
 master-test: ## Run master tests
 	cd master && go test ./... -v -cover
 
-master-db-test: ## Run master database tests (needs DATABASE_URL to a disposable Postgres)
-	cd master && go test -tags=integration ./internal/database/...
+master-db-test: ## Run master database and API tests (needs DATABASE_URL to a disposable Postgres)
+	cd master && go test -tags=integration -p 1 ./internal/database/... ./internal/handlers/...
 
 master-lint: ## Lint master code
 	cd master && golangci-lint run ./...
