@@ -55,3 +55,10 @@ CI runs the same checks on every pull request.
 
 Open an issue with steps to reproduce, expected vs. actual behavior, and
 relevant logs (`make dev-logs`).
+
+## API changes
+
+The master's HTTP API is described in [`docs/openapi.yaml`](docs/openapi.yaml).
+When you add, remove or change an endpoint, update the spec in the same PR;
+CI checks that every route in `master/cmd/server/main.go` is documented
+(`python scripts/check-openapi-routes.py`).
