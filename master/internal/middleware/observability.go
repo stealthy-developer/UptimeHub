@@ -4,8 +4,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -73,9 +75,10 @@ func AccessLog(m *HTTPMetrics) gin.HandlerFunc {
 			route = "unmatched"
 		}
 		status := c.Writer.Status()
+		method := knownMethod(c.Request.Method)
 		if m != nil {
-			m.Requests.Inc(c.Request.Method, route, strconv.Itoa(status))
-			m.Duration.Observe(elapsed.Seconds(), c.Request.Method, route)
+			m.Requests.Inc(method, route, strconv.Itoa(status))
+			m.Duration.Observe(elapsed.Seconds(), method, route)
 		}
 
 		level := slog.LevelInfo
@@ -87,13 +90,38 @@ func AccessLog(m *HTTPMetrics) gin.HandlerFunc {
 		}
 		slog.Log(c.Request.Context(), level, "request",
 			"request_id", c.GetString("request_id"),
-			"method", c.Request.Method,
+			"method", method,
 			"route", route,
-			"path", c.Request.URL.Path,
+			"path", logSafe(c.Request.URL.Path),
 			"status", status,
 			"duration_ms", float64(elapsed.Microseconds())/1000,
 			"bytes", c.Writer.Size(),
 			"client_ip", c.ClientIP(),
 		)
 	}
+}
+
+// knownMethod maps the request method to a fixed set, so a client sending
+// made-up methods can't create new metric series or log values.
+func knownMethod(m string) string {
+	switch m {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodOptions, http.MethodConnect, http.MethodTrace:
+		return m
+	}
+	return "OTHER"
+}
+
+// maxLoggedPathLen caps how much of a client-supplied path goes in a log line.
+const maxLoggedPathLen = 512
+
+// logSafe removes line breaks from client-supplied text and caps its length,
+// so it can't fake extra log lines with a plain-text log handler.
+func logSafe(s string) string {
+	s = strings.ReplaceAll(s, "\n", "")
+	s = strings.ReplaceAll(s, "\r", "")
+	if len(s) > maxLoggedPathLen {
+		s = s[:maxLoggedPathLen] + "..."
+	}
+	return s
 }

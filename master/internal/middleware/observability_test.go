@@ -52,3 +52,19 @@ func TestRequestIDAndAccessLog(t *testing.T) {
 		}
 	}
 }
+
+func TestLogSafeAndKnownMethod(t *testing.T) {
+	if got := logSafe("/api\n/fake\r line"); got != "/api/fake line" {
+		t.Errorf("logSafe removed line breaks wrong: %q", got)
+	}
+	long := strings.Repeat("a", maxLoggedPathLen+10)
+	if got := logSafe(long); len(got) != maxLoggedPathLen+3 {
+		t.Errorf("logSafe length = %d, want %d", len(got), maxLoggedPathLen+3)
+	}
+	if got := knownMethod(http.MethodPatch); got != http.MethodPatch {
+		t.Errorf("knownMethod(PATCH) = %q", got)
+	}
+	if got := knownMethod("FOO123"); got != "OTHER" {
+		t.Errorf("knownMethod(FOO123) = %q, want OTHER", got)
+	}
+}
