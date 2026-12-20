@@ -129,10 +129,12 @@ func (s *MonitorService) updateServiceStatus(serviceID uuid.UUID) {
 	if oldStatus != newStatus {
 		s.db.Model(&service).Update("status", newStatus)
 
-		// Auto-incident management
+		// Auto-incident management. A service can also come back from
+		// "unknown" (its agent was offline), so resolve open incidents on
+		// any change to "up" and never open a second one for the same outage.
 		if newStatus == "down" && oldStatus != "down" {
 			s.createAutoIncident(&service)
-		} else if newStatus == "up" && oldStatus == "down" {
+		} else if newStatus == "up" {
 			s.resolveAutoIncidents(&service)
 		}
 	}
@@ -163,6 +165,14 @@ func computeStatus(recentChecks []models.CheckResult, threshold int) string {
 
 // createAutoIncident automatically creates an incident when a service goes down
 func (s *MonitorService) createAutoIncident(service *models.Service) {
+	var open int64
+	s.db.Model(&models.Incident{}).
+		Where("service_id = ? AND is_manual = false AND resolved_at IS NULL", service.ID).
+		Count(&open)
+	if open > 0 {
+		return
+	}
+
 	incident := models.Incident{
 		ServiceID:   &service.ID,
 		Title:       fmt.Sprintf("%s is experiencing issues", service.Name),

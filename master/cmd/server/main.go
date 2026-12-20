@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	"os/signal"
@@ -42,11 +43,14 @@ func main() {
 	monitorSvc := services.NewMonitorService(db, notifierSvc)
 	aggregatorSvc := services.NewAggregatorService(db, cfg.CheckRetentionDays)
 
+	agentHealthSvc := services.NewAgentHealthService(db, notifierSvc, cfg.AgentOfflineAfter)
+
 	// Start background workers
 	aggregatorSvc.Start()
+	agentHealthSvc.Start(context.Background())
 
 	// Initialize handlers
-	agentHandler := handlers.NewAgentHandler(db, monitorSvc)
+	agentHandler := handlers.NewAgentHandler(db, monitorSvc, agentHealthSvc)
 	adminHandler := handlers.NewAdminHandler(db, cfg.JWTSecret)
 	publicHandler := handlers.NewPublicHandler(db)
 

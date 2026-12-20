@@ -21,11 +21,12 @@ import (
 type AgentHandler struct {
 	db      *gorm.DB
 	monitor *services.MonitorService
+	health  *services.AgentHealthService
 }
 
 // NewAgentHandler creates a new AgentHandler
-func NewAgentHandler(db *gorm.DB, monitor *services.MonitorService) *AgentHandler {
-	return &AgentHandler{db: db, monitor: monitor}
+func NewAgentHandler(db *gorm.DB, monitor *services.MonitorService, health *services.AgentHealthService) *AgentHandler {
+	return &AgentHandler{db: db, monitor: monitor, health: health}
 }
 
 // Register handles POST /api/agent/register
@@ -63,7 +64,7 @@ func (h *AgentHandler) Register(c *gin.Context) {
 			Name:         req.Name,
 			AgentGroupID: &group.ID,
 			Token:        token,
-			Status:       "active",
+			Status:       services.AgentStatusActive,
 			Metadata:     models.JSON(req.Metadata),
 		}
 		if err := h.db.Create(&agent).Error; err != nil {
@@ -74,7 +75,7 @@ func (h *AgentHandler) Register(c *gin.Context) {
 		// Update existing agent
 		agent.Token = token
 		agent.Metadata = models.JSON(req.Metadata)
-		agent.Status = "active"
+		agent.Status = services.AgentStatusActive
 		if err := h.db.Save(&agent).Error; err != nil {
 			c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to update existing agent"})
 			return
@@ -228,13 +229,23 @@ func (h *AgentHandler) Heartbeat(c *gin.Context) {
 	now := time.Now()
 	updates := map[string]interface{}{
 		"last_heartbeat": now,
-		"status":         "active",
+		"status":         services.AgentStatusActive,
 	}
 	if req.Metadata != nil {
 		updates["metadata"] = models.JSON(req.Metadata)
 	}
 
-	h.db.Model(&models.Agent{}).Where("id = ?", agentID).Updates(updates)
+	res := h.db.Model(&models.Agent{}).Where("id = ?", agentID).Updates(updates)
+	if res.Error != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to record heartbeat"})
+		return
+	}
+
+	// The auth middleware loaded the agent before this update, so it still
+	// carries the previous status
+	if agent, ok := c.MustGet("agent").(*models.Agent); ok && agent.Status == services.AgentStatusOffline && h.health != nil {
+		go h.health.AgentBackOnline(agent)
+	}
 
 	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "heartbeat received"})
 }

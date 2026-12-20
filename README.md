@@ -102,6 +102,7 @@ The master is configured entirely via environment variables — see
 | `JWT_SECRET` | — | **Required in production** (32+ chars, `openssl rand -hex 32`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@uptimehub.local` / generated | Initial admin; production generates a random password and logs it once |
 | `CHECK_RETENTION_DAYS` | `90` | Raw check results older than this are pruned daily |
+| `AGENT_OFFLINE_AFTER` | `180` | Seconds without a heartbeat before an agent is marked offline, its services show "unknown" and an alert is sent |
 
 Agent settings (master URL, enrollment token, check intervals, namespace scope)
 are exposed as Helm values — see

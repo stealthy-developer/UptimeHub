@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
@@ -33,6 +34,50 @@ func (s *Service) Notify(incident *models.Incident) {
 
 	for _, channel := range channels {
 		go s.sendToChannel(channel, incident)
+	}
+}
+
+// NotifyAgentStatus alerts all enabled channels that an agent stopped
+// reporting (online=false) or came back (online=true). services is the number
+// of services that agent checks. These alerts are not stored as incidents, so
+// they never appear on the public status page.
+func (s *Service) NotifyAgentStatus(agentName string, online bool, services int64, silence time.Duration) {
+	channels := s.enabledChannels()
+	if len(channels) == 0 {
+		return
+	}
+
+	alert := agentStatusAlert(agentName, online, services, silence, time.Now())
+	for _, channel := range channels {
+		go func(ch models.NotificationChannel) {
+			if err := s.deliver(ch, alert); err != nil {
+				log.Printf("❌ Failed to send agent alert to channel %s: %v", ch.Name, err)
+			}
+		}(channel)
+	}
+}
+
+// agentStatusAlert builds the alert sent when an agent goes offline or
+// comes back online
+func agentStatusAlert(agentName string, online bool, services int64, silence time.Duration, now time.Time) *models.Incident {
+	if online {
+		return &models.Incident{
+			ID:          uuid.New(),
+			Title:       fmt.Sprintf("Agent %s is reporting again", agentName),
+			Description: fmt.Sprintf("Agent %s sent a heartbeat again. Its %d services will show their real status after their next checks.", agentName, services),
+			Status:      "resolved",
+			Severity:    "minor",
+			StartedAt:   now,
+			ResolvedAt:  &now,
+		}
+	}
+	return &models.Incident{
+		ID:          uuid.New(),
+		Title:       fmt.Sprintf("Agent %s stopped reporting", agentName),
+		Description: fmt.Sprintf("No heartbeat from agent %s for %s. Its %d services are shown as unknown until it reports again.", agentName, silence.Round(time.Second), services),
+		Status:      "investigating",
+		Severity:    "major",
+		StartedAt:   now,
 	}
 }
 
