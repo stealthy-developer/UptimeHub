@@ -1,14 +1,18 @@
 services:
   postgres:
-    image: postgres:18-alpine
+    image: postgres:16-alpine
     container_name: uptimehub-postgres
     restart: unless-stopped
     environment:
       POSTGRES_USER: uptimehub
       POSTGRES_PASSWORD: uptimehub_secret
       POSTGRES_DB: uptimehub
+    volumes:
+      # Keeps data across `docker compose down`; `down -v` deletes it
+      - pgdata:/var/lib/postgresql/data
     ports:
-      - "5432:5432"
+      # Reachable from this machine only (for `make master-run`), not the network
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U uptimehub"]
       interval: 5s
@@ -37,7 +41,6 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    # Removed volume mount for master
 
   frontend:
     build:
@@ -48,7 +51,8 @@ services:
     ports:
       - "3000:3000"
     environment:
-      - NEXT_PUBLIC_API_URL=http://localhost:8080
+      # Where the frontend forwards /api requests; read at runtime
+      - API_URL=http://master:8080
     depends_on:
       - master
 
@@ -68,4 +72,5 @@ services:
     depends_on:
       - master
 
-
+volumes:
+  pgdata:

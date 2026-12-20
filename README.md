@@ -61,6 +61,11 @@ docker compose up --build -d
 The bundled agent registers automatically once you create an agent group
 (Admin → Agents) and set its token as `ENROLLMENT_TOKEN` in `docker-compose.yml`.
 
+Data lives in the `pgdata` volume, so `docker compose down` keeps it
+(`docker compose down -v` deletes it). The frontend forwards `/api` requests
+to the master set in its `API_URL` environment variable at runtime, so the
+published frontend image works with any master address.
+
 ### Deploy an agent to Kubernetes
 
 1. In the admin dashboard, create an **agent group** and copy its enrollment token.
