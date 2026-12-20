@@ -601,6 +601,7 @@ paths:
     post:
       tags: [admin]
       summary: Schedule a maintenance window
+      description: scheduled_end must be after scheduled_start.
       operationId: createMaintenance
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -617,6 +618,42 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   # ─── Alerts ──────────────────────────────────────────────────────
+  /api/admin/maintenance/{id}:
+    put:
+      tags: [admin]
+      summary: Change a maintenance window (replaces all fields)
+      operationId: updateMaintenance
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MaintenanceRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MaintenanceWindow" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [admin]
+      summary: Delete a maintenance window
+      operationId: deleteMaintenance
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/admin/alerts/channels:
     get:
       tags: [alerts]
@@ -895,6 +932,10 @@ components:
         created_at: { type: string, format: date-time }
     MaintenanceRequest:
       type: object
+      description: |
+        While a window is active, outages of the services it covers open no
+        incident and send no alert. If a service is still down when the window
+        ends, its incident opens then. An empty service_ids covers every service.
       required: [title, scheduled_start, scheduled_end]
       properties:
         title: { type: string }

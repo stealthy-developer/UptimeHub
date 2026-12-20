@@ -1,15 +1,17 @@
 'use client';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getAdminServices, getAdminAgents, createService, deleteService } from '@/lib/api';
+import { getAdminServices, getAdminAgents, createService, updateService, deleteService, apiErrorMessage } from '@/lib/api';
 import type { Service, Agent } from '@/types';
 import { useState } from 'react';
-import { Server, Plus, Trash2, ExternalLink, X } from 'lucide-react';
+import { Server, Plus, Trash2, Pencil, Eye, EyeOff, X } from 'lucide-react';
 
 export default function ServicesPage() {
-	const queryClient = useQueryClient();
-	const [showForm, setShowForm] = useState(false);
-	const [checkType, setCheckType] = useState('http');
+    const queryClient = useQueryClient();
+    const [showForm, setShowForm] = useState(false);
+    const [editing, setEditing] = useState<Service | null>(null);
+    const [checkType, setCheckType] = useState<'http' | 'tcp'>('http');
+    const [error, setError] = useState('');
 
     const { data: services, isLoading } = useQuery<Service[]>({
         queryKey: ['admin-services'],
@@ -21,12 +23,27 @@ export default function ServicesPage() {
         queryFn: () => getAdminAgents().then((r) => r.data),
     });
 
+    const closeForm = () => {
+        setShowForm(false);
+        setEditing(null);
+    };
+    const onSaved = () => {
+        queryClient.invalidateQueries({ queryKey: ['admin-services'] });
+        closeForm();
+        setError('');
+    };
+    const onError = (err: unknown) => setError(apiErrorMessage(err));
+
     const createMutation = useMutation({
         mutationFn: (data: Record<string, unknown>) => createService(data),
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['admin-services'] });
-            setShowForm(false);
-        },
+        onSuccess: onSaved,
+        onError,
+    });
+
+    const updateMutation = useMutation({
+        mutationFn: ({ id, data }: { id: string; data: Record<string, unknown> }) => updateService(id, data),
+        onSuccess: onSaved,
+        onError,
     });
 
     const deleteMutation = useMutation({
@@ -34,24 +51,48 @@ export default function ServicesPage() {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['admin-services'] });
         },
+        onError,
     });
 
-    const handleCreate = (e: React.FormEvent<HTMLFormElement>) => {
+    const openCreate = () => {
+        setEditing(null);
+        setCheckType('http');
+        setShowForm(true);
+    };
+
+    const openEdit = (svc: Service) => {
+        setEditing(svc);
+        setCheckType(svc.type || 'http');
+        setShowForm(true);
+        setError('');
+    };
+
+    const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         const formData = new FormData(e.currentTarget);
-        createMutation.mutate({
+        const data: Record<string, unknown> = {
             name: formData.get('name'),
-            type: formData.get('type'),
-            url: formData.get('url'),
-            agent_id: formData.get('agent_id'),
             group_name: formData.get('group_name'),
             check_interval: Number(formData.get('check_interval')) || 30,
             timeout: Number(formData.get('timeout')) || 10,
             retries: Number(formData.get('retries')) || 3,
             failure_threshold: Number(formData.get('failure_threshold')) || 3,
             is_public: formData.get('is_public') === 'on',
-        });
+        };
+        // Discovered services get their type and address from the cluster
+        if (!editing || editing.source !== 'discovered') {
+            data.type = formData.get('type');
+            data.url = formData.get('url');
+        }
+        if (editing) {
+            updateMutation.mutate({ id: editing.id, data });
+        } else {
+            createMutation.mutate({ ...data, agent_id: formData.get('agent_id') });
+        }
     };
+
+    const discovered = editing?.source === 'discovered';
+    const saving = createMutation.isPending || updateMutation.isPending;
 
     return (
         <div className="space-y-6 animate-fade-in">
@@ -63,29 +104,39 @@ export default function ServicesPage() {
                     </h1>
                     <p className="text-slate-400 mt-1">Manage monitored endpoints</p>
                 </div>
-                <button onClick={() => setShowForm(!showForm)} className="btn-primary flex items-center gap-2">
+                <button onClick={openCreate} className="btn-primary flex items-center gap-2">
                     <Plus className="w-4 h-4" />
                     Add Service
                 </button>
             </div>
 
-            {/* Create Form */}
+            {error && (
+                <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-xl px-4 py-3">{error}</div>
+            )}
+
+            {/* Create / Edit Form */}
             {showForm && (
                 <div className="glass-card p-6 animate-slide-up">
                     <div className="flex items-center justify-between mb-4">
-                        <h3 className="text-lg font-semibold text-white">New Service</h3>
-                        <button onClick={() => setShowForm(false)} className="text-slate-400 hover:text-white">
+                        <h3 className="text-lg font-semibold text-white">{editing ? `Edit ${editing.name}` : 'New Service'}</h3>
+                        <button onClick={closeForm} className="text-slate-400 hover:text-white">
                             <X className="w-5 h-5" />
                         </button>
                     </div>
-                    <form onSubmit={handleCreate} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {discovered && (
+                        <p className="text-sm text-slate-400 mb-4">
+                            This service was discovered in the cluster, so its type and address come from Kubernetes.
+                        </p>
+                    )}
+                    <form key={editing?.id ?? 'new'} onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
                             <label className="block text-sm font-medium text-slate-300 mb-1">Check Type</label>
-                            <select 
-                                name="type" 
-                                className="input-field appearance-none" 
-                                value={checkType} 
-                                onChange={(e) => setCheckType(e.target.value)}
+                            <select
+                                name="type"
+                                className="input-field appearance-none"
+                                value={checkType}
+                                onChange={(e) => setCheckType(e.target.value as 'http' | 'tcp')}
+                                disabled={discovered}
                                 required
                             >
                                 <option value="http">HTTP / HTTPS</option>
@@ -94,57 +145,67 @@ export default function ServicesPage() {
                         </div>
                         <div>
                             <label className="block text-sm font-medium text-slate-300 mb-1">Name</label>
-                            <input name="name" className="input-field" placeholder="My Service" required />
+                            <input name="name" className="input-field" placeholder="My Service" defaultValue={editing?.name} required />
                         </div>
                         <div>
                             <label className="block text-sm font-medium text-slate-300 mb-1">
                                 {checkType === 'http' ? 'URL' : 'Address (Host:Port)'}
                             </label>
-                            <input 
-                                name="url" 
-                                className="input-field" 
-                                placeholder={checkType === 'http' ? 'https://api.example.com/health' : 'redis.default.svc:6379'} 
-                                required 
+                            <input
+                                name="url"
+                                className="input-field"
+                                placeholder={checkType === 'http' ? 'https://api.example.com/health' : 'redis.default.svc:6379'}
+                                defaultValue={editing?.url}
+                                disabled={discovered}
+                                required
                             />
                         </div>
-                        <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Agent</label>
-                            <select name="agent_id" className="input-field appearance-none" required>
-                                <option value="">Select an Agent</option>
-                                {agents?.map((agent) => (
-                                    <option key={agent.id} value={agent.id}>
-                                        {agent.name} ({agent.group?.name || 'Unknown Group'})
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
+                        {!editing && (
+                            <div>
+                                <label className="block text-sm font-medium text-slate-300 mb-1">Agent</label>
+                                <select name="agent_id" className="input-field appearance-none" required>
+                                    <option value="">Select an Agent</option>
+                                    {agents?.map((agent) => (
+                                        <option key={agent.id} value={agent.id}>
+                                            {agent.name} ({agent.group?.name || 'Unknown Group'})
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
                         <div>
                             <label className="block text-sm font-medium text-slate-300 mb-1">Group</label>
-                            <input name="group_name" className="input-field" placeholder="Production" />
+                            <input name="group_name" className="input-field" placeholder="Production" defaultValue={editing?.group_name} />
                         </div>
                         <div>
                             <label className="block text-sm font-medium text-slate-300 mb-1">Check Interval (s)</label>
-                            <input name="check_interval" type="number" className="input-field" defaultValue={30} />
+                            <input name="check_interval" type="number" min={5} className="input-field" defaultValue={editing?.check_interval ?? 30} />
                         </div>
                         <div>
                             <label className="block text-sm font-medium text-slate-300 mb-1">Timeout (s)</label>
-                            <input name="timeout" type="number" className="input-field" defaultValue={10} />
+                            <input name="timeout" type="number" min={1} className="input-field" defaultValue={editing?.timeout ?? 10} />
                         </div>
                         <div>
                             <label className="block text-sm font-medium text-slate-300 mb-1">Retries</label>
-                            <input name="retries" type="number" className="input-field" defaultValue={3} />
+                            <input name="retries" type="number" min={0} className="input-field" defaultValue={editing?.retries ?? 3} />
                         </div>
                         <div>
                             <label className="block text-sm font-medium text-slate-300 mb-1">Failure Threshold</label>
-                            <input name="failure_threshold" type="number" className="input-field" defaultValue={3} />
+                            <input name="failure_threshold" type="number" min={1} className="input-field" defaultValue={editing?.failure_threshold ?? 3} />
                         </div>
                         <div className="flex items-center gap-3 pt-6">
-                            <input name="is_public" type="checkbox" defaultChecked className="w-4 h-4 rounded border-slate-600 text-brand-500 focus:ring-brand-500" />
-                            <label className="text-sm text-slate-300">Show on public status page</label>
+                            <input
+                                id="is_public"
+                                name="is_public"
+                                type="checkbox"
+                                defaultChecked={editing ? editing.is_public : true}
+                                className="w-4 h-4 rounded border-slate-600 text-brand-500 focus:ring-brand-500"
+                            />
+                            <label htmlFor="is_public" className="text-sm text-slate-300">Show on public status page</label>
                         </div>
                         <div className="md:col-span-2">
-                            <button type="submit" className="btn-primary" disabled={createMutation.isPending}>
-                                {createMutation.isPending ? 'Creating...' : 'Create Service'}
+                            <button type="submit" className="btn-primary" disabled={saving}>
+                                {saving ? 'Saving...' : editing ? 'Save Changes' : 'Create Service'}
                             </button>
                         </div>
                     </form>
@@ -174,11 +235,13 @@ export default function ServicesPage() {
                                         <div className="flex items-center gap-3">
                                             <span className={`status-dot-${svc.status}`} />
                                             <span className="font-medium text-white">{svc.name}</span>
+                                            {svc.source === 'discovered' && (
+                                                <span className="text-[10px] uppercase tracking-wide text-slate-500 border border-slate-700 rounded px-1.5 py-0.5">discovered</span>
+                                            )}
                                         </div>
                                     </td>
                                     <td className="py-4 px-6 text-sm text-slate-400">
                                         <span className="px-2 py-0.5 bg-slate-700/50 rounded text-xs uppercase mr-2 border border-slate-600/50">
-                                            {/* @ts-ignore - The API will return a type field */}
                                             {svc.type || 'http'}
                                         </span>
                                         {svc.url.length > 40 ? svc.url.slice(0, 40) + '...' : svc.url}
@@ -188,7 +251,21 @@ export default function ServicesPage() {
                                         <span className={`status-badge status-${svc.status}`}>{svc.status}</span>
                                     </td>
                                     <td className="py-4 px-6 text-sm text-slate-400 font-mono">{svc.check_interval}s</td>
-                                    <td className="py-4 px-6 text-right">
+                                    <td className="py-4 px-6 text-right whitespace-nowrap">
+                                        <button
+                                            onClick={() => updateMutation.mutate({ id: svc.id, data: { is_public: !svc.is_public } })}
+                                            className={`p-2 rounded-lg transition-colors ${svc.is_public ? 'text-brand-400 hover:bg-brand-500/10' : 'text-slate-500 hover:text-white hover:bg-slate-700/50'}`}
+                                            title={svc.is_public ? 'Public: click to hide from the status page' : 'Private: click to show on the status page'}
+                                        >
+                                            {svc.is_public ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                                        </button>
+                                        <button
+                                            onClick={() => openEdit(svc)}
+                                            className="p-2 text-slate-400 hover:text-white hover:bg-slate-700/50 rounded-lg transition-colors"
+                                            title="Edit"
+                                        >
+                                            <Pencil className="w-4 h-4" />
+                                        </button>
                                         <button
                                             onClick={() => { if (confirm('Delete this service?')) deleteMutation.mutate(svc.id); }}
                                             className="p-2 text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"

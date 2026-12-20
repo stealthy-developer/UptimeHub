@@ -13,12 +13,14 @@ import {
     Bell,
     Users,
     UserCog,
+    Wrench,
 } from 'lucide-react';
 
 const navItems = [
     { href: '/admin', icon: LayoutDashboard, label: 'Dashboard' },
     { href: '/admin/services', icon: Server, label: 'Services' },
     { href: '/admin/incidents', icon: AlertTriangle, label: 'Incidents' },
+    { href: '/admin/maintenance', icon: Wrench, label: 'Maintenance' },
     { href: '/admin/agents', icon: Cpu, label: 'Agents' },
     { href: '/admin/settings/alerts', icon: Bell, label: 'Alerts' },
     { href: '/admin/users', icon: Users, label: 'Users', adminOnly: true },

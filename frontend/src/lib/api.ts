@@ -80,6 +80,10 @@ export const updateIncident = (id: string, data: Record<string, unknown>) =>
 export const getAdminMaintenance = () => adminApi.get('/api/admin/maintenance');
 export const createMaintenance = (data: Record<string, unknown>) =>
     adminApi.post('/api/admin/maintenance', data);
+export const updateMaintenance = (id: string, data: Record<string, unknown>) =>
+    adminApi.put(`/api/admin/maintenance/${id}`, data);
+export const deleteMaintenance = (id: string) =>
+    adminApi.delete(`/api/admin/maintenance/${id}`);
 
 // Admin — Alerts
 export const getNotificationChannels = () => adminApi.get('/api/admin/alerts/channels');
