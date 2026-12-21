@@ -163,7 +163,7 @@ export default function StatusPage() {
                             <h3 className="text-lg font-semibold text-white mb-4">{group}</h3>
                             <div className="glass-card divide-y divide-slate-700/50">
                                 {svcs.map((svc) => (
-                                    <div key={svc.id} className="p-5 flex items-center justify-between">
+                                    <div key={svc.id} className="p-5 flex items-center justify-between gap-4">
                                         <div className="flex items-center gap-3">
                                             <span className={`status-dot-${svc.status}`} />
                                             <span className="font-medium text-white">{svc.name}</span>
