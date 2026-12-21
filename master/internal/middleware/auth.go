@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/security"
 )
 
 // JWTAuth validates JWT tokens for admin endpoints
@@ -88,7 +89,7 @@ func AgentAuth(db *gorm.DB) gin.HandlerFunc {
 		}
 
 		var agent models.Agent
-		if err := db.Where("token = ? AND status != ?", tokenString, "inactive").First(&agent).Error; err != nil {
+		if err := db.Where("token = ? AND status != ?", security.HashToken(tokenString), "inactive").First(&agent).Error; err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or inactive agent token"})
 			c.Abort()
 			return

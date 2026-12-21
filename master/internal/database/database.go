@@ -41,6 +41,10 @@ func Connect(cfg *config.Config) (*gorm.DB, error) {
 		return nil, fmt.Errorf("failed to run migrations: %w", err)
 	}
 
+	if err := hashLegacyTokens(db); err != nil {
+		return nil, fmt.Errorf("failed to hash stored tokens: %w", err)
+	}
+
 	log.Println("✅ Database connected and migrations applied")
 	return db, nil
 }

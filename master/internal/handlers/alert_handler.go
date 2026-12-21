@@ -29,6 +29,9 @@ func (h *AlertHandler) ListChannels(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to fetch channels"})
 		return
 	}
+	for i := range channels {
+		channels[i] = maskedChannel(channels[i])
+	}
 	c.JSON(http.StatusOK, channels)
 }
 
@@ -49,7 +52,7 @@ func (h *AlertHandler) CreateChannel(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusCreated, req)
+	c.JSON(http.StatusCreated, maskedChannel(req))
 }
 
 // UpdateChannel updates an existing channel
@@ -67,9 +70,11 @@ func (h *AlertHandler) UpdateChannel(c *gin.Context) {
 		return
 	}
 
+	// Secrets sent back masked (unchanged in the form) keep their stored value
+	storedType := channel.Type
 	channel.Name = req.Name
 	channel.Type = req.Type
-	channel.Config = req.Config
+	channel.Config = mergeChannelSecrets(req.Type, req.Config, channel.Config, storedType)
 	channel.Enabled = req.Enabled
 	channel.UpdatedAt = time.Now()
 
@@ -78,7 +83,7 @@ func (h *AlertHandler) UpdateChannel(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, channel)
+	c.JSON(http.StatusOK, maskedChannel(channel))
 }
 
 // DeleteChannel deletes a channel
