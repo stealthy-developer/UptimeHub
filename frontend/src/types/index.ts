@@ -5,7 +5,7 @@ export interface ServiceStatus {
     name: string;
     status: 'up' | 'down' | 'degraded' | 'unknown';
     group_name: string;
-    uptime_pct: number;
+    uptime_pct: number | null; // null until there is data
     history?: UptimeDayStatus[];
 }
 
@@ -65,6 +65,7 @@ export interface AgentGroup {
 export interface Agent {
     id: string;
     name: string;
+    cluster_id: string;
     group?: AgentGroup;
     status: 'pending' | 'active' | 'offline' | 'inactive';
     last_heartbeat: string | null;

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getAdminAgents, getAgentGroups, createAgentGroup, deleteAgentGroup } from '@/lib/api';
+import { getAdminAgents, getAgentGroups, createAgentGroup, deleteAgentGroup, apiErrorMessage } from '@/lib/api';
 import type { Agent, AgentGroup } from '@/types';
 import { Cpu, Clock, Globe, Plus, Trash2, Key, Copy, Check, Server } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
@@ -13,6 +13,7 @@ export default function AgentsPage() {
     const [newGroupName, setNewGroupName] = useState('');
     const [createdToken, setCreatedToken] = useState<string | null>(null);
     const [copiedToken, setCopiedToken] = useState(false);
+    const [error, setError] = useState('');
     const queryClient = useQueryClient();
 
     const { data: agents, isLoading: isLoadingAgents } = useQuery<Agent[]>({
@@ -30,16 +31,21 @@ export default function AgentsPage() {
         onSuccess: (data) => {
             setCreatedToken(data.token!);
             setNewGroupName('');
+            setError('');
             queryClient.invalidateQueries({ queryKey: ['admin-agent-groups'] });
         },
+        onError: (err) => setError(apiErrorMessage(err)),
     });
 
     const deleteGroupMutation = useMutation({
         mutationFn: (id: string) => deleteAgentGroup(id),
         onSuccess: () => {
+            setError('');
             queryClient.invalidateQueries({ queryKey: ['admin-agent-groups'] });
             queryClient.invalidateQueries({ queryKey: ['admin-agents'] });
+            queryClient.invalidateQueries({ queryKey: ['admin-services'] });
         },
+        onError: (err) => setError(apiErrorMessage(err)),
     });
 
     const handleCopyToken = () => {
@@ -56,9 +62,9 @@ export default function AgentsPage() {
                 <div>
                     <h1 className="text-2xl font-bold text-white flex items-center gap-3">
                         <Cpu className="w-7 h-7 text-sky-400" />
-                        Infrastructure Limits
+                        Agents
                     </h1>
-                    <p className="text-slate-400 mt-1">Manage agent groups and active worker nodes</p>
+                    <p className="text-slate-400 mt-1">The agents that check your clusters, and the groups they enroll with</p>
                 </div>
                 
                 {/* Tabs */}
@@ -69,7 +75,7 @@ export default function AgentsPage() {
                             activeTab === 'workers' ? 'bg-sky-500/20 text-sky-400' : 'text-slate-400 hover:text-white'
                         }`}
                     >
-                        Active Workers
+                        Agents
                     </button>
                     <button
                         onClick={() => setActiveTab('groups')}
@@ -81,6 +87,10 @@ export default function AgentsPage() {
                     </button>
                 </div>
             </div>
+
+            {error && (
+                <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-xl px-4 py-3">{error}</div>
+            )}
 
             {/* TAB: WORKERS */}
             {activeTab === 'workers' && (
@@ -134,9 +144,9 @@ export default function AgentsPage() {
                     ) : (
                         <div className="glass-card p-12 flex flex-col items-center justify-center text-center">
                             <Server className="w-12 h-12 text-slate-500 mb-4" />
-                            <h3 className="text-lg font-medium text-white mb-2">No Worker Nodes</h3>
+                            <h3 className="text-lg font-medium text-white mb-2">No agents yet</h3>
                             <p className="text-slate-400 max-w-sm">
-                                You don't have any active agents reporting to the master. Go to Agent Groups to create an enrollment token.
+                                Create an enrollment token under Agent Groups, then install an agent in your cluster.
                             </p>
                         </div>
                     )}
@@ -237,7 +247,7 @@ export default function AgentsPage() {
                                                 <td className="px-6 py-4 text-right">
                                                     <button
                                                         onClick={() => {
-                                                            if (confirm(`Are you sure you want to delete ${group.name}? This will instantly kick offline all agents in this group.`)) {
+                                                            if (confirm(`Are you sure you want to delete ${group.name}? Its agents stop working at once and their discovered services are removed. Services you added by hand stay, without an agent, until you move them to another one.`)) {
                                                                 deleteGroupMutation.mutate(group.id);
                                                             }
                                                         }}

@@ -191,7 +191,7 @@ export default function StatusPage() {
                                                     {svc.status}
                                                 </span>
                                                 <p className="text-xs text-slate-500 mt-1 font-mono">
-                                                    {svc.uptime_pct.toFixed(2)}% uptime
+                                                    {svc.uptime_pct === null ? 'No data yet' : `${svc.uptime_pct.toFixed(2)}% uptime`}
                                                 </p>
                                             </div>
                                         </div>

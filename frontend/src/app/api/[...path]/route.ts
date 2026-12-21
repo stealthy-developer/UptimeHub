@@ -4,7 +4,7 @@
 // the image is built, so one published frontend image works with any master.
 // The browser only ever talks to the frontend's own origin.
 
-import { NextRequest } from 'next/server';
+import type { NextRequest } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -12,6 +12,9 @@ export const runtime = 'nodejs';
 // Headers that describe a single connection and must not be forwarded.
 // content-length and content-encoding are dropped because fetch() may
 // decompress the body, so the original values would no longer match.
+// origin is dropped because this request comes from the server: with the
+// browser's Origin the master would refuse every address that isn't listed in
+// CORS_ORIGINS, such as this server's IP address.
 const SKIP_HEADERS = new Set([
     'connection',
     'keep-alive',
@@ -22,6 +25,7 @@ const SKIP_HEADERS = new Set([
     'transfer-encoding',
     'upgrade',
     'host',
+    'origin',
     'content-length',
     'content-encoding',
 ]);
