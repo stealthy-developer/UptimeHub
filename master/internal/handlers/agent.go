@@ -263,7 +263,7 @@ func (h *AgentHandler) Discovery(c *gin.Context) {
 		case err == nil:
 			if svc.URL != item.URL || svc.Type != checkType {
 				if err := h.db.Model(&svc).Updates(map[string]interface{}{"url": item.URL, "type": checkType}).Error; err != nil {
-					log.Printf("Error updating discovered service %s: %v", item.Key, err)
+					log.Printf("Error updating discovered service %s: %v", svc.ID, err)
 					continue
 				}
 				updated++
