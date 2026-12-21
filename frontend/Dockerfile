@@ -1,5 +1,5 @@
 # ─── Build Stage ─────────────────────────────────────────────────────
-FROM node:22 AS builder
+FROM node:25 AS builder
 
 WORKDIR /app
 
@@ -10,7 +10,7 @@ COPY . .
 RUN npm run build
 
 # ─── Runtime Stage ───────────────────────────────────────────────────
-FROM node:22-slim
+FROM node:25-slim
 
 WORKDIR /app
 
