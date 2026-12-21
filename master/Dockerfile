@@ -10,8 +10,9 @@ RUN go mod download
 # Copy source code
 COPY . .
 
-# Build the binary
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /server cmd/server/main.go
+# Build the binary (VERSION shows up in uptimehub_build_info)
+ARG VERSION=dev
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s -X main.version=${VERSION}" -o /server ./cmd/server
 
 # ─── Runtime Stage (Distroless) ──────────────────────────────────────
 # distroless/static ships CA certificates (needed for HTTPS to Slack,

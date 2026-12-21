@@ -48,10 +48,21 @@ CI runs the same checks on every pull request.
 - New master configuration must come from environment variables with sane
   defaults (see `master/internal/config/config.go`) and be documented in
   `.env.example`.
-- Database schema changes go through GORM models; migrations run
-  automatically via AutoMigrate.
+- Database schema changes need a new SQL file in
+  `master/internal/database/migrations/` (next number, e.g.
+  `0004_add_service_tags.sql`) as well as the GORM model change. Migrations
+  run in order at startup, each once, in a transaction. Never edit a
+  migration that has been released. `make master-db-test` (or CI) checks
+  that every model field has a column.
 
 ## Reporting bugs
 
 Open an issue with steps to reproduce, expected vs. actual behavior, and
 relevant logs (`make dev-logs`).
+
+## API changes
+
+The master's HTTP API is described in [`docs/openapi.yaml`](docs/openapi.yaml).
+When you add, remove or change an endpoint, update the spec in the same PR;
+CI checks that every route in `master/cmd/server/main.go` is documented
+(`python scripts/check-openapi-routes.py`).

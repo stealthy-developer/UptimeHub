@@ -1,0 +1,1164 @@
+openapi: 3.1.0
+info:
+  title: UptimeHub API
+  version: 0.1.0
+  summary: Status page, agent and admin API of the UptimeHub master server.
+  description: |
+    Three groups of endpoints:
+
+    - **Public** (no auth): data behind the status page.
+    - **Agent** (agent token): used by `uptimehub-agent` to register, report
+      check results, sync config and send heartbeats. Agents first call
+      `/api/agent/register` with a group's enrollment token and get back a
+      per-agent token for the other agent endpoints.
+    - **Admin** (JWT): used by the admin UI. Get a token from
+      `/api/admin/login` and send it as `Authorization: Bearer <token>`.
+      Users with the `viewer` role can only call GET endpoints (and change
+      their own password); everything else needs the `admin` role (403).
+
+    Errors use the `Error` schema with an HTTP 4xx/5xx status.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://localhost:8080
+    description: Local development (docker compose)
+tags:
+  - name: health
+  - name: public
+    description: Status page data, no authentication
+  - name: agent
+    description: Endpoints used by UptimeHub agents
+  - name: admin
+    description: Admin UI endpoints (JWT)
+  - name: alerts
+    description: Alert channels (JWT)
+  - name: users
+    description: Admin users and roles (JWT)
+
+paths:
+  /livez:
+    get:
+      tags: [health]
+      summary: Liveness probe (the process is up)
+      operationId: livez
+      responses:
+        "200":
+          description: The server is running
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+  /readyz:
+    get:
+      tags: [health]
+      summary: Readiness probe (the database answers)
+      operationId: readyz
+      responses:
+        "200":
+          description: Ready
+        "503":
+          description: The database can't be reached
+  /metrics:
+    get:
+      tags: [health]
+      summary: Prometheus metrics
+      description: |
+        Text exposition format. When METRICS_TOKEN is set, send it as a bearer
+        token. Includes HTTP request counts and latencies per route, services
+        and agents by status, open incidents and build info.
+      operationId: metrics
+      security:
+        - {}
+        - metricsToken: []
+      responses:
+        "200":
+          description: Metrics
+          content:
+            text/plain:
+              schema: { type: string }
+        "401":
+          description: METRICS_TOKEN is set and the request didn't send it
+  /health:
+    get:
+      tags: [health]
+      summary: Liveness check (alias of /livez)
+      operationId: health
+      responses:
+        "200":
+          description: The server is running
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  service: { type: string, example: uptimehub-master }
+
+  # ─── Public ──────────────────────────────────────────────────────
+  /api/status:
+    get:
+      tags: [public]
+      summary: Current status of all public services with 90-day history
+      operationId: getStatus
+      responses:
+        "200":
+          description: Public services
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PublicServiceStatus" }
+  /api/status/{id}/history:
+    get:
+      tags: [public]
+      summary: Daily uptime history of one public service
+      operationId: getServiceHistory
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Service and its last 90 days
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service: { $ref: "#/components/schemas/PublicServiceStatus" }
+                  history:
+                    type: array
+                    items: { $ref: "#/components/schemas/UptimeDayStatus" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/incidents:
+    get:
+      tags: [public]
+      summary: Incidents of public services from the last 90 days (newest first, at most 50)
+      description: Uses a reduced shape without internal details such as service URLs or agent IDs.
+      operationId: getPublicIncidents
+      responses:
+        "200":
+          description: Incidents with their updates
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/PublicIncident" }
+  /api/maintenance:
+    get:
+      tags: [public]
+      summary: Active and upcoming maintenance windows
+      operationId: getPublicMaintenance
+      responses:
+        "200":
+          description: Maintenance windows ending in the future
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/MaintenanceWindow" }
+
+  # ─── Agent ───────────────────────────────────────────────────────
+  /api/agent/register:
+    post:
+      tags: [agent]
+      summary: Register an agent with a group enrollment token
+      description: |
+        Send the agent group's enrollment token as the bearer token. Registering
+        again with the same name in the same group rotates the agent's token.
+      operationId: registerAgent
+      security:
+        - enrollmentToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentRegisterRequest" }
+      responses:
+        "201":
+          description: Registered; use the returned token for other agent calls
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentRegisterResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/agent/status:
+    post:
+      tags: [agent]
+      summary: Report a batch of check results
+      operationId: reportStatus
+      security:
+        - agentToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentStatusRequest" }
+      responses:
+        "200":
+          description: Number of results stored, and of results dropped because the service is not assigned to this agent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  received: { type: integer }
+                  rejected: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/agent/config:
+    get:
+      tags: [agent]
+      summary: Services this agent should check
+      operationId: getAgentConfig
+      security:
+        - agentToken: []
+      responses:
+        "200":
+          description: Service list and global defaults
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentConfigResponse" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/agent/heartbeat:
+    post:
+      tags: [agent]
+      summary: Heartbeat, optionally with updated metadata
+      operationId: agentHeartbeat
+      security:
+        - agentToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                metadata:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/agent/discovery:
+    post:
+      tags: [agent]
+      summary: Report services discovered in the cluster
+      description: |
+        The master creates or updates discovered services owned by this agent.
+        When `complete` is true it also removes discovered services that are no
+        longer in the list. New discovered services are private until an admin
+        makes them public.
+      operationId: reportDiscovery
+      security:
+        - agentToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentDiscoveryRequest" }
+      responses:
+        "200":
+          description: Counts of created, updated and pruned services
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  created: { type: integer }
+                  updated: { type: integer }
+                  pruned: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+
+  # ─── Admin ───────────────────────────────────────────────────────
+  /api/admin/login:
+    post:
+      tags: [admin]
+      summary: Log in and get a JWT (valid 24 hours)
+      description: Failed attempts are limited per client IP and per account; when blocked the answer is 429 with Retry-After.
+      operationId: adminLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Logged in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  name: { type: string }
+                  email: { type: string }
+                  role: { $ref: "#/components/schemas/AdminRole" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/admin/me:
+    get:
+      tags: [users]
+      summary: The signed-in user
+      operationId: getMe
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: User
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/me/password:
+    put:
+      tags: [users]
+      summary: Change your own password
+      description: Signs out your other sessions and returns a new token for this one. Any role may call it.
+      operationId: changeMyPassword
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string, format: password }
+                new_password: { type: string, format: password, minLength: 10 }
+      responses:
+        "200":
+          description: Password changed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  token: { type: string }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/admin/users:
+    get:
+      tags: [users]
+      summary: List users
+      operationId: listUsers
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Users
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AdminUser" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [users]
+      summary: Add a user (admin role)
+      operationId: createUser
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, role, password]
+              properties:
+                email: { type: string, format: email }
+                name: { type: string }
+                role: { $ref: "#/components/schemas/AdminRole" }
+                password: { type: string, format: password, minLength: 10 }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/admin/users/{id}:
+    put:
+      tags: [users]
+      summary: Change a user's name or role, or set a new password (admin role)
+      description: A role or password change signs the user out. The last admin can't be demoted.
+      operationId: updateUser
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                role: { $ref: "#/components/schemas/AdminRole" }
+                password: { type: string, format: password, minLength: 10 }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+    delete:
+      tags: [users]
+      summary: Delete a user (admin role)
+      description: You can't delete yourself or the last admin.
+      operationId: deleteUser
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+
+  /api/admin/agents:
+    get:
+      tags: [admin]
+      summary: List agents
+      operationId: listAgents
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Agents with their group
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Agent" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/agent-groups:
+    get:
+      tags: [admin]
+      summary: List agent groups (tokens are not returned)
+      operationId: listAgentGroups
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Agent groups
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AgentGroup" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [admin]
+      summary: Create an agent group
+      description: The enrollment token is returned only in this response.
+      operationId: createAgentGroup
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "201":
+          description: Created, with its enrollment token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentGroup" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/agent-groups/{id}:
+    delete:
+      tags: [admin]
+      summary: Delete an agent group and its agents
+      operationId: deleteAgentGroup
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/services:
+    get:
+      tags: [admin]
+      summary: List all services (public and private)
+      operationId: listServices
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Services
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Service" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [admin]
+      summary: Create a service
+      operationId: createService
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateServiceRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/services/{id}:
+    put:
+      tags: [admin]
+      summary: Update a service (only the fields sent are changed)
+      operationId: updateService
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateServiceRequest" }
+      responses:
+        "200":
+          description: Updated service
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Service" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [admin]
+      summary: Delete a service
+      operationId: deleteService
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/incidents:
+    get:
+      tags: [admin]
+      summary: List all incidents
+      operationId: listIncidents
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Incidents with updates and service
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Incident" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [admin]
+      summary: Create a manual incident
+      operationId: createIncident
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateIncidentRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Incident" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/incidents/{id}:
+    put:
+      tags: [admin]
+      summary: Post an update to an incident (and change its status)
+      operationId: updateIncident
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, message]
+              properties:
+                status: { $ref: "#/components/schemas/IncidentStatus" }
+                message: { type: string }
+      responses:
+        "200":
+          description: Updated incident
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Incident" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/maintenance:
+    get:
+      tags: [admin]
+      summary: List maintenance windows
+      operationId: listMaintenance
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Maintenance windows, newest first
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/MaintenanceWindow" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [admin]
+      summary: Schedule a maintenance window
+      description: scheduled_end must be after scheduled_start.
+      operationId: createMaintenance
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MaintenanceRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MaintenanceWindow" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  # ─── Alerts ──────────────────────────────────────────────────────
+  /api/admin/maintenance/{id}:
+    put:
+      tags: [admin]
+      summary: Change a maintenance window (replaces all fields)
+      operationId: updateMaintenance
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/MaintenanceRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MaintenanceWindow" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [admin]
+      summary: Delete a maintenance window
+      operationId: deleteMaintenance
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/alerts/channels:
+    get:
+      tags: [alerts]
+      summary: List alert channels
+      operationId: listChannels
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Channels
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/NotificationChannel" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [alerts]
+      summary: Create an alert channel
+      operationId: createChannel
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationChannelInput" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationChannel" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/alerts/channels/{id}:
+    put:
+      tags: [alerts]
+      summary: Update an alert channel
+      operationId: updateChannel
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotificationChannelInput" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationChannel" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [alerts]
+      summary: Delete an alert channel
+      operationId: deleteChannel
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/alerts/channels/{id}/test:
+    post:
+      tags: [alerts]
+      summary: Send a test alert through a channel
+      operationId: testChannel
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Admin JWT from /api/admin/login
+    agentToken:
+      type: http
+      scheme: bearer
+      description: Per-agent token returned by /api/agent/register
+    metricsToken:
+      type: http
+      scheme: bearer
+      description: METRICS_TOKEN, when the master is configured with one
+    enrollmentToken:
+      type: http
+      scheme: bearer
+      description: Agent group enrollment token, shown once when the group is created
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Success:
+      description: OK
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/SuccessResponse" }
+    BadRequest:
+      description: Invalid request
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Missing, invalid or expired credentials
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Needs the admin role
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: Conflicts with existing data (duplicate email, last admin)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyRequests:
+      description: Too many failed attempts
+      headers:
+        Retry-After:
+          description: Seconds until another attempt is allowed
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        message: { type: string }
+    SuccessResponse:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+        data: {}
+
+    AdminRole:
+      type: string
+      enum: [admin, viewer]
+    AdminUser:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        name: { type: string }
+        role: { $ref: "#/components/schemas/AdminRole" }
+        created_at: { type: string, format: date-time }
+    ServiceStatus:
+      type: string
+      enum: [up, down, degraded, unknown]
+    ServiceType:
+      type: string
+      enum: [http, tcp]
+    IncidentStatus:
+      type: string
+      enum: [investigating, identified, monitoring, resolved]
+    IncidentSeverity:
+      type: string
+      enum: [minor, major, critical]
+
+    PublicServiceStatus:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        type: { type: string }
+        status: { $ref: "#/components/schemas/ServiceStatus" }
+        group_name: { type: string }
+        uptime_pct: { type: number, description: Average daily uptime over 90 days }
+        history:
+          type: array
+          items: { $ref: "#/components/schemas/UptimeDayStatus" }
+    UptimeDayStatus:
+      type: object
+      properties:
+        date: { type: string, format: date }
+        uptime_pct: { type: number }
+        status:
+          type: string
+          enum: [up, partial, degraded, down]
+
+    Incident:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        service_id: { type: [string, "null"], format: uuid }
+        title: { type: string }
+        description: { type: string }
+        status: { $ref: "#/components/schemas/IncidentStatus" }
+        severity: { $ref: "#/components/schemas/IncidentSeverity" }
+        started_at: { type: string, format: date-time }
+        resolved_at: { type: [string, "null"], format: date-time }
+        is_manual: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        updates:
+          type: array
+          items: { $ref: "#/components/schemas/IncidentUpdate" }
+        service: { $ref: "#/components/schemas/Service" }
+    PublicIncident:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        service_id: { type: [string, "null"], format: uuid }
+        title: { type: string }
+        description: { type: string }
+        status: { $ref: "#/components/schemas/IncidentStatus" }
+        severity: { $ref: "#/components/schemas/IncidentSeverity" }
+        started_at: { type: string, format: date-time }
+        resolved_at: { type: [string, "null"], format: date-time }
+        updates:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              status: { type: string }
+              message: { type: string }
+              created_at: { type: string, format: date-time }
+        service:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            status: { $ref: "#/components/schemas/ServiceStatus" }
+    IncidentUpdate:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        incident_id: { type: string, format: uuid }
+        status: { type: string }
+        message: { type: string }
+        created_at: { type: string, format: date-time }
+    CreateIncidentRequest:
+      type: object
+      required: [title, severity, status]
+      properties:
+        service_id: { type: [string, "null"], format: uuid }
+        title: { type: string }
+        description: { type: string }
+        severity: { $ref: "#/components/schemas/IncidentSeverity" }
+        status: { $ref: "#/components/schemas/IncidentStatus" }
+
+    MaintenanceWindow:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        service_ids:
+          type: array
+          items: { type: string, format: uuid }
+        scheduled_start: { type: string, format: date-time }
+        scheduled_end: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+    MaintenanceRequest:
+      type: object
+      description: |
+        While a window is active, outages of the services it covers open no
+        incident and send no alert. If a service is still down when the window
+        ends, its incident opens then. An empty service_ids covers every service.
+      required: [title, scheduled_start, scheduled_end]
+      properties:
+        title: { type: string }
+        description: { type: string }
+        service_ids:
+          type: array
+          items: { type: string, format: uuid }
+        scheduled_start: { type: string, format: date-time }
+        scheduled_end: { type: string, format: date-time }
+
+    Service:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        agent_id: { type: [string, "null"], format: uuid }
+        name: { type: string }
+        type: { $ref: "#/components/schemas/ServiceType" }
+        url: { type: string, description: "URL for http, host:port for tcp" }
+        check_interval: { type: integer, description: Seconds }
+        timeout: { type: integer, description: Seconds }
+        retries: { type: integer }
+        failure_threshold: { type: integer }
+        status: { $ref: "#/components/schemas/ServiceStatus" }
+        is_public: { type: boolean }
+        group_name: { type: string }
+        source:
+          type: string
+          enum: [manual, discovered]
+        discovery_key: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        agent: { $ref: "#/components/schemas/Agent" }
+    CreateServiceRequest:
+      type: object
+      required: [name, type, url]
+      properties:
+        name: { type: string }
+        type: { $ref: "#/components/schemas/ServiceType" }
+        url: { type: string }
+        agent_id: { type: [string, "null"], format: uuid }
+        check_interval: { type: integer, default: 30 }
+        timeout: { type: integer, default: 10 }
+        retries: { type: integer, default: 3 }
+        failure_threshold: { type: integer, default: 3 }
+        is_public: { type: boolean }
+        group_name: { type: string }
+    UpdateServiceRequest:
+      type: object
+      properties:
+        name: { type: string }
+        type: { $ref: "#/components/schemas/ServiceType" }
+        url: { type: string }
+        check_interval: { type: integer }
+        timeout: { type: integer }
+        retries: { type: integer }
+        failure_threshold: { type: integer }
+        is_public: { type: boolean }
+        group_name: { type: string }
+
+    AgentGroup:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        token: { type: string, description: Enrollment token, only in the create response }
+        created_at: { type: string, format: date-time }
+    Agent:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        agent_group_id: { type: [string, "null"], format: uuid }
+        name: { type: string }
+        status:
+          type: string
+          enum: [pending, active, inactive, offline]
+          description: offline means no heartbeat for AGENT_OFFLINE_AFTER
+        last_heartbeat: { type: [string, "null"], format: date-time }
+        metadata:
+          type: object
+          additionalProperties: true
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        group: { $ref: "#/components/schemas/AgentGroup" }
+    AgentRegisterRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        metadata:
+          type: object
+          additionalProperties: true
+    AgentRegisterResponse:
+      type: object
+      properties:
+        agent_id: { type: string, format: uuid }
+        token: { type: string }
+    CheckResultItem:
+      type: object
+      required: [service_id, checked_at]
+      properties:
+        service_id: { type: string, format: uuid }
+        url: { type: string }
+        status_code: { type: integer }
+        response_time_ms: { type: integer }
+        is_up: { type: boolean }
+        error_message: { type: string }
+        checked_at: { type: string, format: date-time }
+    AgentStatusRequest:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items: { $ref: "#/components/schemas/CheckResultItem" }
+    AgentConfigResponse:
+      type: object
+      properties:
+        services:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              type: { $ref: "#/components/schemas/ServiceType" }
+              url: { type: string }
+              check_interval: { type: integer }
+              timeout: { type: integer }
+              retries: { type: integer }
+              failure_threshold: { type: integer }
+        global_config:
+          type: object
+          properties:
+            default_interval: { type: integer }
+            default_timeout: { type: integer }
+    AgentDiscoveryRequest:
+      type: object
+      properties:
+        complete:
+          type: boolean
+          description: True when this is the agent's full view, allowing removal of vanished services
+        services:
+          type: array
+          items:
+            type: object
+            required: [key, name, url]
+            properties:
+              key: { type: string, example: svc/default/my-api }
+              name: { type: string }
+              namespace: { type: string }
+              url: { type: string }
+
+    NotificationChannel:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        type:
+          type: string
+          enum: [email, slack, webhook]
+        config:
+          type: object
+          additionalProperties: true
+          description: Channel settings (SMTP host and credentials, Slack webhook URL, or webhook URL and headers)
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    NotificationChannelInput:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string }
+        type:
+          type: string
+          enum: [email, slack, webhook]
+        config:
+          type: object
+          additionalProperties: true
+        enabled: { type: boolean }

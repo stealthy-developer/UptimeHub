@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -28,11 +29,22 @@ type Config struct {
 	// AgentOfflineAfter is how long an agent may go without a heartbeat
 	// before it is marked offline and its services are set to "unknown"
 	AgentOfflineAfter time.Duration
+
+	// TrustedProxies are the proxy addresses/CIDRs allowed to set
+	// X-Forwarded-For. Empty keeps Gin's default.
+	TrustedProxies []string
+
+	// LogFormat is "json" (default outside development) or "text"
+	LogFormat string
+	// LogLevel is debug, info, warn or error
+	LogLevel string
+	// MetricsToken, when set, is required as a bearer token on /metrics
+	MetricsToken string
 }
 
 // Load reads configuration from environment variables
 func Load() *Config {
-	return &Config{
+	cfg := &Config{
 		AppEnv:        getEnv("APP_ENV", "development"),
 		AppPort:       getEnv("APP_PORT", "8080"),
 		DBHost:        getEnv("DB_HOST", "localhost"),
@@ -48,7 +60,18 @@ func Load() *Config {
 
 		CheckRetentionDays: getEnvInt("CHECK_RETENTION_DAYS", 90),
 		AgentOfflineAfter:  time.Duration(getEnvInt("AGENT_OFFLINE_AFTER", 180)) * time.Second,
+		TrustedProxies:     splitList(getEnv("TRUSTED_PROXIES", "")),
+		LogLevel:           getEnv("LOG_LEVEL", "info"),
+		MetricsToken:       getEnv("METRICS_TOKEN", ""),
 	}
+	defaultFormat := "json"
+	if cfg.IsDevelopment() {
+		defaultFormat = "text"
+	}
+	if cfg.LogFormat = getEnv("LOG_FORMAT", ""); cfg.LogFormat == "" {
+		cfg.LogFormat = defaultFormat
+	}
+	return cfg
 }
 
 // insecureJWTSecrets are placeholder values that must never reach production
@@ -102,4 +125,15 @@ func getEnvInt(key string, fallback int) int {
 		}
 	}
 	return fallback
+}
+
+// splitList parses a comma-separated list, dropping empty items
+func splitList(s string) []string {
+	var out []string
+	for _, item := range strings.Split(s, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }

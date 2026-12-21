@@ -1,0 +1,165 @@
+{{- if .Values.agent.enabled }}
+{{- if and (not .Values.agent.existingSecret) (not .Values.agent.enrollmentToken) }}
+{{- fail "agent.enabled needs agent.enrollmentToken or agent.existingSecret (create a token in Admin -> Agents -> Groups)" }}
+{{- end }}
+{{- if not .Values.agent.existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "uptimehub.agent.secretName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "uptimehub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+type: Opaque
+stringData:
+  ENROLLMENT_TOKEN: {{ .Values.agent.enrollmentToken | quote }}
+---
+{{- end }}
+{{- if .Values.agent.serviceAccount.create }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "uptimehub.agent.serviceAccountName" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "uptimehub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+  {{- with .Values.agent.serviceAccount.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+---
+{{- end }}
+{{- if .Values.agent.rbac.create }}
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "uptimehub.agent.fullname" . }}
+  labels:
+    {{- include "uptimehub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+rules:
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "uptimehub.agent.fullname" . }}
+  labels:
+    {{- include "uptimehub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "uptimehub.agent.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "uptimehub.agent.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+---
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "uptimehub.agent.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "uptimehub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: agent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "uptimehub.selectorLabels" (dict "ctx" . "component" "agent") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "uptimehub.selectorLabels" (dict "ctx" . "component" "agent") | nindent 8 }}
+      {{- with .Values.agent.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "uptimehub.agent.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agent.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: agent
+          image: {{ include "uptimehub.image" (dict "ctx" . "image" .Values.agent.image) | quote }}
+          imagePullPolicy: {{ .Values.agent.image.pullPolicy }}
+          ports:
+            - name: health
+              containerPort: {{ .Values.agent.healthPort }}
+              protocol: TCP
+          env:
+            - name: MASTER_URL
+              value: {{ include "uptimehub.agent.masterUrl" . | quote }}
+            - name: AGENT_NAME
+              value: {{ .Values.agent.name | default (printf "%s-local" .Release.Name) | quote }}
+            - name: IN_CLUSTER
+              value: "true"
+            - name: KUBE_NAMESPACE
+              value: {{ .Values.agent.watchNamespace | quote }}
+            - name: DEFAULT_INTERVAL
+              value: {{ .Values.agent.defaultInterval | quote }}
+            - name: DEFAULT_TIMEOUT
+              value: {{ .Values.agent.defaultTimeout | quote }}
+            - name: HEARTBEAT_INTERVAL
+              value: {{ .Values.agent.heartbeatInterval | quote }}
+            - name: CONFIG_SYNC_INTERVAL
+              value: {{ .Values.agent.configSyncInterval | quote }}
+            - name: RECHECK_INTERVAL
+              value: {{ .Values.agent.recheckInterval | quote }}
+            - name: REPORT_INTERVAL
+              value: {{ .Values.agent.reportInterval | quote }}
+            - name: HEALTH_ADDR
+              value: {{ printf ":%d" (int .Values.agent.healthPort) | quote }}
+            - name: ENROLLMENT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "uptimehub.agent.secretName" . }}
+                  key: ENROLLMENT_TOKEN
+            {{- with .Values.agent.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.agent.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.agent.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.agent.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.agent.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.agent.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agent.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agent.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

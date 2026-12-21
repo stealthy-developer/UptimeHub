@@ -1,0 +1,223 @@
+# Default values for the UptimeHub full-stack chart.
+#
+# One install gives you: the master API, the status page + admin UI
+# (frontend), a PostgreSQL database (or point it at your own), an optional
+# Ingress, and optionally an agent that monitors this same cluster.
+# For other clusters, install the separate `uptimehub-agent` chart there.
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Image tag used by every component unless overridden per component.
+# Until the first versioned release is published, "latest" tracks main.
+imageTag: "latest"
+
+imagePullSecrets: []
+
+# ─── Master (Go API) ────────────────────────────────────────────────
+master:
+  image:
+    repository: ghcr.io/stealthy-developer/uptimehub-master
+    tag: ""             # defaults to .Values.imageTag, then appVersion
+    pullPolicy: IfNotPresent
+  replicaCount: 1       # background workers are not yet leader-elected; keep 1
+  env: production       # APP_ENV; "development" relaxes security checks
+  port: 8080
+  corsOrigins: ""       # defaults to the Ingress host when ingress is enabled
+  checkRetentionDays: 90
+  agentOfflineAfter: 180  # seconds without a heartbeat before an agent is marked offline
+
+  # Secrets: JWT_SECRET (required, 32+ chars) and ADMIN_PASSWORD (optional;
+  # empty = a random password is printed once in the master logs on first
+  # start). Either set them here or point to an existing Secret that has the
+  # keys JWT_SECRET and (optionally) ADMIN_PASSWORD.
+  jwtSecret: ""         # empty = generated once and kept across upgrades
+  adminEmail: admin@uptimehub.local
+  adminPassword: ""
+  existingSecret: ""
+
+  extraEnv: []
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile: { type: RuntimeDefault }
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities: { drop: ["ALL"] }
+  livenessProbe:
+    httpGet: { path: /livez, port: http }
+    initialDelaySeconds: 10
+    periodSeconds: 20
+    failureThreshold: 3
+  readinessProbe:
+    # Ready once the database answers
+    httpGet: { path: /readyz, port: http }
+    initialDelaySeconds: 5
+    periodSeconds: 10
+  logFormat: json       # json or text
+  logLevel: info        # debug, info, warn or error
+  # Bearer token required on /metrics; empty leaves it open inside the
+  # cluster (the Ingress never routes /metrics)
+  metricsToken: ""
+  service:
+    type: ClusterIP
+    port: 8080
+
+# ─── Prometheus ─────────────────────────────────────────────────────
+metrics:
+  serviceMonitor:
+    # Needs the Prometheus Operator CRDs (monitoring.coreos.com/v1)
+    enabled: false
+    interval: 30s
+    labels: {}
+
+# ─── Frontend (status page + admin UI) ─────────────────────────────
+frontend:
+  enabled: true
+  image:
+    repository: ghcr.io/stealthy-developer/uptimehub-frontend
+    tag: ""
+    pullPolicy: IfNotPresent
+  replicaCount: 1
+  port: 3000
+  # Browsers call the frontend's own /api, which it forwards to the master
+  # Service (API_URL is set automatically). The Ingress also sends /api
+  # straight to the master.
+  extraEnv: []
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 384Mi }
+  podAnnotations: {}
+  podLabels: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1001
+    runAsGroup: 1001
+    seccompProfile: { type: RuntimeDefault }
+  securityContext:
+    allowPrivilegeEscalation: false
+    capabilities: { drop: ["ALL"] }
+  livenessProbe:
+    tcpSocket: { port: http }
+    initialDelaySeconds: 10
+    periodSeconds: 20
+  readinessProbe:
+    httpGet: { path: /, port: http }
+    initialDelaySeconds: 5
+    periodSeconds: 10
+  service:
+    type: ClusterIP
+    port: 3000
+
+# ─── Ingress (one host: / -> frontend, /api and /health -> master) ──
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  host: uptime.example.com
+  tls: []
+  #  - secretName: uptimehub-tls
+  #    hosts: [uptime.example.com]
+
+# ─── Database ───────────────────────────────────────────────────────
+# Bundled single-instance PostgreSQL. Fine for small installs and trials;
+# for production consider a managed database (set enabled=false and fill
+# externalDatabase).
+postgresql:
+  enabled: true
+  image:
+    repository: postgres
+    tag: "17-alpine"
+    pullPolicy: IfNotPresent
+  database: uptimehub
+  username: uptimehub
+  password: ""          # empty = generated once and kept across upgrades
+  existingSecret: ""    # Secret with key POSTGRES_PASSWORD
+  persistence:
+    enabled: true
+    size: 8Gi
+    storageClass: ""    # empty = cluster default
+    accessModes: [ReadWriteOnce]
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { cpu: "1", memory: 1Gi }
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+externalDatabase:
+  host: ""
+  port: 5432
+  database: uptimehub
+  username: uptimehub
+  password: ""
+  existingSecret: ""    # Secret with key DB_PASSWORD
+  sslMode: require
+
+# ─── Agent for this cluster (optional) ──────────────────────────────
+# Needs an enrollment token, which you create in the admin UI
+# (Admin -> Agents -> Groups) after the first install. Then upgrade with
+# --set agent.enabled=true --set agent.enrollmentToken=<token>.
+agent:
+  enabled: false
+  image:
+    repository: ghcr.io/stealthy-developer/uptimehub-agent
+    tag: ""
+    pullPolicy: IfNotPresent
+  name: ""              # defaults to "<release>-local"
+  masterUrl: ""         # defaults to the in-cluster master Service
+  enrollmentToken: ""
+  existingSecret: ""    # Secret with key ENROLLMENT_TOKEN
+  watchNamespace: ""    # empty = all namespaces
+  defaultInterval: 30
+  defaultTimeout: 10
+  heartbeatInterval: 60
+  configSyncInterval: 60
+  recheckInterval: 10   # how soon a failing service is checked again
+  reportInterval: 5     # how often results are sent to the master
+  healthPort: 8081      # /livez, /readyz and /metrics
+  livenessProbe:
+    httpGet: { path: /livez, port: health }
+    initialDelaySeconds: 5
+    periodSeconds: 20
+  readinessProbe:
+    # Ready once registered with the master and its config is loaded
+    httpGet: { path: /readyz, port: health }
+    initialDelaySeconds: 5
+    periodSeconds: 10
+  extraEnv: []
+  serviceAccount:
+    create: true
+    name: ""
+    annotations: {}
+  rbac:
+    create: true
+  resources:
+    requests: { cpu: 50m, memory: 64Mi }
+    limits: { cpu: 200m, memory: 150Mi }
+  podAnnotations: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 65532
+    runAsGroup: 65532
+    seccompProfile: { type: RuntimeDefault }
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities: { drop: ["ALL"] }

@@ -1,0 +1,134 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "uptimehub.master.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "uptimehub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: master
+spec:
+  replicas: {{ .Values.master.replicaCount }}
+  strategy:
+    # Background workers (aggregation, retention) must not run twice
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "uptimehub.selectorLabels" (dict "ctx" . "component" "master") | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "uptimehub.selectorLabels" (dict "ctx" . "component" "master") | nindent 8 }}
+        {{- with .Values.master.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      annotations:
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum }}
+        {{- with .Values.master.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      automountServiceAccountToken: false
+      {{- with .Values.master.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: master
+          image: {{ include "uptimehub.image" (dict "ctx" . "image" .Values.master.image) | quote }}
+          imagePullPolicy: {{ .Values.master.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.master.port }}
+              protocol: TCP
+          env:
+            - name: APP_ENV
+              value: {{ .Values.master.env | quote }}
+            - name: APP_PORT
+              value: {{ .Values.master.port | quote }}
+            - name: DB_HOST
+              value: {{ include "uptimehub.db.host" . | quote }}
+            - name: DB_PORT
+              value: {{ include "uptimehub.db.port" . | quote }}
+            - name: DB_NAME
+              value: {{ include "uptimehub.db.name" . | quote }}
+            - name: DB_USER
+              value: {{ include "uptimehub.db.user" . | quote }}
+            - name: DB_SSLMODE
+              value: {{ include "uptimehub.db.sslMode" . | quote }}
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "uptimehub.db.secretName" . }}
+                  key: {{ include "uptimehub.db.secretKey" . }}
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "uptimehub.master.secretName" . }}
+                  key: JWT_SECRET
+            - name: ADMIN_EMAIL
+              value: {{ .Values.master.adminEmail | quote }}
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "uptimehub.master.secretName" . }}
+                  key: ADMIN_PASSWORD
+                  optional: true
+            - name: CORS_ORIGINS
+              value: {{ .Values.master.corsOrigins | default (ternary (printf "%s://%s" (ternary "https" "http" (not (empty .Values.ingress.tls))) .Values.ingress.host) "http://localhost:3000" .Values.ingress.enabled) | quote }}
+            - name: CHECK_RETENTION_DAYS
+              value: {{ .Values.master.checkRetentionDays | quote }}
+            - name: AGENT_OFFLINE_AFTER
+              value: {{ .Values.master.agentOfflineAfter | quote }}
+            - name: LOG_FORMAT
+              value: {{ .Values.master.logFormat | quote }}
+            - name: LOG_LEVEL
+              value: {{ .Values.master.logLevel | quote }}
+            {{- if or .Values.master.metricsToken .Values.master.existingSecret }}
+            - name: METRICS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "uptimehub.master.secretName" . }}
+                  key: METRICS_TOKEN
+                  optional: true
+            {{- end }}
+            {{- with .Values.master.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.master.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.master.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.master.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.master.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+      {{- with .Values.master.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.master.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.master.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

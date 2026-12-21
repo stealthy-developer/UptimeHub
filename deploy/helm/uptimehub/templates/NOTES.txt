@@ -1,0 +1,39 @@
+UptimeHub {{ .Chart.AppVersion }} is installed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+{{- if .Values.ingress.enabled }}
+
+Status page:  http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}/
+Admin UI:     http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}/admin/login
+{{- else }}
+
+No Ingress is enabled. To try it locally:
+{{- if .Values.frontend.enabled }}
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "uptimehub.frontend.fullname" . }} 3000:{{ .Values.frontend.service.port }}
+
+Then open http://localhost:3000/admin/login
+{{- else }}
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "uptimehub.master.fullname" . }} 8080:{{ .Values.master.service.port }}
+{{- end }}
+{{- end }}
+
+Admin login: {{ .Values.master.adminEmail }}
+{{- if or .Values.master.adminPassword .Values.master.existingSecret }}
+Password:    the ADMIN_PASSWORD you provided.
+{{- else }}
+Password:    generated on first start and printed once in the master logs:
+
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "uptimehub.master.fullname" . }} | grep -i "admin password"
+{{- end }}
+
+{{- if not .Values.agent.enabled }}
+
+To monitor this cluster, create an agent group in Admin -> Agents -> Groups,
+copy its enrollment token, then:
+
+  helm upgrade {{ .Release.Name }} <chart> -n {{ .Release.Namespace }} --reuse-values \
+    --set agent.enabled=true --set agent.enrollmentToken=<token>
+
+For other clusters, install the uptimehub-agent chart there.
+{{- end }}

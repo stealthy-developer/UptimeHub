@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,18 +17,33 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
 	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/ratelimit"
+	"github.com/stealthy-developer/UptimeHub/master/internal/security"
 )
 
 // AdminHandler handles admin-related API endpoints
 type AdminHandler struct {
 	db        *gorm.DB
 	jwtSecret string
+
+	// Failed logins are limited per client IP and per account
+	loginByIP      *ratelimit.Limiter
+	loginByAccount *ratelimit.Limiter
 }
 
 // NewAdminHandler creates a new AdminHandler
 func NewAdminHandler(db *gorm.DB, jwtSecret string) *AdminHandler {
-	return &AdminHandler{db: db, jwtSecret: jwtSecret}
+	return &AdminHandler{
+		db:             db,
+		jwtSecret:      jwtSecret,
+		loginByIP:      ratelimit.New(20, 15*time.Minute),
+		loginByAccount: ratelimit.New(10, 15*time.Minute),
+	}
 }
+
+// dummyHash is compared against when the email is unknown, so a login for a
+// missing account takes as long as one with a wrong password.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("uptimehub-dummy-password"), bcrypt.DefaultCost)
 
 // Login handles POST /api/admin/login
 func (h *AdminHandler) Login(c *gin.Context) {
@@ -36,16 +53,42 @@ func (h *AdminHandler) Login(c *gin.Context) {
 		return
 	}
 
-	var user models.AdminUser
-	if err := h.db.Where("email = ?", req.Email).First(&user).Error; err != nil {
+	ipKey := c.ClientIP()
+	accountKey := normalizeEmail(req.Email)
+	for _, l := range []struct {
+		limiter *ratelimit.Limiter
+		key     string
+	}{{h.loginByIP, ipKey}, {h.loginByAccount, accountKey}} {
+		if blocked, wait := l.limiter.Blocked(l.key); blocked {
+			retry := int(wait.Seconds()) + 1
+			c.Header("Retry-After", strconv.Itoa(retry))
+			c.JSON(http.StatusTooManyRequests, dto.ErrorResponse{
+				Error:   "Too many failed sign-in attempts",
+				Message: fmt.Sprintf("Try again in %d minute(s).", (retry+59)/60),
+			})
+			return
+		}
+	}
+
+	fail := func() {
+		h.loginByIP.Fail(ipKey)
+		h.loginByAccount.Fail(accountKey)
 		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "Invalid credentials"})
+	}
+
+	var user models.AdminUser
+	if err := h.db.Where("LOWER(email) = ?", accountKey).First(&user).Error; err != nil {
+		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(req.Password))
+		fail()
 		return
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
-		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "Invalid credentials"})
+		fail()
 		return
 	}
+
+	h.loginByAccount.Reset(accountKey)
 
 	token, err := middleware.GenerateJWT(&user, h.jwtSecret)
 	if err != nil {
@@ -57,6 +100,7 @@ func (h *AdminHandler) Login(c *gin.Context) {
 		Token: token,
 		Name:  user.Name,
 		Email: user.Email,
+		Role:  user.Role,
 	})
 }
 
@@ -96,7 +140,7 @@ func (h *AdminHandler) CreateAgentGroup(c *gin.Context) {
 
 	group := models.AgentGroup{
 		Name:  req.Name,
-		Token: token,
+		Token: security.HashToken(token), // only the digest is stored
 	}
 
 	if err := h.db.Create(&group).Error; err != nil {
@@ -107,7 +151,7 @@ func (h *AdminHandler) CreateAgentGroup(c *gin.Context) {
 	c.JSON(http.StatusCreated, dto.AgentGroupResponse{
 		ID:        group.ID,
 		Name:      group.Name,
-		Token:     group.Token, // Return token ONLY on creation
+		Token:     token, // plaintext is returned ONLY on creation
 		CreatedAt: group.CreatedAt,
 	})
 }
@@ -367,6 +411,10 @@ func (h *AdminHandler) CreateMaintenance(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
 		return
 	}
+	if !req.ScheduledEnd.After(req.ScheduledStart) {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: "scheduled_end must be after scheduled_start"})
+		return
+	}
 
 	window := models.MaintenanceWindow{
 		Title:          req.Title,
@@ -382,6 +430,65 @@ func (h *AdminHandler) CreateMaintenance(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, window)
+}
+
+// UpdateMaintenance handles PUT /api/admin/maintenance/:id (replaces all fields)
+func (h *AdminHandler) UpdateMaintenance(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid maintenance ID"})
+		return
+	}
+
+	var window models.MaintenanceWindow
+	if err := h.db.First(&window, "id = ?", id).Error; err != nil {
+		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Maintenance window not found"})
+		return
+	}
+
+	var req dto.CreateMaintenanceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
+		return
+	}
+	if !req.ScheduledEnd.After(req.ScheduledStart) {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: "scheduled_end must be after scheduled_start"})
+		return
+	}
+
+	window.Title = req.Title
+	window.Description = req.Description
+	window.ServiceIDs = models.UUIDArray(req.ServiceIDs)
+	window.ScheduledStart = req.ScheduledStart
+	window.ScheduledEnd = req.ScheduledEnd
+
+	if err := h.db.Save(&window).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to update maintenance window"})
+		return
+	}
+
+	c.JSON(http.StatusOK, window)
+}
+
+// DeleteMaintenance handles DELETE /api/admin/maintenance/:id
+func (h *AdminHandler) DeleteMaintenance(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid maintenance ID"})
+		return
+	}
+
+	res := h.db.Delete(&models.MaintenanceWindow{}, "id = ?", id)
+	if res.Error != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to delete maintenance window"})
+		return
+	}
+	if res.RowsAffected == 0 {
+		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Maintenance window not found"})
+		return
+	}
+
+	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "Maintenance window deleted"})
 }
 
 func defaultInt(val, def int) int {

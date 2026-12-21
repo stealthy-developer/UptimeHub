@@ -80,6 +80,10 @@ export const updateIncident = (id: string, data: Record<string, unknown>) =>
 export const getAdminMaintenance = () => adminApi.get('/api/admin/maintenance');
 export const createMaintenance = (data: Record<string, unknown>) =>
     adminApi.post('/api/admin/maintenance', data);
+export const updateMaintenance = (id: string, data: Record<string, unknown>) =>
+    adminApi.put(`/api/admin/maintenance/${id}`, data);
+export const deleteMaintenance = (id: string) =>
+    adminApi.delete(`/api/admin/maintenance/${id}`);
 
 // Admin — Alerts
 export const getNotificationChannels = () => adminApi.get('/api/admin/alerts/channels');
@@ -91,3 +95,20 @@ export const deleteNotificationChannel = (id: string) =>
     adminApi.delete(`/api/admin/alerts/channels/${id}`);
 export const testNotificationChannel = (id: string) =>
     adminApi.post(`/api/admin/alerts/channels/${id}/test`);
+
+// Admin — Users and own account
+export const getMe = () => adminApi.get('/api/admin/me');
+export const changeMyPassword = (currentPassword: string, newPassword: string) =>
+    adminApi.put('/api/admin/me/password', { current_password: currentPassword, new_password: newPassword });
+export const getUsers = () => adminApi.get('/api/admin/users');
+export const createUser = (data: Record<string, unknown>) => adminApi.post('/api/admin/users', data);
+export const updateUser = (id: string, data: Record<string, unknown>) =>
+    adminApi.put(`/api/admin/users/${id}`, data);
+export const deleteUser = (id: string) => adminApi.delete(`/api/admin/users/${id}`);
+
+// apiErrorMessage turns an API error into a sentence for the UI.
+export function apiErrorMessage(err: unknown, fallback = 'Something went wrong'): string {
+    const data = (err as { response?: { data?: { error?: string; message?: string } } })?.response?.data;
+    if (!data?.error) return fallback;
+    return data.message ? `${data.error}. ${data.message}` : data.error;
+}

@@ -126,17 +126,28 @@ func (s *MonitorService) updateServiceStatus(serviceID uuid.UUID) {
 	oldStatus := service.Status
 	newStatus := computeStatus(recentChecks, threshold)
 
+	now := time.Now()
 	if oldStatus != newStatus {
 		s.db.Model(&service).Update("status", newStatus)
 
 		// Auto-incident management. A service can also come back from
 		// "unknown" (its agent was offline), so resolve open incidents on
 		// any change to "up" and never open a second one for the same outage.
+		// During a maintenance window, outages open no incident and send no
+		// alert.
 		if newStatus == "down" && oldStatus != "down" {
-			s.createAutoIncident(&service)
+			if InMaintenance(s.db, service.ID, now) {
+				log.Printf("🔧 %s is down during maintenance; no incident or alert", service.Name)
+			} else {
+				s.createAutoIncident(&service)
+			}
 		} else if newStatus == "up" {
 			s.resolveAutoIncidents(&service)
 		}
+	} else if newStatus == "down" && !InMaintenance(s.db, service.ID, now) {
+		// Still down after a maintenance window ended: open the incident
+		// that was held back during the window.
+		s.openHeldBackIncident(&service, now)
 	}
 }
 

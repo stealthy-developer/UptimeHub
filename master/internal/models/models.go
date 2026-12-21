@@ -11,7 +11,7 @@ import (
 type AgentGroup struct {
 	ID        uuid.UUID      `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
 	Name      string         `gorm:"size:255;not null;uniqueIndex" json:"name"`
-	Token     string         `gorm:"size:512;not null;uniqueIndex" json:"token"`
+	Token     string         `gorm:"size:512;not null;uniqueIndex" json:"-"` // SHA-256 digest, see security.HashToken
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
@@ -23,7 +23,7 @@ type Agent struct {
 	ID            uuid.UUID      `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
 	AgentGroupID  *uuid.UUID     `gorm:"type:uuid;index" json:"agent_group_id"`
 	Name          string         `gorm:"size:255;not null" json:"name"`
-	Token         string         `gorm:"size:512;not null;uniqueIndex" json:"-"`
+	Token         string         `gorm:"size:512;not null;uniqueIndex" json:"-"`  // SHA-256 digest, see security.HashToken
 	Status        string         `gorm:"size:20;default:'pending'" json:"status"` // pending, active, inactive
 	LastHeartbeat *time.Time     `json:"last_heartbeat"`
 	Metadata      JSON           `gorm:"type:jsonb;default:'{}'" json:"metadata"`
@@ -126,6 +126,7 @@ type AdminUser struct {
 	PasswordHash string         `gorm:"size:255;not null" json:"-"`
 	Name         string         `gorm:"size:255" json:"name"`
 	Role         string         `gorm:"size:20;default:'admin'" json:"role"`
+	TokenVersion int            `gorm:"not null;default:0" json:"-"` // bumped to sign out all sessions
 	CreatedAt    time.Time      `json:"created_at"`
 	UpdatedAt    time.Time      `json:"updated_at"`
 	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`

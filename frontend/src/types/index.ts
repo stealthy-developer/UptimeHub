@@ -76,6 +76,8 @@ export interface Service {
     id: string;
     agent_id: string | null;
     name: string;
+    type: 'http' | 'tcp';
+    source: 'manual' | 'discovered';
     url: string;
     check_interval: number;
     timeout: number;
@@ -89,10 +91,21 @@ export interface Service {
     agent?: Agent;
 }
 
+export type AdminRole = 'admin' | 'viewer';
+
 export interface LoginResponse {
     token: string;
     name: string;
     email: string;
+    role: AdminRole;
+}
+
+export interface AdminUser {
+    id: string;
+    email: string;
+    name: string;
+    role: AdminRole;
+    created_at: string;
 }
 
 export interface NotificationChannel {

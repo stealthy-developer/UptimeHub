@@ -7,13 +7,29 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/security"
 )
 
-// JWTAuth validates JWT tokens for admin endpoints
-func JWTAuth(jwtSecret string) gin.HandlerFunc {
+// Admin roles. Admins can change anything; viewers can only read (and
+// change their own password).
+const (
+	RoleAdmin  = "admin"
+	RoleViewer = "viewer"
+)
+
+// ValidRole reports whether role is a known admin role.
+func ValidRole(role string) bool {
+	return role == RoleAdmin || role == RoleViewer
+}
+
+// JWTAuth validates JWT tokens for admin endpoints. It loads the user on
+// every request, so deleting a user, changing their role or changing their
+// password takes effect immediately (tokens carry the user's token version).
+func JWTAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
 		if authHeader == "" {
@@ -34,7 +50,7 @@ func JWTAuth(jwtSecret string) gin.HandlerFunc {
 				return nil, jwt.ErrSignatureInvalid
 			}
 			return []byte(jwtSecret), nil
-		})
+		}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
 
 		if err != nil || !token.Valid {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
@@ -49,8 +65,58 @@ func JWTAuth(jwtSecret string) gin.HandlerFunc {
 			return
 		}
 
-		c.Set("admin_id", claims["sub"])
-		c.Set("admin_email", claims["email"])
+		sub, _ := claims["sub"].(string)
+		userID, err := uuid.Parse(sub)
+		if err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token claims"})
+			c.Abort()
+			return
+		}
+
+		var user models.AdminUser
+		if err := db.First(&user, "id = ?", userID).Error; err != nil {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "User no longer exists"})
+			c.Abort()
+			return
+		}
+
+		// Tokens issued before token versions existed carry no "ver" and
+		// count as version 0, which is every user's starting version.
+		ver, _ := claims["ver"].(float64)
+		if int(ver) != user.TokenVersion {
+			c.JSON(http.StatusUnauthorized, gin.H{"error": "Session expired, please sign in again"})
+			c.Abort()
+			return
+		}
+
+		c.Set("admin_id", user.ID)
+		c.Set("admin_email", user.Email)
+		c.Set("admin_role", user.Role)
+		c.Set("admin_user", &user)
+		c.Next()
+	}
+}
+
+// AdminOnlyWrites lets viewers read but blocks every other method unless the
+// user is an admin. Routes under /api/admin/me (own profile and password)
+// are open to every signed-in user.
+func AdminOnlyWrites() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		switch c.Request.Method {
+		case http.MethodGet, http.MethodHead, http.MethodOptions:
+			c.Next()
+			return
+		}
+		path := c.FullPath()
+		if path == "/api/admin/me" || strings.HasPrefix(path, "/api/admin/me/") {
+			c.Next()
+			return
+		}
+		if role, _ := c.Get("admin_role"); role != RoleAdmin {
+			c.JSON(http.StatusForbidden, gin.H{"error": "This action needs the admin role"})
+			c.Abort()
+			return
+		}
 		c.Next()
 	}
 }
@@ -62,6 +128,7 @@ func GenerateJWT(user *models.AdminUser, jwtSecret string) (string, error) {
 		"email": user.Email,
 		"name":  user.Name,
 		"role":  user.Role,
+		"ver":   user.TokenVersion,
 		"exp":   time.Now().Add(24 * time.Hour).Unix(),
 		"iat":   time.Now().Unix(),
 	}
@@ -88,7 +155,7 @@ func AgentAuth(db *gorm.DB) gin.HandlerFunc {
 		}
 
 		var agent models.Agent
-		if err := db.Where("token = ? AND status != ?", tokenString, "inactive").First(&agent).Error; err != nil {
+		if err := db.Where("token = ? AND status != ?", security.HashToken(tokenString), "inactive").First(&agent).Error; err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or inactive agent token"})
 			c.Abort()
 			return
