@@ -138,6 +138,8 @@ func main() {
 		// Maintenance
 		admin.GET("/maintenance", adminHandler.ListMaintenance)
 		admin.POST("/maintenance", adminHandler.CreateMaintenance)
+		admin.PUT("/maintenance/:id", adminHandler.UpdateMaintenance)
+		admin.DELETE("/maintenance/:id", adminHandler.DeleteMaintenance)
 
 		// ─── Alerts ─────────────────────────────────────────────────────
 		alertHandler := handlers.NewAlertHandler(db, notifierSvc)

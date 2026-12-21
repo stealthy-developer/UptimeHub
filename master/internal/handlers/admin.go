@@ -411,6 +411,10 @@ func (h *AdminHandler) CreateMaintenance(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
 		return
 	}
+	if !req.ScheduledEnd.After(req.ScheduledStart) {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: "scheduled_end must be after scheduled_start"})
+		return
+	}
 
 	window := models.MaintenanceWindow{
 		Title:          req.Title,
@@ -426,6 +430,65 @@ func (h *AdminHandler) CreateMaintenance(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, window)
+}
+
+// UpdateMaintenance handles PUT /api/admin/maintenance/:id (replaces all fields)
+func (h *AdminHandler) UpdateMaintenance(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid maintenance ID"})
+		return
+	}
+
+	var window models.MaintenanceWindow
+	if err := h.db.First(&window, "id = ?", id).Error; err != nil {
+		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Maintenance window not found"})
+		return
+	}
+
+	var req dto.CreateMaintenanceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
+		return
+	}
+	if !req.ScheduledEnd.After(req.ScheduledStart) {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: "scheduled_end must be after scheduled_start"})
+		return
+	}
+
+	window.Title = req.Title
+	window.Description = req.Description
+	window.ServiceIDs = models.UUIDArray(req.ServiceIDs)
+	window.ScheduledStart = req.ScheduledStart
+	window.ScheduledEnd = req.ScheduledEnd
+
+	if err := h.db.Save(&window).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to update maintenance window"})
+		return
+	}
+
+	c.JSON(http.StatusOK, window)
+}
+
+// DeleteMaintenance handles DELETE /api/admin/maintenance/:id
+func (h *AdminHandler) DeleteMaintenance(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid maintenance ID"})
+		return
+	}
+
+	res := h.db.Delete(&models.MaintenanceWindow{}, "id = ?", id)
+	if res.Error != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to delete maintenance window"})
+		return
+	}
+	if res.RowsAffected == 0 {
+		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Maintenance window not found"})
+		return
+	}
+
+	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "Maintenance window deleted"})
 }
 
 func defaultInt(val, def int) int {

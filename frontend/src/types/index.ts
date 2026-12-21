@@ -76,6 +76,8 @@ export interface Service {
     id: string;
     agent_id: string | null;
     name: string;
+    type: 'http' | 'tcp';
+    source: 'manual' | 'discovered';
     url: string;
     check_interval: number;
     timeout: number;
