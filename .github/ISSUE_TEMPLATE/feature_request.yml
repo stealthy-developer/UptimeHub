@@ -1,0 +1,35 @@
+name: Feature request
+description: Suggest an idea or an improvement
+labels: ["enhancement", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/stealthy-developer/UptimeHub#roadmap) and
+        [open issues](https://github.com/stealthy-developer/UptimeHub/issues) first; if your idea is there, a 👍 or a comment helps us prioritize.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would this solve?
+      description: Describe the situation you're in, not only the solution.
+      placeholder: When a pod is crash-looping, I can't tell from the status page ...
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would you like to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you've considered
+  - type: dropdown
+    id: contribute
+    attributes:
+      label: Would you like to work on this?
+      options:
+        - "Yes, I'd like to open a pull request"
+        - "Maybe, with some guidance"
+        - "No"
