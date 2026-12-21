@@ -1,0 +1,70 @@
+name: Bug report
+description: Something in UptimeHub doesn't work as expected
+labels: ["bug", "needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. For security problems, please use
+        [private vulnerability reporting](https://github.com/stealthy-developer/UptimeHub/security/advisories/new) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect to see instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Install with ...
+        2. Label a Service with ...
+        3. Open ...
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Which part?
+      multiple: true
+      options:
+        - Master (API, incidents, alerts)
+        - Agent (discovery, checks)
+        - Frontend (status page, admin)
+        - Helm chart
+        - Docker Compose
+        - Docs
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: UptimeHub version
+      description: Release tag, image tag or commit
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run it?
+      options:
+        - Helm (full stack chart)
+        - Helm (agent chart only)
+        - Docker Compose
+        - From source
+        - Other
+  - type: input
+    id: kubernetes
+    attributes:
+      label: Kubernetes version and distribution
+      placeholder: 1.33, k3s
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Master or agent logs around the problem. Remove tokens and passwords first.
+      render: shell

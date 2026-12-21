@@ -1,0 +1,48 @@
+# Security policy
+
+## Supported versions
+
+UptimeHub is young. Security fixes go into the latest release and `main`.
+
+| Version | Supported |
+|---------|-----------|
+| Latest release (0.x) | Yes |
+| Older releases | No, please upgrade |
+
+## Reporting a vulnerability
+
+**Please don't open a public issue for security problems.**
+
+Report it privately through GitHub instead:
+
+1. Go to the [Security tab](https://github.com/stealthy-developer/UptimeHub/security) of this repository.
+2. Click **Report a vulnerability**.
+3. Describe the problem, the affected version or commit, and how to reproduce it.
+
+You can expect:
+
+- A first reply within **5 working days**.
+- An assessment and, if it's confirmed, a plan for a fix.
+- Credit in the release notes when the fix ships, if you'd like it.
+
+Please give us a reasonable amount of time to release a fix before you share
+details publicly.
+
+## Scope
+
+In scope: the master, the agent, the frontend, the Helm charts and the
+container images published from this repository.
+
+Out of scope: problems that need an already-compromised admin account or
+cluster, findings from automated scanners without a working example, and
+vulnerabilities in dependencies that UptimeHub doesn't use in an affected way
+(these are still welcome as normal issues or pull requests).
+
+## Running UptimeHub safely
+
+- Set `APP_ENV=production` and a random `JWT_SECRET` of at least 32 characters.
+- Change or set the first admin password (`ADMIN_PASSWORD`); in production a
+  random one is printed once to the logs.
+- Put the master and frontend behind HTTPS.
+- Set `METRICS_TOKEN` if `/metrics` is reachable from outside your network.
+- Set `TRUSTED_PROXIES` to your ingress controller so login rate limits see real client IPs.

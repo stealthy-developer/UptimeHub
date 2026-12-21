@@ -1,5 +1,8 @@
 #!/bin/bash
 set -e
+# Smoke test for alert channels against a local master (make dev):
+# signs in as the dev admin, creates a webhook channel and sends a test alert.
+# Needs curl and jq.
 
 API_URL="http://localhost:8080/api/admin"
 
