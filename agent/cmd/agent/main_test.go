@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -49,13 +51,17 @@ type fakeMaster struct {
 	down      atomic.Bool
 	received  atomic.Int32
 	registers atomic.Int32
+	cluster   atomic.Value
 }
 
 func (m *fakeMaster) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/agent/register", func(w http.ResponseWriter, r *http.Request) {
 		n := m.registers.Add(1)
-		tok := "token-" + string(rune('0'+n))
+		var body reporter.RegisterRequest
+		json.NewDecoder(r.Body).Decode(&body)
+		m.cluster.Store(body.ClusterID)
+		tok := "token-" + strconv.Itoa(int(n))
 		m.token.Store(tok)
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(map[string]string{"agent_id": "agent-1", "token": tok})
@@ -135,5 +141,29 @@ func TestReRegistersAfter401(t *testing.T) {
 	auth.handle(context.Background(), reporter.ErrUnauthorized)
 	if m.registers.Load() != 1 {
 		t.Errorf("registered again within the minimum gap")
+	}
+}
+
+func TestRegisterSendsClusterID(t *testing.T) {
+	m := &fakeMaster{}
+	srv := httptest.NewServer(m.handler())
+	defer srv.Close()
+
+	for _, tc := range []struct {
+		name   string
+		lookup func(context.Context) (string, error)
+		want   string
+	}{
+		{"known", func(context.Context) (string, error) { return "cluster-uid", nil }, "cluster-uid"},
+		{"no permission", func(context.Context) (string, error) { return "", errors.New("forbidden") }, ""},
+		{"outside kubernetes", nil, ""},
+	} {
+		auth := &authenticator{rep: reporter.NewReporter(srv.URL, ""), cfg: &config.Config{AgentName: "a", EnrollmentToken: "enroll"}, clusterID: tc.lookup}
+		if err := auth.registerOnce(context.Background()); err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got := m.cluster.Load(); got != tc.want {
+			t.Errorf("%s: cluster_id = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

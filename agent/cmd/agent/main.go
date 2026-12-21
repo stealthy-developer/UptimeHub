@@ -44,6 +44,16 @@ func main() {
 	rep := reporter.NewReporter(cfg.MasterURL, cfg.AgentToken)
 	auth := &authenticator{rep: rep, cfg: cfg}
 
+	// Initialize Kubernetes discovery (optional — may fail outside K8s)
+	disc, err := discovery.NewDiscovery(cfg.InCluster, cfg.KubeNamespace)
+	if err != nil {
+		log.Printf("⚠️  Kubernetes discovery unavailable: %v", err)
+		log.Println("   Agent will only monitor services configured in Master")
+		disc = nil
+	} else {
+		auth.clusterID = disc.ClusterID
+	}
+
 	// Register with Master if no token provided. Keep trying while the master
 	// is unreachable instead of crashing.
 	if cfg.AgentToken == "" {
@@ -54,14 +64,6 @@ func main() {
 		}
 	}
 	state.SetRegistered()
-
-	// Initialize Kubernetes discovery (optional — may fail outside K8s)
-	disc, err := discovery.NewDiscovery(cfg.InCluster, cfg.KubeNamespace)
-	if err != nil {
-		log.Printf("⚠️  Kubernetes discovery unavailable: %v", err)
-		log.Println("   Agent will only monitor services configured in Master")
-		disc = nil
-	}
 
 	chk := checker.NewChecker(cfg.DefaultTimeout)
 	results := scheduler.NewBuffer(cfg.ResultBufferSize)
@@ -245,6 +247,7 @@ func syncDiscovery(ctx context.Context, disc *discovery.Discovery, rep *reporter
 			Key:       d.Key,
 			Name:      d.Name,
 			Namespace: d.Namespace,
+			Type:      d.Type,
 			URL:       d.URL,
 		})
 	}
@@ -260,6 +263,8 @@ func syncDiscovery(ctx context.Context, disc *discovery.Discovery, rep *reporter
 type authenticator struct {
 	rep *reporter.Reporter
 	cfg *config.Config
+	// clusterID looks up the cluster's ID; nil outside Kubernetes
+	clusterID func(context.Context) (string, error)
 
 	mu          sync.Mutex
 	lastAttempt time.Time
@@ -292,7 +297,7 @@ func (a *authenticator) reregister(ctx context.Context) {
 }
 
 func (a *authenticator) registerOnce(ctx context.Context) error {
-	result, err := a.rep.Register(ctx, a.cfg.AgentName, a.cfg.EnrollmentToken, map[string]interface{}{
+	result, err := a.rep.Register(ctx, a.cfg.AgentName, a.lookUpCluster(ctx), a.cfg.EnrollmentToken, map[string]interface{}{
 		"version": version,
 	})
 	if err != nil {
@@ -301,6 +306,22 @@ func (a *authenticator) registerOnce(ctx context.Context) error {
 	a.rep.SetToken(result.Token)
 	log.Printf("✅ Registered as agent %s", result.AgentID)
 	return nil
+}
+
+// lookUpCluster returns the cluster's ID, or "" when it can't be read. The
+// master then recognizes the agent by its name alone.
+func (a *authenticator) lookUpCluster(ctx context.Context) string {
+	if a.clusterID == nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	id, err := a.clusterID(ctx)
+	if err != nil {
+		log.Printf("⚠️  %v; give each cluster's agent its own name (AGENT_NAME)", err)
+		return ""
+	}
+	return id
 }
 
 // registerUntilDone retries registration with backoff (up to one minute

@@ -114,6 +114,7 @@ type DiscoveredServicePayload struct {
 	Key       string `json:"key"`
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"`
+	Type      string `json:"type"`
 	URL       string `json:"url"`
 }
 
@@ -158,8 +159,9 @@ func (r *Reporter) ReportDiscovered(ctx context.Context, services []DiscoveredSe
 
 // RegisterRequest is the body for agent registration
 type RegisterRequest struct {
-	Name     string                 `json:"name"`
-	Metadata map[string]interface{} `json:"metadata"`
+	Name      string                 `json:"name"`
+	ClusterID string                 `json:"cluster_id,omitempty"`
+	Metadata  map[string]interface{} `json:"metadata"`
 }
 
 // RegisterResponse holds the registration response
@@ -168,11 +170,14 @@ type RegisterResponse struct {
 	Token   string `json:"token"`
 }
 
-// Register registers the agent with the Master and returns the session token
-func (r *Reporter) Register(ctx context.Context, name, enrollmentToken string, metadata map[string]interface{}) (*RegisterResponse, error) {
+// Register registers the agent with the Master and returns the session token.
+// clusterID tells apart agents that have the same name in different clusters;
+// it may be empty when it is not known.
+func (r *Reporter) Register(ctx context.Context, name, clusterID, enrollmentToken string, metadata map[string]interface{}) (*RegisterResponse, error) {
 	body := RegisterRequest{
-		Name:     name,
-		Metadata: metadata,
+		Name:      name,
+		ClusterID: clusterID,
+		Metadata:  metadata,
 	}
 
 	data, err := json.Marshal(body)

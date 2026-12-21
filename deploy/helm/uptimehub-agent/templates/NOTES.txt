@@ -16,5 +16,6 @@ within a minute. Label services to enable monitoring:
     annotations:
       monitoring.path: "/health"
       monitoring.port: "8080"
+      monitoring.type: "http"   # or "tcp" for databases and queues
 
 Discovered services appear under Admin → Services (not public by default).
