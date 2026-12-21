@@ -29,8 +29,8 @@ each cluster instead:
 
 - **No per-endpoint config.** Add the label `monitoring.enabled: "true"` to a
   Service or Ingress and it is monitored within a minute. Remove it and it's gone.
-- **Sees internal services.** Databases, queues and internal APIs are checked over
-  the cluster network, without exposing them.
+- **Sees internal services.** Internal APIs (over HTTP), databases and queues (over
+  TCP) are checked on the cluster network, without exposing them.
 - **Many clusters, one status page.** Every cluster's agent reports to one master,
   so your users see one page and your team gets one set of alerts.
 - **Self-hosted and open source.** Your data stays in your PostgreSQL. MIT licensed.
@@ -39,9 +39,9 @@ How it compares with two popular open-source tools:
 
 | | UptimeHub | [Uptime Kuma](https://github.com/louislam/uptime-kuma) | [Gatus](https://github.com/TwiN/gatus) |
 |---|---|---|---|
-| Add a monitor | Label a Service or Ingress | Web UI, per URL | YAML, per endpoint |
+| Add a monitor | Label a Service or Ingress | Web UI, per URL | YAML, per endpoint ([gatus-sidecar](https://github.com/home-operations/gatus-sidecar), a separate project, can generate it from a cluster) |
 | Checks internal cluster services | Yes, from inside each cluster | Only if it can reach them | Only if it can reach them |
-| Many clusters, one status page | Yes, one agent per cluster | No | No |
+| Many clusters, one status page | Yes, one agent per cluster | No | [Experimental](https://github.com/TwiN/gatus#remote-instances-experimental), one Gatus per cluster |
 | Public status page and incidents | Yes | Yes | Yes |
 | Check types and alert channels | A few (HTTP, TCP; email, Slack, webhooks) | Many | Many |
 
@@ -105,10 +105,12 @@ services, 90 days of history, an open incident) and keeps it live. Run
      --set agent.enabled=true --set agent.enrollmentToken=<token>
    ```
 
-   For other clusters, install just the agent and point it at your master:
+   For other clusters, install just the agent and point it at your master. Give
+   each cluster's agent a name you'll recognize:
 
    ```bash
    helm install uptimehub-agent ./deploy/helm/uptimehub-agent -n monitoring --create-namespace \
+     --set agent.name=prod-us-east \
      --set master.url=https://status.example.com \
      --set master.enrollmentToken=<token>
    ```
@@ -125,6 +127,7 @@ services, 90 days of history, an open incident) and keeps it live. Run
      annotations:
        monitoring.path: "/healthz"   # default: /health
        monitoring.port: "8080"       # default: the first service port
+       monitoring.type: "http"       # or "tcp", which only opens a connection
    ```
 
    Or from the command line:
@@ -132,6 +135,10 @@ services, 90 days of history, an open incident) and keeps it live. Run
    ```bash
    kubectl label service checkout monitoring.enabled=true
    ```
+
+   Services on the default port of a common database, cache or queue
+   (PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ, Kafka and others) get a TCP check
+   without the annotation.
 
    The service shows up in **Admin → Services** within a minute. Discovered
    services start private; click the eye icon to show one on the status page.

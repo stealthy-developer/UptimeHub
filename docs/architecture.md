@@ -116,7 +116,7 @@ opened then.
 | Table | Holds | Kept for |
 |-------|-------|---------|
 | `check_results` | Every check: up or down, status code, response time | `CHECK_RETENTION_DAYS` (90) |
-| `uptime_aggregations` | Hourly and daily uptime % and average response time | Forever |
+| `uptime_aggregations` | Hourly and daily uptime % (share of the checked time a service was up) and average response time | Forever |
 | `incidents`, `incident_updates` | Automatic and manual incidents with their timeline | Forever |
 | `services`, `agents`, `agent_groups` | What is monitored, and by whom | Until deleted |
 | `maintenance_windows`, `notification_channels`, `alert_logs`, `admin_users` | Admin data | Until deleted |
