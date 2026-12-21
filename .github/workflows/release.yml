@@ -1,0 +1,96 @@
+name: Release
+
+# Runs when a version tag such as v0.1.0 is pushed (see RELEASING.md).
+# Container images for the tag are built and pushed by the CI workflow;
+# this workflow checks the versions, publishes both Helm charts to GitHub
+# Container Registry and creates the GitHub release from CHANGELOG.md.
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Publish ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release
+      packages: write # push Helm charts to ghcr.io
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check versions match the tag
+        run: |
+          version="${TAG#v}"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          fail=0
+          for chart in deploy/helm/uptimehub deploy/helm/uptimehub-agent; do
+            for key in version appVersion; do
+              value=$(grep -E "^${key}:" "$chart/Chart.yaml" | awk '{print $2}' | tr -d '"')
+              if [ "$value" != "$version" ]; then
+                echo "::error file=$chart/Chart.yaml::$key is $value, expected $version"
+                fail=1
+              fi
+            done
+          done
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "::error file=CHANGELOG.md::No '## [$version]' section"
+            fail=1
+          fi
+          exit $fail
+
+      - uses: azure/setup-helm@v4
+
+      - name: Package charts
+        run: |
+          mkdir -p dist
+          helm package deploy/helm/uptimehub -d dist
+          helm package deploy/helm/uptimehub-agent -d dist
+          ls -la dist
+
+      - name: Push charts to ghcr.io
+        env:
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          echo "$REGISTRY_PASSWORD" | helm registry login ghcr.io -u "$REGISTRY_USER" --password-stdin
+          owner=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
+          for pkg in dist/*.tgz; do
+            helm push "$pkg" "oci://ghcr.io/$owner/charts"
+          done
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Release notes: the CHANGELOG section for this version
+          awk -v v="$VERSION" '
+            $0 ~ "^## \\[" v "\\]" { found = 1; next }
+            found && /^## \[/ { exit }
+            found && /^\[.*\]: / { exit }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          {
+            echo ""
+            echo "### Install"
+            echo ""
+            echo '```bash'
+            echo "helm install uptimehub oci://ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/charts/uptimehub --version $VERSION \\"
+            echo "  -n uptimehub --create-namespace"
+            echo '```'
+            echo ""
+            echo "Images: \`ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/uptimehub-{master,agent,frontend}:$VERSION\`"
+          } >> notes.md
+          prerelease=""
+          case "$VERSION" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "$TAG" dist/*.tgz --title "$TAG" --notes-file notes.md --verify-tag $prerelease

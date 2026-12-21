@@ -21,8 +21,11 @@ import (
 // maxBatch is the most check results sent to the master in one request
 const maxBatch = 500
 
+// version is set at build time: -ldflags "-X main.version=0.1.0"
+var version = "dev"
+
 func main() {
-	log.Println("🚀 UptimeHub Agent starting...")
+	log.Printf("🚀 UptimeHub Agent %s starting...", version)
 
 	cfg := config.Load()
 
@@ -290,7 +293,7 @@ func (a *authenticator) reregister(ctx context.Context) {
 
 func (a *authenticator) registerOnce(ctx context.Context) error {
 	result, err := a.rep.Register(ctx, a.cfg.AgentName, a.cfg.EnrollmentToken, map[string]interface{}{
-		"version": "1.0.0",
+		"version": version,
 	})
 	if err != nil {
 		return err
