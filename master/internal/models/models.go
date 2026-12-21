@@ -10,7 +10,7 @@ import (
 // AgentGroup represents a cluster or group of worker agents
 type AgentGroup struct {
 	ID        uuid.UUID      `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	Name      string         `gorm:"size:255;not null;uniqueIndex" json:"name"`
+	Name      string         `gorm:"size:255;not null;uniqueIndex:idx_agent_groups_name,where:deleted_at IS NULL" json:"name"`
 	Token     string         `gorm:"size:512;not null;uniqueIndex" json:"-"` // SHA-256 digest, see security.HashToken
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
@@ -23,8 +23,9 @@ type Agent struct {
 	ID            uuid.UUID      `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
 	AgentGroupID  *uuid.UUID     `gorm:"type:uuid;index" json:"agent_group_id"`
 	Name          string         `gorm:"size:255;not null" json:"name"`
-	Token         string         `gorm:"size:512;not null;uniqueIndex" json:"-"`  // SHA-256 digest, see security.HashToken
-	Status        string         `gorm:"size:20;default:'pending'" json:"status"` // pending, active, inactive
+	ClusterID     string         `gorm:"size:64;not null;default:''" json:"cluster_id"` // identifies the Kubernetes cluster; empty if unknown
+	Token         string         `gorm:"size:512;not null;uniqueIndex" json:"-"`        // SHA-256 digest, see security.HashToken
+	Status        string         `gorm:"size:20;default:'pending'" json:"status"`       // pending, active, inactive
 	LastHeartbeat *time.Time     `json:"last_heartbeat"`
 	Metadata      JSON           `gorm:"type:jsonb;default:'{}'" json:"metadata"`
 	CreatedAt     time.Time      `json:"created_at"`
@@ -36,24 +37,25 @@ type Agent struct {
 
 // Service represents a monitored endpoint
 type Service struct {
-	ID               uuid.UUID      `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	AgentID          *uuid.UUID     `gorm:"type:uuid;index" json:"agent_id"`
-	Name             string         `gorm:"size:255;not null" json:"name"`
-	Type             string         `gorm:"size:50;not null;default:'http'" json:"type"`
-	URL              string         `gorm:"size:2048;not null" json:"url"`
-	CheckInterval    int            `gorm:"default:30" json:"check_interval"`     // seconds
-	Timeout          int            `gorm:"default:10" json:"timeout"`            // seconds
-	Retries          int            `gorm:"default:3" json:"retries"`
-	FailureThreshold int            `gorm:"default:3" json:"failure_threshold"`
-	Status           string         `gorm:"size:20;default:'unknown'" json:"status"` // up, down, degraded, unknown
-	IsPublic         bool           `gorm:"default:true" json:"is_public"`
-	GroupName        string         `gorm:"size:255" json:"group_name"`
-	Source           string         `gorm:"size:20;not null;default:'manual'" json:"source"` // manual, discovered
-	DiscoveryKey     string         `gorm:"size:512;index" json:"discovery_key,omitempty"`
-	CreatedAt        time.Time      `json:"created_at"`
-	UpdatedAt        time.Time      `json:"updated_at"`
-	DeletedAt        gorm.DeletedAt `gorm:"index" json:"-"`
-	Agent            *Agent         `gorm:"foreignKey:AgentID" json:"agent,omitempty"`
+	ID               uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	AgentID          *uuid.UUID `gorm:"type:uuid;index" json:"agent_id"`
+	Name             string     `gorm:"size:255;not null" json:"name"`
+	Type             string     `gorm:"size:50;not null;default:'http'" json:"type"`
+	URL              string     `gorm:"size:2048;not null" json:"url"`
+	CheckInterval    int        `gorm:"default:30" json:"check_interval"` // seconds
+	Timeout          int        `gorm:"default:10" json:"timeout"`        // seconds
+	Retries          int        `gorm:"default:3" json:"retries"`
+	FailureThreshold int        `gorm:"default:3" json:"failure_threshold"`
+	Status           string     `gorm:"size:20;default:'unknown'" json:"status"` // up, down, degraded, unknown
+	// No gorm default: GORM would replace an explicit false with it
+	IsPublic     bool           `gorm:"not null" json:"is_public"`
+	GroupName    string         `gorm:"size:255" json:"group_name"`
+	Source       string         `gorm:"size:20;not null;default:'manual'" json:"source"` // manual, discovered
+	DiscoveryKey string         `gorm:"size:512;index" json:"discovery_key,omitempty"`
+	CreatedAt    time.Time      `json:"created_at"`
+	UpdatedAt    time.Time      `json:"updated_at"`
+	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
+	Agent        *Agent         `gorm:"foreignKey:AgentID" json:"agent,omitempty"`
 }
 
 // CheckResult stores an individual health check result
@@ -84,19 +86,19 @@ type UptimeAggregation struct {
 
 // Incident represents a service incident (auto or manual)
 type Incident struct {
-	ID         uuid.UUID        `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	ServiceID  *uuid.UUID       `gorm:"type:uuid;index" json:"service_id"`
-	Title      string           `gorm:"size:500;not null" json:"title"`
-	Description string          `gorm:"type:text" json:"description"`
-	Status     string           `gorm:"size:20;default:'investigating'" json:"status"` // investigating, identified, monitoring, resolved
-	Severity   string           `gorm:"size:20;default:'minor'" json:"severity"`       // minor, major, critical
-	StartedAt  time.Time        `gorm:"default:now()" json:"started_at"`
-	ResolvedAt *time.Time       `json:"resolved_at"`
-	IsManual   bool             `gorm:"default:false" json:"is_manual"`
-	CreatedAt  time.Time        `json:"created_at"`
-	UpdatedAt  time.Time        `json:"updated_at"`
-	Updates    []IncidentUpdate `gorm:"foreignKey:IncidentID" json:"updates,omitempty"`
-	Service    *Service         `gorm:"foreignKey:ServiceID" json:"service,omitempty"`
+	ID          uuid.UUID        `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ServiceID   *uuid.UUID       `gorm:"type:uuid;index" json:"service_id"`
+	Title       string           `gorm:"size:500;not null" json:"title"`
+	Description string           `gorm:"type:text" json:"description"`
+	Status      string           `gorm:"size:20;default:'investigating'" json:"status"` // investigating, identified, monitoring, resolved
+	Severity    string           `gorm:"size:20;default:'minor'" json:"severity"`       // minor, major, critical
+	StartedAt   time.Time        `gorm:"default:now()" json:"started_at"`
+	ResolvedAt  *time.Time       `json:"resolved_at"`
+	IsManual    bool             `gorm:"default:false" json:"is_manual"`
+	CreatedAt   time.Time        `json:"created_at"`
+	UpdatedAt   time.Time        `json:"updated_at"`
+	Updates     []IncidentUpdate `gorm:"foreignKey:IncidentID" json:"updates,omitempty"`
+	Service     *Service         `gorm:"foreignKey:ServiceID" json:"service,omitempty"`
 }
 
 // IncidentUpdate represents a status update on an incident
@@ -110,13 +112,13 @@ type IncidentUpdate struct {
 
 // MaintenanceWindow represents a scheduled maintenance period
 type MaintenanceWindow struct {
-	ID             uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	Title          string     `gorm:"size:500;not null" json:"title"`
-	Description    string     `gorm:"type:text" json:"description"`
-	ServiceIDs     UUIDArray  `gorm:"type:uuid[]" json:"service_ids"`
-	ScheduledStart time.Time  `gorm:"not null" json:"scheduled_start"`
-	ScheduledEnd   time.Time  `gorm:"not null" json:"scheduled_end"`
-	CreatedAt      time.Time  `json:"created_at"`
+	ID             uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	Title          string    `gorm:"size:500;not null" json:"title"`
+	Description    string    `gorm:"type:text" json:"description"`
+	ServiceIDs     UUIDArray `gorm:"type:uuid[]" json:"service_ids"`
+	ScheduledStart time.Time `gorm:"not null" json:"scheduled_start"`
+	ScheduledEnd   time.Time `gorm:"not null" json:"scheduled_end"`
+	CreatedAt      time.Time `json:"created_at"`
 }
 
 // AdminUser represents an admin dashboard user
@@ -138,7 +140,7 @@ type NotificationChannel struct {
 	Name      string         `gorm:"size:255;not null" json:"name"`
 	Type      string         `gorm:"size:50;not null" json:"type"` // email, slack, webhook
 	Config    JSON           `gorm:"type:jsonb;default:'{}'" json:"config"`
-	Enabled   bool           `gorm:"default:true" json:"enabled"`
+	Enabled   bool           `gorm:"not null" json:"enabled"` // no gorm default, see Service.IsPublic
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
@@ -146,12 +148,12 @@ type NotificationChannel struct {
 
 // AlertLog tracks sent alerts
 type AlertLog struct {
-	ID          uuid.UUID           `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	ChannelID   uuid.UUID           `gorm:"type:uuid;not null;index" json:"channel_id"`
-	IncidentID  uuid.UUID           `gorm:"type:uuid;not null;index" json:"incident_id"`
-	Status      string              `gorm:"size:50;not null" json:"status"` // sent, failed
-	Error       string              `gorm:"type:text" json:"error,omitempty"`
-	CreatedAt   time.Time           `json:"created_at"`
-	Channel     *NotificationChannel `gorm:"foreignKey:ChannelID" json:"channel,omitempty"`
-	Incident    *Incident           `gorm:"foreignKey:IncidentID" json:"incident,omitempty"`
+	ID         uuid.UUID            `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ChannelID  uuid.UUID            `gorm:"type:uuid;not null;index" json:"channel_id"`
+	IncidentID uuid.UUID            `gorm:"type:uuid;not null;index" json:"incident_id"`
+	Status     string               `gorm:"size:50;not null" json:"status"` // sent, failed
+	Error      string               `gorm:"type:text" json:"error,omitempty"`
+	CreatedAt  time.Time            `json:"created_at"`
+	Channel    *NotificationChannel `gorm:"foreignKey:ChannelID" json:"channel,omitempty"`
+	Incident   *Incident            `gorm:"foreignKey:IncidentID" json:"incident,omitempty"`
 }

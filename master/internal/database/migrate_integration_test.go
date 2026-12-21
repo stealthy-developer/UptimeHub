@@ -111,6 +111,55 @@ func TestMigrateAutoMigratedDatabase(t *testing.T) {
 	}
 }
 
+// Groups deleted before 0.1.1 left their services behind with their last
+// status; 0004 cleans those up and leaves everything else alone.
+func TestMigrationReleasesOrphanedServices(t *testing.T) {
+	db := freshDB(t, "uptimehub_migrate_orphans")
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+	// Go back to before 0004, with data from a deleted and a live group
+	for _, stmt := range []string{
+		"DELETE FROM schema_migrations WHERE version = 4",
+		"ALTER TABLE agents DROP COLUMN cluster_id",
+		`INSERT INTO agent_groups (id, name, token, deleted_at) VALUES
+			('00000000-0000-0000-0000-000000000001', 'prod', 'a', now()),
+			('00000000-0000-0000-0000-000000000002', 'live', 'b', NULL)`,
+		`INSERT INTO agents (id, agent_group_id, name, token, deleted_at) VALUES
+			('00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000001', 'gone', 'c', now()),
+			('00000000-0000-0000-0000-000000000012', '00000000-0000-0000-0000-000000000002', 'here', 'd', NULL)`,
+		`INSERT INTO services (name, url, status, is_public, source, agent_id) VALUES
+			('found', 'http://a', 'up', true, 'discovered', '00000000-0000-0000-0000-000000000011'),
+			('manual', 'http://b', 'up', true, 'manual', '00000000-0000-0000-0000-000000000011'),
+			('live', 'http://c', 'up', true, 'discovered', '00000000-0000-0000-0000-000000000012')`,
+	} {
+		if err := db.Exec(stmt).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Migrate(db); err != nil {
+		t.Fatal(err)
+	}
+
+	var left []models.Service
+	if err := db.Order("name").Find(&left).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(left) != 2 || left[0].Name != "live" || left[1].Name != "manual" {
+		t.Fatalf("services left: %+v", left)
+	}
+	if left[0].Status != "up" || left[0].AgentID == nil || !left[0].IsPublic {
+		t.Errorf("the live agent's service changed: %+v", left[0])
+	}
+	if left[1].Status != "unknown" || left[1].AgentID != nil {
+		t.Errorf("manual service not released: %+v", left[1])
+	}
+	// The deleted group's name is free again
+	if err := db.Create(&models.AgentGroup{Name: "prod", Token: "e"}).Error; err != nil {
+		t.Errorf("reuse a deleted group's name: %v", err)
+	}
+}
+
 func TestHashLegacyTokens(t *testing.T) {
 	db := freshDB(t, "uptimehub_migrate_tokens")
 	if err := Migrate(db); err != nil {

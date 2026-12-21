@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
@@ -59,34 +60,98 @@ func (h *AgentHandler) Register(c *gin.Context) {
 	}
 
 	var agent models.Agent
-	if err := h.db.Where("name = ? AND agent_group_id = ?", req.Name, group.ID).First(&agent).Error; err != nil {
-		// Does not exist, create new
-		agent = models.Agent{
-			Name:         req.Name,
-			AgentGroupID: &group.ID,
-			Token:        security.HashToken(token),
-			Status:       services.AgentStatusActive,
-			Metadata:     models.JSON(req.Metadata),
+	err = h.db.Transaction(func(tx *gorm.DB) error {
+		// Lock the group, so agents registering at the same time are
+		// handled one after the other
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&models.AgentGroup{}, "id = ?", group.ID).Error; err != nil {
+			return err
 		}
-		if err := h.db.Create(&agent).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to register new agent"})
-			return
+
+		var sameName []models.Agent
+		if err := tx.Where("agent_group_id = ? AND name IN ?", group.ID, agentNames(req.Name, req.ClusterID)).
+			Order("created_at").Find(&sameName).Error; err != nil {
+			return err
 		}
-	} else {
-		// Update existing agent
+
+		existing, name := matchAgent(sameName, req.Name, req.ClusterID)
+		if existing == nil {
+			agent = models.Agent{Name: name, AgentGroupID: &group.ID, ClusterID: req.ClusterID}
+		} else {
+			agent = *existing
+			if req.ClusterID != "" {
+				agent.ClusterID = req.ClusterID
+			}
+		}
 		agent.Token = security.HashToken(token)
 		agent.Metadata = models.JSON(req.Metadata)
 		agent.Status = services.AgentStatusActive
-		if err := h.db.Save(&agent).Error; err != nil {
-			c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to update existing agent"})
-			return
-		}
+		return tx.Save(&agent).Error
+	})
+	if err != nil {
+		log.Printf("Error registering agent: %v", err)
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to register agent"})
+		return
 	}
 
 	c.JSON(http.StatusCreated, dto.AgentRegisterResponse{
 		AgentID: agent.ID,
 		Token:   token,
 	})
+}
+
+// agentNames returns the names an agent may be stored under: the one it asked
+// for, or that name with a cluster suffix when another cluster had it first.
+func agentNames(name, clusterID string) []string {
+	if clusterID == "" {
+		return []string{name}
+	}
+	return []string{name, clusterAgentName(name, clusterID)}
+}
+
+func clusterAgentName(name, clusterID string) string {
+	short := clusterID
+	if len(short) > 8 {
+		short = short[:8]
+	}
+	return name + "-" + short
+}
+
+// matchAgent finds the stored agent a registration belongs to, among the
+// group's agents with a matching name (oldest first). Agents in different
+// clusters often share a name, because it defaults to the Helm release name,
+// so the cluster decides. It returns nil and a free name when this is a new
+// agent.
+func matchAgent(candidates []models.Agent, name, clusterID string) (*models.Agent, string) {
+	var byName, unknownCluster *models.Agent
+	for i := range candidates {
+		a := &candidates[i]
+		if clusterID != "" && a.ClusterID == clusterID {
+			return a, a.Name
+		}
+		if a.Name != name {
+			continue
+		}
+		if byName == nil {
+			byName = a
+		}
+		if a.ClusterID == "" && unknownCluster == nil {
+			unknownCluster = a
+		}
+	}
+
+	switch {
+	case unknownCluster != nil:
+		// Registered before agents sent their cluster
+		return unknownCluster, unknownCluster.Name
+	case byName == nil:
+		return nil, name
+	case clusterID == "":
+		// An older agent, or one that can't read its cluster's ID: match on
+		// the name alone
+		return byName, name
+	default:
+		return nil, clusterAgentName(name, clusterID)
+	}
 }
 
 // Status handles POST /api/agent/status
@@ -167,6 +232,10 @@ func (h *AgentHandler) Discovery(c *gin.Context) {
 
 	for _, item := range req.Services {
 		keys = append(keys, item.Key)
+		checkType := item.Type
+		if checkType == "" {
+			checkType = "http" // agents before 0.1.1 don't send a type
+		}
 
 		var svc models.Service
 		err := h.db.Where("agent_id = ? AND discovery_key = ?", agentID, item.Key).First(&svc).Error
@@ -179,7 +248,7 @@ func (h *AgentHandler) Discovery(c *gin.Context) {
 			svc = models.Service{
 				AgentID:      &agentID,
 				Name:         name,
-				Type:         "http",
+				Type:         checkType,
 				URL:          item.URL,
 				Source:       "discovered",
 				DiscoveryKey: item.Key,
@@ -192,8 +261,11 @@ func (h *AgentHandler) Discovery(c *gin.Context) {
 			}
 			created++
 		case err == nil:
-			if svc.URL != item.URL {
-				h.db.Model(&svc).Update("url", item.URL)
+			if svc.URL != item.URL || svc.Type != checkType {
+				if err := h.db.Model(&svc).Updates(map[string]interface{}{"url": item.URL, "type": checkType}).Error; err != nil {
+					log.Printf("Error updating discovered service %s: %v", item.Key, err)
+					continue
+				}
 				updated++
 			}
 		default:
@@ -224,8 +296,11 @@ func (h *AgentHandler) Discovery(c *gin.Context) {
 func (h *AgentHandler) Heartbeat(c *gin.Context) {
 	agentID := c.MustGet("agent_id").(uuid.UUID)
 
+	// The body is optional: a heartbeat without valid metadata still counts
 	var req dto.AgentHeartbeatRequest
-	c.ShouldBindJSON(&req)
+	if err := c.ShouldBindJSON(&req); err != nil {
+		req = dto.AgentHeartbeatRequest{}
+	}
 
 	now := time.Now()
 	updates := map[string]interface{}{

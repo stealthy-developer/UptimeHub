@@ -281,13 +281,6 @@ func (d *demo) seedServices() error {
 		if err := d.db.Create(&svc).Error; err != nil {
 			return fmt.Errorf("service %s: %w", s.Name, err)
 		}
-		// GORM leaves out zero values for columns with a default, so a
-		// false is_public would be stored as the column default (true)
-		if !s.Public {
-			if err := d.db.Model(&models.Service{}).Where("id = ?", id).Update("is_public", false).Error; err != nil {
-				return fmt.Errorf("service %s: %w", s.Name, err)
-			}
-		}
 		d.services[s.Name] = id
 	}
 	return nil

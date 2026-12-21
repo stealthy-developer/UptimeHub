@@ -5,6 +5,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
@@ -127,4 +128,30 @@ func lastSeen(agent models.Agent) time.Time {
 		return *agent.LastHeartbeat
 	}
 	return agent.CreatedAt
+}
+
+// ReleaseAgentServices detaches services from agents that are about to be
+// deleted, so none of them keeps showing its last status forever. Discovered
+// services are deleted with their agent and their open automatic incidents
+// are closed; services added by hand are kept as "unknown" without an agent.
+func ReleaseAgentServices(tx *gorm.DB, agentIDs []uuid.UUID) error {
+	var discovered []uuid.UUID
+	if err := tx.Model(&models.Service{}).
+		Where("agent_id IN ? AND source = 'discovered'", agentIDs).
+		Pluck("id", &discovered).Error; err != nil {
+		return err
+	}
+	if len(discovered) > 0 {
+		if err := tx.Model(&models.Incident{}).
+			Where("service_id IN ? AND is_manual = false AND resolved_at IS NULL", discovered).
+			Updates(map[string]interface{}{"status": "resolved", "resolved_at": time.Now()}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("id IN ?", discovered).Delete(&models.Service{}).Error; err != nil {
+			return err
+		}
+	}
+	return tx.Model(&models.Service{}).
+		Where("agent_id IN ?", agentIDs).
+		Updates(map[string]interface{}{"agent_id": nil, "status": "unknown"}).Error
 }

@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"database/sql"
+	"log"
 	"net/http"
 	"time"
 
@@ -30,13 +32,6 @@ func (h *PublicHandler) Status(c *gin.Context) {
 
 	result := make([]dto.PublicServiceStatus, 0, len(svcs))
 	for _, svc := range svcs {
-		// Calculate overall uptime from daily aggregations (last 90 days)
-		var avgUptime float64
-		h.db.Model(&models.UptimeAggregation{}).
-			Where("service_id = ? AND period_type = 'daily' AND period_start > ?", svc.ID, time.Now().AddDate(0, 0, -90)).
-			Select("COALESCE(AVG(uptime_pct), 100)").
-			Row().Scan(&avgUptime)
-
 		// Get last 90 days of daily history
 		history := h.getDailyHistory(svc.ID, 90)
 
@@ -45,7 +40,7 @@ func (h *PublicHandler) Status(c *gin.Context) {
 			Name:      svc.Name,
 			Status:    svc.Status,
 			GroupName: svc.GroupName,
-			UptimePct: avgUptime,
+			UptimePct: h.averageUptime(svc.ID),
 			History:   history,
 		})
 	}
@@ -75,6 +70,7 @@ func (h *PublicHandler) ServiceHistory(c *gin.Context) {
 			Name:      service.Name,
 			Status:    service.Status,
 			GroupName: service.GroupName,
+			UptimePct: h.averageUptime(service.ID),
 		},
 		"history": history,
 	})
@@ -155,6 +151,23 @@ func (h *PublicHandler) Maintenance(c *gin.Context) {
 		Find(&windows)
 
 	c.JSON(http.StatusOK, windows)
+}
+
+// averageUptime returns a service's average daily uptime over the last 90
+// days, or nil when it has no data yet
+func (h *PublicHandler) averageUptime(serviceID uuid.UUID) *float64 {
+	var avg sql.NullFloat64
+	if err := h.db.Model(&models.UptimeAggregation{}).
+		Where("service_id = ? AND period_type = 'daily' AND period_start > ?", serviceID, time.Now().AddDate(0, 0, -90)).
+		Select("AVG(uptime_pct)").
+		Row().Scan(&avg); err != nil {
+		log.Printf("Error reading uptime of service %s: %v", serviceID, err)
+		return nil
+	}
+	if !avg.Valid {
+		return nil
+	}
+	return &avg.Float64
 }
 
 // getDailyHistory returns daily uptime data for a service

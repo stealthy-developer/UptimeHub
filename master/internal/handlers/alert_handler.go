@@ -37,22 +37,26 @@ func (h *AlertHandler) ListChannels(c *gin.Context) {
 
 // CreateChannel creates a new notification channel
 func (h *AlertHandler) CreateChannel(c *gin.Context) {
-	var req models.NotificationChannel
+	var req dto.CreateChannelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
 		return
 	}
 
-	req.ID = uuid.New()
-	req.CreatedAt = time.Now()
-	req.UpdatedAt = time.Now()
+	channel := models.NotificationChannel{
+		ID:      uuid.New(),
+		Name:    req.Name,
+		Type:    req.Type,
+		Config:  models.JSON(req.Config),
+		Enabled: req.Enabled == nil || *req.Enabled, // on unless turned off
+	}
 
-	if err := h.db.Create(&req).Error; err != nil {
+	if err := h.db.Create(&channel).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to create channel"})
 		return
 	}
 
-	c.JSON(http.StatusCreated, maskedChannel(req))
+	c.JSON(http.StatusCreated, maskedChannel(channel))
 }
 
 // UpdateChannel updates an existing channel
