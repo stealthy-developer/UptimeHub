@@ -54,6 +54,9 @@ jobs:
       DB_NAME: postgres
       DB_SSLMODE: disable
       LOG_FORMAT: text
+      # The frontend forwards the browser's Origin header to the master,
+      # so the master must allow the address the browser uses
+      CORS_ORIGINS: http://127.0.0.1:3000
     steps:
       - uses: actions/checkout@v4
         with:
@@ -121,6 +124,13 @@ jobs:
         with:
           name: screenshots
           path: docs/images/*.png
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: screenshot-debug
+          path: /tmp/screenshot-debug.png
+          if-no-files-found: ignore
 
       - name: Show logs
         if: failure()

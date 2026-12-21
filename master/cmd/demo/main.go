@@ -416,19 +416,19 @@ func (d *demo) seedIncidents() error {
 			},
 		},
 		{
-			service: "Checkout API", title: "Checkout API is down",
+			service: "Checkout API", title: "Checkout API is experiencing issues",
 			severity: "major", started: 6*24*time.Hour + 3*time.Hour, duration: 31 * time.Minute, status: "resolved",
 			updates: []update{
-				{6*24*time.Hour + 3*time.Hour, "investigating", "Checkout API failed 3 checks in a row."},
-				{6*24*time.Hour + 2*time.Hour + 29*time.Minute, "resolved", "Checkout API is responding again."},
+				{6*24*time.Hour + 3*time.Hour, "investigating", "Service Checkout API was detected as down. Investigating the issue."},
+				{6*24*time.Hour + 2*time.Hour + 29*time.Minute, "resolved", "Service Checkout API has recovered and is operational."},
 			},
 		},
 		{
-			service: "Product Search", title: "Product Search is down",
+			service: "Product Search", title: "Product Search is experiencing issues",
 			severity: "major", started: 23*24*time.Hour + 9*time.Hour, duration: 48 * time.Minute, status: "resolved",
 			updates: []update{
-				{23*24*time.Hour + 9*time.Hour, "investigating", "Product Search failed 3 checks in a row."},
-				{23*24*time.Hour + 8*time.Hour + 12*time.Minute, "resolved", "Product Search is responding again."},
+				{23*24*time.Hour + 9*time.Hour, "investigating", "Service Product Search was detected as down. Investigating the issue."},
+				{23*24*time.Hour + 8*time.Hour + 12*time.Minute, "resolved", "Service Product Search has recovered and is operational."},
 			},
 		},
 		{

@@ -34,9 +34,12 @@ async function shot(page, file, options = {}) {
     console.log(`📸 ${path.relative(process.cwd(), target)}`);
 }
 
+let browser;
+let page;
+
 async function main() {
     await mkdir(OUT_DIR, { recursive: true });
-    const browser = await chromium.launch();
+    browser = await chromium.launch();
     const context = await browser.newContext({
         viewport: { width: 1280, height: 900 },
         deviceScaleFactor: 2,
@@ -45,7 +48,7 @@ async function main() {
         timezoneId: 'UTC',
         reducedMotion: 'reduce',
     });
-    const page = await context.newPage();
+    page = await context.newPage();
 
     // Public status page: the hero image, and the whole page
     await page.goto(`${BASE_URL}/`);
@@ -88,7 +91,13 @@ async function main() {
     await browser.close();
 }
 
-main().catch((err) => {
+main().catch(async (err) => {
     console.error(err);
+    // Leave a picture of where it stopped (the CI workflow uploads it)
+    if (page) {
+        console.error(`Stopped at ${page.url()}`);
+        await page.screenshot({ path: '/tmp/screenshot-debug.png' }).catch(() => {});
+    }
+    await browser?.close();
     process.exit(1);
 });
