@@ -11,6 +11,8 @@ import {
     Cpu,
     LogOut,
     Bell,
+    Users,
+    UserCog,
 } from 'lucide-react';
 
 const navItems = [
@@ -19,12 +21,14 @@ const navItems = [
     { href: '/admin/incidents', icon: AlertTriangle, label: 'Incidents' },
     { href: '/admin/agents', icon: Cpu, label: 'Agents' },
     { href: '/admin/settings/alerts', icon: Bell, label: 'Alerts' },
+    { href: '/admin/users', icon: Users, label: 'Users', adminOnly: true },
+    { href: '/admin/account', icon: UserCog, label: 'Account' },
 ];
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
     const router = useRouter();
     const pathname = usePathname();
-    const [user, setUser] = useState<{ name: string; email: string } | null>(null);
+    const [user, setUser] = useState<{ name: string; email: string; role?: string } | null>(null);
 
     useEffect(() => {
         // Skip auth check on login page
@@ -73,7 +77,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
                 {/* Navigation */}
                 <nav className="flex-1 p-4 space-y-1">
-                    {navItems.map((item) => {
+                    {navItems.filter((item) => !item.adminOnly || user?.role !== 'viewer').map((item) => {
                         const isActive = pathname === item.href;
                         return (
                             <Link
@@ -97,6 +101,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                         <div>
                             <p className="text-sm font-medium text-white">{user?.name || 'Admin'}</p>
                             <p className="text-xs text-slate-500">{user?.email}</p>
+                            {user?.role === 'viewer' && <p className="text-xs text-amber-400/80 mt-0.5">Read-only access</p>}
                         </div>
                         <button
                             onClick={handleLogout}

@@ -63,6 +63,12 @@ func main() {
 
 	// Setup router
 	r := gin.Default()
+	if len(cfg.TrustedProxies) > 0 {
+		// Only these proxies may set X-Forwarded-For (used for login rate limits)
+		if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
+			log.Fatalf("❌ Invalid TRUSTED_PROXIES: %v", err)
+		}
+	}
 
 	// Global middleware
 	r.Use(middleware.CORS(cfg.CORSOrigins))
@@ -98,8 +104,18 @@ func main() {
 	r.POST("/api/admin/login", adminHandler.Login)
 
 	admin := r.Group("/api/admin")
-	admin.Use(middleware.JWTAuth(cfg.JWTSecret))
+	admin.Use(middleware.JWTAuth(db, cfg.JWTSecret), middleware.AdminOnlyWrites())
 	{
+		// Signed-in user (any role)
+		admin.GET("/me", adminHandler.Me)
+		admin.PUT("/me/password", adminHandler.ChangePassword)
+
+		// Users (admin role for changes)
+		admin.GET("/users", adminHandler.ListUsers)
+		admin.POST("/users", adminHandler.CreateUser)
+		admin.PUT("/users/:id", adminHandler.UpdateUser)
+		admin.DELETE("/users/:id", adminHandler.DeleteUser)
+
 		// Agents
 		admin.GET("/agents", adminHandler.ListAgents)
 

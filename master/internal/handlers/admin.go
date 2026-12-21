@@ -2,9 +2,11 @@ package handlers
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +17,7 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
 	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/ratelimit"
 	"github.com/stealthy-developer/UptimeHub/master/internal/security"
 )
 
@@ -22,12 +25,25 @@ import (
 type AdminHandler struct {
 	db        *gorm.DB
 	jwtSecret string
+
+	// Failed logins are limited per client IP and per account
+	loginByIP      *ratelimit.Limiter
+	loginByAccount *ratelimit.Limiter
 }
 
 // NewAdminHandler creates a new AdminHandler
 func NewAdminHandler(db *gorm.DB, jwtSecret string) *AdminHandler {
-	return &AdminHandler{db: db, jwtSecret: jwtSecret}
+	return &AdminHandler{
+		db:             db,
+		jwtSecret:      jwtSecret,
+		loginByIP:      ratelimit.New(20, 15*time.Minute),
+		loginByAccount: ratelimit.New(10, 15*time.Minute),
+	}
 }
+
+// dummyHash is compared against when the email is unknown, so a login for a
+// missing account takes as long as one with a wrong password.
+var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("uptimehub-dummy-password"), bcrypt.DefaultCost)
 
 // Login handles POST /api/admin/login
 func (h *AdminHandler) Login(c *gin.Context) {
@@ -37,16 +53,42 @@ func (h *AdminHandler) Login(c *gin.Context) {
 		return
 	}
 
-	var user models.AdminUser
-	if err := h.db.Where("email = ?", req.Email).First(&user).Error; err != nil {
+	ipKey := c.ClientIP()
+	accountKey := normalizeEmail(req.Email)
+	for _, l := range []struct {
+		limiter *ratelimit.Limiter
+		key     string
+	}{{h.loginByIP, ipKey}, {h.loginByAccount, accountKey}} {
+		if blocked, wait := l.limiter.Blocked(l.key); blocked {
+			retry := int(wait.Seconds()) + 1
+			c.Header("Retry-After", strconv.Itoa(retry))
+			c.JSON(http.StatusTooManyRequests, dto.ErrorResponse{
+				Error:   "Too many failed sign-in attempts",
+				Message: fmt.Sprintf("Try again in %d minute(s).", (retry+59)/60),
+			})
+			return
+		}
+	}
+
+	fail := func() {
+		h.loginByIP.Fail(ipKey)
+		h.loginByAccount.Fail(accountKey)
 		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "Invalid credentials"})
+	}
+
+	var user models.AdminUser
+	if err := h.db.Where("LOWER(email) = ?", accountKey).First(&user).Error; err != nil {
+		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(req.Password))
+		fail()
 		return
 	}
 
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
-		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "Invalid credentials"})
+		fail()
 		return
 	}
+
+	h.loginByAccount.Reset(accountKey)
 
 	token, err := middleware.GenerateJWT(&user, h.jwtSecret)
 	if err != nil {
@@ -58,6 +100,7 @@ func (h *AdminHandler) Login(c *gin.Context) {
 		Token: token,
 		Name:  user.Name,
 		Email: user.Email,
+		Role:  user.Role,
 	})
 }
 
