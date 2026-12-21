@@ -69,7 +69,7 @@ make master-db-test   # needs DATABASE_URL pointing at a disposable Postgres
 cd master && go vet ./...
 cd agent && go vet ./...
 
-make lint             # golangci-lint (CI only fails on new issues)
+make lint             # golangci-lint (CI checks the whole code base)
 make vulncheck        # govulncheck
 
 # Frontend

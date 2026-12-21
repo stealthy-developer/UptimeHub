@@ -2,6 +2,7 @@ package notifier
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -40,9 +41,10 @@ func (s *Service) sendSlack(channel models.NotificationChannel, incident *models
 	}
 
 	color := "#36a64f" // green
-	if incident.Status == "investigating" {
+	switch incident.Status {
+	case "investigating":
 		color = "#d00000" // red
-	} else if incident.Status == "identified" {
+	case "identified":
 		color = "#ffcc00" // yellow
 	}
 
@@ -65,8 +67,14 @@ func (s *Service) sendSlack(channel models.NotificationChannel, incident *models
 		return err
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Post(cfg.WebhookURL, "application/json", bytes.NewBuffer(payloadBytes))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.WebhookURL, bytes.NewReader(payloadBytes))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}
