@@ -56,7 +56,9 @@ async function main() {
     await shot(page, 'status-page.png');
     await shot(page, 'status-page-full.png', { fullPage: true, scale: 'css' });
 
-    // Admin: sign in through the login form like a user would
+    // Admin: wider window so tables show every column, then sign in
+    // through the login form like a user would
+    await page.setViewportSize({ width: 1600, height: 1000 });
     await page.goto(`${BASE_URL}/admin/login`);
     await page.locator('input[type="email"]').fill(EMAIL);
     await page.locator('input[type="password"]').fill(PASSWORD);
