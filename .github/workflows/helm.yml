@@ -1,0 +1,43 @@
+name: Helm
+
+on:
+  push:
+    branches: [main]
+    paths: ["deploy/helm/**", ".github/workflows/helm.yml"]
+  pull_request:
+    paths: ["deploy/helm/**", ".github/workflows/helm.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  uptimehub:
+    name: Full-stack chart (lint + render)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - name: Lint
+        run: helm lint deploy/helm/uptimehub
+      - name: Render default values
+        run: helm template t deploy/helm/uptimehub > /dev/null
+      - name: Render with ingress, agent and external database
+        run: |
+          helm template t deploy/helm/uptimehub \
+            --set ingress.enabled=true --set ingress.host=status.example.com \
+            --set agent.enabled=true --set agent.enrollmentToken=x \
+            --set postgresql.enabled=false \
+            --set externalDatabase.host=db.example.com \
+            --set externalDatabase.password=secret > /dev/null
+      - name: Render with existing secrets
+        run: |
+          helm template t deploy/helm/uptimehub \
+            --set master.existingSecret=my-master \
+            --set postgresql.existingSecret=my-db > /dev/null
+      - name: Validate manifests against Kubernetes schemas
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
+          helm template t deploy/helm/uptimehub \
+            --set ingress.enabled=true --set ingress.host=status.example.com \
+            --set agent.enabled=true --set agent.enrollmentToken=x \
+            | ./kubeconform -strict -summary
