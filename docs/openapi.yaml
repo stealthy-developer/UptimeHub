@@ -37,10 +37,54 @@ tags:
     description: Admin users and roles (JWT)
 
 paths:
+  /livez:
+    get:
+      tags: [health]
+      summary: Liveness probe (the process is up)
+      operationId: livez
+      responses:
+        "200":
+          description: The server is running
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+  /readyz:
+    get:
+      tags: [health]
+      summary: Readiness probe (the database answers)
+      operationId: readyz
+      responses:
+        "200":
+          description: Ready
+        "503":
+          description: The database can't be reached
+  /metrics:
+    get:
+      tags: [health]
+      summary: Prometheus metrics
+      description: |
+        Text exposition format. When METRICS_TOKEN is set, send it as a bearer
+        token. Includes HTTP request counts and latencies per route, services
+        and agents by status, open incidents and build info.
+      operationId: metrics
+      security:
+        - {}
+        - metricsToken: []
+      responses:
+        "200":
+          description: Metrics
+          content:
+            text/plain:
+              schema: { type: string }
+        "401":
+          description: METRICS_TOKEN is set and the request didn't send it
   /health:
     get:
       tags: [health]
-      summary: Liveness check
+      summary: Liveness check (alias of /livez)
       operationId: health
       responses:
         "200":
@@ -744,6 +788,10 @@ components:
       type: http
       scheme: bearer
       description: Per-agent token returned by /api/agent/register
+    metricsToken:
+      type: http
+      scheme: bearer
+      description: METRICS_TOKEN, when the master is configured with one
     enrollmentToken:
       type: http
       scheme: bearer

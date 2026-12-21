@@ -99,6 +99,10 @@ spec:
         - name: agent
           image: {{ include "uptimehub.image" (dict "ctx" . "image" .Values.agent.image) | quote }}
           imagePullPolicy: {{ .Values.agent.image.pullPolicy }}
+          ports:
+            - name: health
+              containerPort: {{ .Values.agent.healthPort }}
+              protocol: TCP
           env:
             - name: MASTER_URL
               value: {{ include "uptimehub.agent.masterUrl" . | quote }}
@@ -120,6 +124,8 @@ spec:
               value: {{ .Values.agent.recheckInterval | quote }}
             - name: REPORT_INTERVAL
               value: {{ .Values.agent.reportInterval | quote }}
+            - name: HEALTH_ADDR
+              value: {{ printf ":%d" (int .Values.agent.healthPort) | quote }}
             - name: ENROLLMENT_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -128,6 +134,14 @@ spec:
             {{- with .Values.agent.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
+          {{- with .Values.agent.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.agent.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
           {{- with .Values.agent.resources }}
           resources:
             {{- toYaml . | nindent 12 }}

@@ -15,14 +15,20 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/config"
 	"github.com/stealthy-developer/UptimeHub/master/internal/database"
 	"github.com/stealthy-developer/UptimeHub/master/internal/handlers"
+	"github.com/stealthy-developer/UptimeHub/master/internal/logging"
+	"github.com/stealthy-developer/UptimeHub/master/internal/metrics"
 	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
+// version is set at build time: -ldflags "-X main.version=v0.1.0"
+var version = "dev"
+
 func main() {
 	// Load configuration
 	cfg := config.Load()
+	logging.Setup(cfg.LogFormat, cfg.LogLevel)
 	if err := cfg.Validate(); err != nil {
 		log.Fatalf("❌ Invalid configuration: %v", err)
 	}
@@ -61,8 +67,15 @@ func main() {
 	adminHandler := handlers.NewAdminHandler(db, cfg.JWTSecret)
 	publicHandler := handlers.NewPublicHandler(db)
 
-	// Setup router
-	r := gin.Default()
+	// Metrics
+	registry := metrics.NewRegistry()
+	httpMetrics := middleware.NewHTTPMetrics(registry)
+	handlers.RegisterAppMetrics(registry, db, version)
+	healthHandler := handlers.NewHealthHandler(db, registry, cfg.MetricsToken)
+
+	// Setup router: request IDs, structured access logs, panic recovery
+	r := gin.New()
+	r.Use(middleware.RequestID(), middleware.AccessLog(httpMetrics), gin.Recovery())
 	if len(cfg.TrustedProxies) > 0 {
 		// Only these proxies may set X-Forwarded-For (used for login rate limits)
 		if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
@@ -73,10 +86,11 @@ func main() {
 	// Global middleware
 	r.Use(middleware.CORS(cfg.CORSOrigins))
 
-	// Health check
-	r.GET("/health", func(c *gin.Context) {
-		c.JSON(200, gin.H{"status": "ok", "service": "uptimehub-master"})
-	})
+	// Health and metrics. /health is kept as an alias of /livez.
+	r.GET("/health", healthHandler.Livez)
+	r.GET("/livez", healthHandler.Livez)
+	r.GET("/readyz", healthHandler.Readyz)
+	r.GET("/metrics", healthHandler.Metrics)
 
 	// ─── Public API (no auth) ───────────────────────────────────────
 	public := r.Group("/api")
