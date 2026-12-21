@@ -9,8 +9,9 @@ nameOverride: ""
 fullnameOverride: ""
 
 # Image tag used by every component unless overridden per component.
-# Until the first versioned release is published, "latest" tracks main.
-imageTag: "latest"
+# Empty uses the chart's appVersion, so a chart release installs the images
+# built for it. Set "latest" to follow main instead.
+imageTag: ""
 
 imagePullSecrets: []
 
