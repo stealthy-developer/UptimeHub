@@ -72,5 +72,32 @@ services:
     depends_on:
       - master
 
+  # Sample data for trying UptimeHub without a cluster: `make demo`.
+  # Seeds an empty database once, then keeps writing check results and
+  # agent heartbeats so the demo stays live. Only starts with --profile demo.
+  demo:
+    image: golang:1.27
+    profiles: ["demo"]
+    container_name: uptimehub-demo
+    restart: unless-stopped
+    working_dir: /src/master
+    command: ["go", "run", "./cmd/demo", "-live"]
+    volumes:
+      - ./master:/src/master:ro
+      - gocache:/go/pkg/mod
+    environment:
+      - APP_ENV=development
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USER=uptimehub
+      - DB_PASSWORD=uptimehub_secret
+      - DB_NAME=uptimehub
+      - DB_SSLMODE=disable
+      - GOFLAGS=-buildvcs=false
+    depends_on:
+      postgres:
+        condition: service_healthy
+
 volumes:
   pgdata:
+  gocache:

@@ -1,0 +1,35 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  /* 1280x640: GitHub social preview size, also fits LinkedIn link cards */
+  html, body { margin: 0; width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    font-family: Inter, "Segoe UI", system-ui, sans-serif;
+    background: radial-gradient(circle at 20% 20%, #1e1b4b 0%, #0f172a 55%, #020617 100%);
+    color: #f8fafc;
+    display: flex; align-items: center; gap: 48px; padding: 0 64px; box-sizing: border-box;
+  }
+  .text { flex: 0 0 470px; }
+  .brand { display: flex; align-items: center; gap: 20px; margin-bottom: 28px; }
+  .brand img { width: 84px; height: 84px; }
+  .brand span { font-size: 56px; font-weight: 800; letter-spacing: -1px; }
+  h1 { font-size: 34px; line-height: 1.25; font-weight: 700; margin: 0 0 22px; }
+  p { font-size: 22px; line-height: 1.45; color: #a5b4fc; margin: 0; }
+  .shot {
+    flex: 1; height: 520px; border-radius: 18px; overflow: hidden;
+    border: 1px solid rgba(148, 163, 184, 0.25); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+    background: #0f172a url("status-page.png") top center / cover no-repeat;
+  }
+</style>
+</head>
+<body>
+  <div class="text">
+    <div class="brand"><img src="logo.svg" alt=""><span>UptimeHub</span></div>
+    <h1>Uptime monitoring and a status page that live inside your Kubernetes clusters</h1>
+    <p>Label a Service. It gets checked, shown on your status page and alerted on. Open source, self-hosted.</p>
+  </div>
+  <div class="shot"></div>
+</body>
+</html>

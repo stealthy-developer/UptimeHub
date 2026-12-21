@@ -1,0 +1,25 @@
+# Images
+
+The PNG screenshots here come from the real app running on the demo data
+(`master/cmd/demo`), captured by
+[`scripts/screenshots/capture.mjs`](../../scripts/screenshots/capture.mjs).
+Please don't edit them by hand.
+
+To refresh them:
+
+- **In a pull request from this repository:** put `[update screenshots]` in
+  your latest commit message. The
+  [Screenshots workflow](../../.github/workflows/screenshots.yml) commits new
+  images to your branch.
+- **From a fork, or any time:** every run of the workflow uploads the images
+  as a `screenshots` artifact you can download from the run page.
+- **Locally:** `make demo`, then
+  `cd scripts/screenshots && npm ci && npx playwright install chromium && npm run capture`.
+
+| File | Used for |
+|------|----------|
+| `status-page.png` | README hero image |
+| `status-page-full.png` | The whole status page |
+| `admin-*.png` | README screenshot gallery |
+| `social-preview.png` | GitHub social preview (1280×640, upload in repository settings) and link previews |
+| `logo.svg` | Logo |

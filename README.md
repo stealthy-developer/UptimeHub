@@ -1,174 +1,234 @@
+<div align="center">
+
+<img src="docs/images/logo.svg" alt="UptimeHub logo" width="96" height="96">
+
 # UptimeHub
 
-A self-hosted **Kubernetes uptime monitoring system** with a public status page, admin dashboard, and alerting — think of it as a status page that lives inside your clusters.
+**Uptime monitoring and a public status page that live inside your Kubernetes clusters.**
+Label a Service, and UptimeHub checks it, shows it on your status page and alerts you when it goes down.
 
-![CI](https://github.com/stealthy-developer/UptimeHub/actions/workflows/ci.yml/badge.svg)
-![Go](https://img.shields.io/badge/Go-1.22-00ADD8?logo=go)
+[![CI](https://github.com/stealthy-developer/UptimeHub/actions/workflows/ci.yml/badge.svg)](https://github.com/stealthy-developer/UptimeHub/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
 ![Next.js](https://img.shields.io/badge/Next.js-15-000000?logo=next.js)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-336791?logo=postgresql)
-![License](https://img.shields.io/badge/License-MIT-green)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-ready-326CE5?logo=kubernetes&logoColor=white)
+
+[Quick start](#quick-start) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Configuration](#configuration) · [Roadmap](#roadmap) · [Contributing](#contributing)
+
+<img src="docs/images/status-page.png" alt="UptimeHub public status page showing service groups, 90-day uptime bars and an open incident" width="900">
+
+<sub>The status page running on the built-in demo data (<code>make demo</code>).</sub>
+
+</div>
+
+## Why UptimeHub?
+
+Most uptime tools sit outside your cluster: you add every URL by hand, and they
+can't reach anything that isn't public. UptimeHub runs a small agent **inside**
+each cluster instead:
+
+- **No per-endpoint config.** Add the label `monitoring.enabled: "true"` to a
+  Service or Ingress and it is monitored within a minute. Remove it and it's gone.
+- **Sees internal services.** Databases, queues and internal APIs are checked over
+  the cluster network, without exposing them.
+- **Many clusters, one status page.** Every cluster's agent reports to one master,
+  so your users see one page and your team gets one set of alerts.
+- **Self-hosted and open source.** Your data stays in your PostgreSQL. MIT licensed.
+
+How it compares with two popular open-source tools:
+
+| | UptimeHub | [Uptime Kuma](https://github.com/louislam/uptime-kuma) | [Gatus](https://github.com/TwiN/gatus) |
+|---|---|---|---|
+| Add a monitor | Label a Service or Ingress | Web UI, per URL | YAML, per endpoint |
+| Checks internal cluster services | Yes, from inside each cluster | Only if it can reach them | Only if it can reach them |
+| Many clusters, one status page | Yes, one agent per cluster | No | No |
+| Public status page and incidents | Yes | Yes | Yes |
+| Check types and alert channels | A few (HTTP, TCP; email, Slack, webhooks) | Many | Many |
+
+If you don't run Kubernetes, or you need many check types today, Uptime Kuma and
+Gatus are great choices. UptimeHub is for teams whose services already live in
+Kubernetes and who want monitoring to follow their deployments.
 
 ## Features
 
-- **Public status page** — live service status, 90-day uptime history, incident timeline, maintenance windows
-- **Kubernetes auto-discovery** — label a Service or Ingress and it gets monitored, no config files
-- **Multi-cluster** — one master, any number of agents enrolled via group tokens
-- **Auto-incidents** — services crossing their failure threshold open incidents automatically and resolve them on recovery
-- **Alerting** — email, Slack, and webhook notification channels with per-channel test delivery
-- **HTTP + TCP checks** — configurable interval, timeout, retries, and failure threshold per service
+- **Public status page:** live status per service, 90-day uptime bars, open and past incidents, scheduled maintenance
+- **Kubernetes auto-discovery:** Services (checked over cluster DNS) and Ingresses (checked on their hostnames) with a label
+- **Multi-cluster:** one master, any number of agents enrolled with group tokens
+- **Automatic incidents:** opened after a set number of failed checks in a row, resolved on recovery
+- **Alerts:** email, Slack and webhooks, with a test button for each channel
+- **Dead agent detection:** an agent that stops reporting is marked offline, its services show "unknown", and you get an alert
+- **Maintenance windows:** no incidents or alerts while planned work is going on
+- **HTTP and TCP checks** with per-service interval, timeout, retries and failure threshold
+- **Admin dashboard** with users and two roles (admin, viewer)
+- **Ready to operate:** Helm charts, Prometheus `/metrics`, health probes, JSON logs, versioned database migrations, an [OpenAPI spec](docs/openapi.yaml)
 
-## Architecture
+## Quick start
 
-```
-┌─────────────── Kubernetes cluster A ───────────────┐
-│  ┌───────────┐   discovers Services/Ingresses      │
-│  │   Agent   │──── labeled monitoring.enabled ──┐  │
-│  │  (Go)     │                                  │  │
-│  └─────┬─────┘   health-checks endpoints ◄──────┘  │
-└────────┼────────────────────────────────────────────┘
-         │ register / report / heartbeat (token auth)
-         ▼
-   ┌───────────┐      ┌────────────┐
-   │  Master   │─────►│ PostgreSQL │
-   │ (Go, Gin) │      └────────────┘
-   └─────┬─────┘ auto-incidents ──► email / Slack / webhooks
-         │ REST API
-         ▼
-   ┌───────────┐
-   │ Frontend  │  public status page + admin dashboard
-   │ (Next.js) │
-   └───────────┘
-```
+### Try it in one command (no cluster needed)
 
-| Component | Tech | Description |
-|-----------|------|-------------|
-| **Master** | Go, Gin, GORM, PostgreSQL | Central API — stores uptime data, manages incidents, sends alerts |
-| **Agent** | Go, client-go | Runs in each cluster — discovers services, performs health checks |
-| **Frontend** | Next.js, Tailwind CSS, React Query | Public status page + admin dashboard |
-
-## Quick Start
-
-### Run with Docker Compose
+You need Docker with Compose.
 
 ```bash
-docker compose up --build -d
+git clone https://github.com/stealthy-developer/UptimeHub.git
+cd UptimeHub
+make demo          # or: docker compose --profile demo up --build -d
 ```
 
-- **Status page**: http://localhost:3000
-- **Admin dashboard**: http://localhost:3000/admin/login — `admin@uptimehub.local` / `admin123`
-- **Master API**: http://localhost:8080
+Then open:
 
-The bundled agent registers automatically once you create an agent group
-(Admin → Agents) and set its token as `ENROLLMENT_TOKEN` in `docker-compose.yml`.
+- **Status page:** http://localhost:3000
+- **Admin:** http://localhost:3000/admin/login, signing in as `admin@uptimehub.local` / `admin123`
 
-Data lives in the `pgdata` volume, so `docker compose down` keeps it
-(`docker compose down -v` deletes it). The frontend forwards `/api` requests
-to the master set in its `API_URL` environment variable at runtime, so the
-published frontend image works with any master address.
+`make demo` fills the database with made-up sample data (two clusters, a dozen
+services, 90 days of history, an open incident) and keeps it live. Run
+`make demo-reset` to start the sample data over, and
+`docker compose --profile demo down -v` to remove everything.
 
-### Deploy an agent to Kubernetes
+### Run it in your cluster
 
-1. In the admin dashboard, create an **agent group** and copy its enrollment token.
-2. Install the agent with Helm:
+1. Install the full stack (master, status page, PostgreSQL) with Helm:
 
-```bash
-helm install uptimehub-agent ./deploy/helm/uptimehub-agent \
-  --namespace monitoring --create-namespace \
-  --set master.url=https://uptimehub.example.com \
-  --set master.enrollmentToken=<token-from-step-1>
+   ```bash
+   helm install uptimehub ./deploy/helm/uptimehub -n uptimehub --create-namespace \
+     --set ingress.enabled=true --set ingress.host=status.example.com
+   ```
+
+   The admin password is printed once in the master's logs:
+   `kubectl logs -n uptimehub deploy/uptimehub-master | grep -i password`
+
+2. In **Admin → Agents → Groups**, create a group and copy its enrollment token.
+
+3. Turn on the agent for this cluster:
+
+   ```bash
+   helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
+     --set agent.enabled=true --set agent.enrollmentToken=<token>
+   ```
+
+   For other clusters, install just the agent and point it at your master:
+
+   ```bash
+   helm install uptimehub-agent ./deploy/helm/uptimehub-agent -n monitoring --create-namespace \
+     --set master.url=https://status.example.com \
+     --set master.enrollmentToken=<token>
+   ```
+
+4. Label what you want to monitor:
+
+   ```yaml
+   apiVersion: v1
+   kind: Service
+   metadata:
+     name: checkout
+     labels:
+       monitoring.enabled: "true"
+     annotations:
+       monitoring.path: "/healthz"   # default: /health
+       monitoring.port: "8080"       # default: the first service port
+   ```
+
+   Or from the command line:
+
+   ```bash
+   kubectl label service checkout monitoring.enabled=true
+   ```
+
+   The service shows up in **Admin → Services** within a minute. Discovered
+   services start private; click the eye icon to show one on the status page.
+
+See the [full-stack chart README](deploy/helm/uptimehub/README.md) for external
+databases, existing secrets and other options.
+
+## Screenshots
+
+| Admin dashboard | Services |
+|---|---|
+| <img src="docs/images/admin-dashboard.png" alt="Admin dashboard with service, agent and incident counts"> | <img src="docs/images/admin-services.png" alt="Services list with discovered and manual services, public and private"> |
+| **Agents** | **Incidents** |
+| <img src="docs/images/admin-agents.png" alt="Agents in two production clusters and one offline staging agent"> | <img src="docs/images/admin-incidents.png" alt="Incident list with an open incident and resolved ones"> |
+
+More: [alert channels](docs/images/admin-alerts.png), [the whole status page](docs/images/status-page-full.png).
+All screenshots are taken from the real app running on the demo data, by the
+[Screenshots workflow](.github/workflows/screenshots.yml).
+
+## How it works
+
+```mermaid
+flowchart LR
+    subgraph c1["Your clusters"]
+        svc["Labelled Services<br/>and Ingresses"]
+        agent["Agent"]
+        agent -- "discover + check" --> svc
+    end
+    agent -- "results and heartbeats<br/>(outgoing HTTPS only)" --> master["Master API"]
+    master --> db[("PostgreSQL")]
+    master -- "alerts" --> alerts["Email · Slack · Webhooks"]
+    status["Status page + admin"] -- "/api" --> master
+    users(["Your users"]) --> status
 ```
 
-3. Label the services you want monitored:
+1. The **agent** watches the Kubernetes API for labelled Services and Ingresses and
+   reports them to the master.
+2. It checks each one on its own interval (HTTP status, or a TCP connect) and sends
+   the results in batches.
+3. The **master** stores results, works out each service's status, opens and
+   resolves incidents and sends alerts. It also builds hourly and daily uptime history.
+4. The **frontend** shows the public status page and the admin dashboard.
 
-```yaml
-apiVersion: v1
-kind: Service
-metadata:
-  name: my-api
-  labels:
-    monitoring.enabled: "true"
-  annotations:
-    monitoring.path: "/health"   # default: /health
-    monitoring.port: "8080"      # default: first service port
-```
+Agents only make outgoing calls, so clusters need no inbound access. More
+detail, with a sequence diagram and the status rules, is in
+[docs/architecture.md](docs/architecture.md).
 
-Discovered services appear under Admin → Services within a minute (private by
-default — mark them public to show them on the status page). Ingresses with the
-same label are monitored via their external hostname.
+| Component | Tech | Code |
+|-----------|------|------|
+| Master | Go, Gin, GORM, PostgreSQL | [`master/`](master) |
+| Agent | Go, client-go | [`agent/`](agent) |
+| Frontend | Next.js, Tailwind CSS, React Query | [`frontend/`](frontend) |
+| Helm charts | Full stack, and agent only | [`deploy/helm/`](deploy/helm) |
 
 ## Configuration
 
-The master is configured entirely via environment variables — see
-[.env.example](.env.example) for the full reference. Highlights:
+The master is configured with environment variables. [.env.example](.env.example)
+lists all of them; the main ones:
 
 | Variable | Default | Notes |
 |----------|---------|-------|
-| `APP_ENV` | `development` | Any other value enforces production checks |
-| `JWT_SECRET` | — | **Required in production** (32+ chars, `openssl rand -hex 32`) |
-| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@uptimehub.local` / generated | Initial admin; production generates a random password and logs it once |
-| `CHECK_RETENTION_DAYS` | `90` | Raw check results older than this are pruned daily |
-| `AGENT_OFFLINE_AFTER` | `180` | Seconds without a heartbeat before an agent is marked offline, its services show "unknown" and an alert is sent |
+| `APP_ENV` | `development` | Any other value turns on production checks |
+| `JWT_SECRET` | none | **Required in production**, 32+ characters (`openssl rand -hex 32`) |
+| `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@uptimehub.local` / generated | First admin; in production a random password is printed once in the logs |
+| `CHECK_RETENTION_DAYS` | `90` | Raw check results older than this are deleted daily; uptime history is kept |
+| `AGENT_OFFLINE_AFTER` | `180` | Seconds without a heartbeat before an agent is marked offline |
+| `METRICS_TOKEN` | empty | When set, `/metrics` needs `Authorization: Bearer <token>` |
 
-Agent settings (master URL, enrollment token, check intervals, namespace scope)
-are exposed as Helm values — see
+Agent settings (master URL, enrollment token, intervals, which namespace to
+watch) are Helm values: see
 [deploy/helm/uptimehub-agent/values.yaml](deploy/helm/uptimehub-agent/values.yaml).
 
-## API Overview
-
-### Public (no auth)
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `GET` | `/api/status` | Current service statuses + 90-day history |
-| `GET` | `/api/status/:id/history` | Per-service uptime history |
-| `GET` | `/api/incidents` | Recent incidents with updates |
-| `GET` | `/api/maintenance` | Upcoming/active maintenance windows |
-
-### Agent (bearer token)
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| `POST` | `/api/agent/register` | Enroll with a group token, receive an agent token |
-| `POST` | `/api/agent/status` | Submit batched check results |
-| `POST` | `/api/agent/discovery` | Sync discovered K8s services |
-| `GET` | `/api/agent/config` | Fetch assigned services and check settings |
-| `POST` | `/api/agent/heartbeat` | Liveness ping |
-
-### Admin (JWT)
-CRUD for services, incidents, maintenance windows, agent groups, and alert
-channels under `/api/admin/*` — see [master/cmd/server/main.go](master/cmd/server/main.go)
-for the full route list.
-
-## Local Development
-
-```bash
-make db-up          # PostgreSQL only
-make master-run     # API on :8080
-make frontend-dev   # UI on :3000
-make agent-run      # needs ENROLLMENT_TOKEN + MASTER_URL
-
-make master-test agent-test   # run test suites
-```
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
-## Project Structure
-
-```
-UptimeHub/
-├── master/                      # Go master server (API, alerting, aggregation)
-├── agent/                       # Go worker agent (discovery, health checks)
-├── frontend/                    # Next.js status page + admin dashboard
-├── deploy/helm/uptimehub-agent/ # Helm chart for the in-cluster agent
-├── .github/workflows/           # CI: build, test, lint, Docker images
-└── docker-compose.yml           # Full local stack
-```
+The HTTP API (public status endpoints, the agent API and the admin API) is
+described in [docs/openapi.yaml](docs/openapi.yaml).
 
 ## Roadmap
 
-- [ ] Prometheus `/metrics` endpoint on master and agent
-- [ ] OpenAPI specification
-- [ ] Helm chart for the master + frontend
-- [ ] Maintenance window management UI
-- [ ] Multi-user admin with roles
+Ideas for what comes next. Comments and help are welcome, see
+[Contributing](#contributing).
+
+- [ ] TLS certificate expiry checks
+- [ ] More alert channels: Discord, Microsoft Teams, Telegram, PagerDuty
+- [ ] Status badges (SVG) to put in other READMEs
+- [ ] Response time charts per service
+- [ ] Show pod restarts and CrashLoopBackOff next to a "down" service
+- [ ] More check options: expected status code, body contains, maximum response time
+- [ ] More discovery annotations: interval, timeout, public, group, display name
+- [ ] Status page subscriptions (email, RSS)
+- [ ] Status page branding: title, logo, custom domain
+- [ ] An `UptimeCheck` custom resource for GitOps setups
+
+## Contributing
+
+Contributions of all sizes are welcome: bug reports, docs, tests and features.
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up a dev environment,
+run the checks and open a pull request. `make demo-seed` gives your local
+database the same sample data as the screenshots.
 
 ## License
 
