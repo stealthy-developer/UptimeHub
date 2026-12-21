@@ -1,0 +1,12 @@
+{
+  "name": "uptimehub-screenshots",
+  "private": true,
+  "description": "Captures the README screenshots from a running UptimeHub with demo data",
+  "type": "module",
+  "scripts": {
+    "capture": "node capture.mjs"
+  },
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

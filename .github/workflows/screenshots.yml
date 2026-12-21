@@ -1,0 +1,159 @@
+name: Screenshots
+
+# Runs the real master and frontend against a database filled by the demo
+# seed (master/cmd/demo), then captures the README screenshots with
+# Playwright (scripts/screenshots/capture.mjs).
+#
+# Every run uploads the images as an artifact. They are committed back to the
+# branch only when you ask for it:
+#   - on a pull request from this repository, when the newest commit message
+#     contains "[update screenshots]"
+#   - when you run the workflow by hand on a branch other than main
+# Main itself is never pushed to: open a pull request with the new images.
+
+on:
+  pull_request:
+    paths:
+      - "frontend/src/**"
+      - "master/cmd/demo/**"
+      - "scripts/screenshots/**"
+      - ".github/workflows/screenshots.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GO_VERSION: "1.27"
+
+jobs:
+  capture:
+    name: Capture screenshots
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # only used to commit images back, see above
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      APP_ENV: development
+      DB_HOST: localhost
+      DB_PORT: "5432"
+      DB_USER: postgres
+      DB_PASSWORD: postgres
+      DB_NAME: postgres
+      DB_SSLMODE: disable
+      LOG_FORMAT: text
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The branch's own commit (not the merge commit), so images can be
+          # committed on top of it
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: master/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            scripts/screenshots/package-lock.json
+
+      - name: Seed demo data
+        working-directory: master
+        run: go run ./cmd/demo
+
+      - name: Start master
+        working-directory: master
+        run: |
+          go build -o /tmp/uptimehub-master ./cmd/server
+          nohup /tmp/uptimehub-master > /tmp/master.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:8080/readyz > /dev/null && exit 0
+            sleep 1
+          done
+          echo "master did not become ready"; exit 1
+
+      - name: Build and start frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+          cp -r .next/static .next/standalone/.next/static
+          cp -r public .next/standalone/public
+          cd .next/standalone
+          PORT=3000 HOSTNAME=127.0.0.1 API_URL=http://localhost:8080 nohup node server.js > /tmp/frontend.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:3000/api/status > /dev/null && exit 0
+            sleep 1
+          done
+          echo "frontend did not become ready"; exit 1
+
+      - name: Capture
+        working-directory: scripts/screenshots
+        env:
+          BASE_URL: http://127.0.0.1:3000
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run capture
+
+      - name: Compress PNGs
+        run: |
+          sudo apt-get install -y --no-install-recommends pngquant > /dev/null
+          pngquant --force --ext .png --skip-if-larger --quality 80-95 docs/images/*.png || true
+          ls -la docs/images
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: docs/images/*.png
+
+      - name: Show logs
+        if: failure()
+        run: |
+          echo "::group::master"; tail -n 200 /tmp/master.log || true; echo "::endgroup::"
+          echo "::group::frontend"; tail -n 200 /tmp/frontend.log || true; echo "::endgroup::"
+
+      - name: Commit images to the branch
+        env:
+          EVENT: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
+          PR_BRANCH: ${{ github.head_ref }}
+          REF_NAME: ${{ github.ref_name }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          branch=""
+          if [ "$EVENT" = "pull_request" ] && [ "$HEAD_REPO" = "$REPO" ] \
+             && git log -1 --format=%B | grep -qF "[update screenshots]"; then
+            branch="$PR_BRANCH"
+          elif [ "$EVENT" = "workflow_dispatch" ] && [ "$REF_NAME" != "$DEFAULT_BRANCH" ]; then
+            branch="$REF_NAME"
+          fi
+          if [ -z "$branch" ]; then
+            echo "Not committing: images are in the 'screenshots' artifact."
+            exit 0
+          fi
+          git add docs/images/*.png
+          if git diff --cached --quiet; then
+            echo "Images unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "docs: update screenshots from demo data"
+          git push origin "HEAD:refs/heads/$branch"

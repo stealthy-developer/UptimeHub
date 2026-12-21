@@ -1,0 +1,561 @@
+// Command demo fills a development database with realistic sample data, so
+// you can try UptimeHub (or take screenshots of it) without a Kubernetes
+// cluster: two clusters with agents, a dozen services, 90 days of uptime
+// history, an open incident, past incidents, scheduled maintenance and alert
+// channels.
+//
+//	go run ./cmd/demo           # seed an empty database
+//	go run ./cmd/demo -reset    # delete existing data first, then seed
+//	go run ./cmd/demo -live     # seed, then keep writing fresh check results
+//
+// It reads the same DB_* environment variables as the master and refuses to
+// run unless APP_ENV is "development". Every name, URL and address it writes
+// is made up.
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"flag"
+	"fmt"
+	"log"
+	"math"
+	mrand "math/rand/v2"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+	"gorm.io/gorm"
+
+	"github.com/stealthy-developer/UptimeHub/master/internal/config"
+	"github.com/stealthy-developer/UptimeHub/master/internal/database"
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/security"
+	"github.com/stealthy-developer/UptimeHub/master/internal/services"
+)
+
+// checkEvery is how often seeded and live check results are written
+const checkEvery = 5 * time.Minute
+
+// liveEvery is how often -live writes a new round of check results
+const liveEvery = 30 * time.Second
+
+func main() {
+	reset := flag.Bool("reset", false, "delete all existing data before seeding")
+	live := flag.Bool("live", false, "after seeding, keep writing check results and heartbeats until stopped")
+	flag.Parse()
+
+	cfg := config.Load()
+	if !cfg.IsDevelopment() {
+		log.Fatal("❌ The demo seed only runs with APP_ENV=development, so it can't touch a real database")
+	}
+
+	db, err := database.Connect(cfg)
+	if err != nil {
+		log.Fatalf("❌ %v", err)
+	}
+
+	if *reset {
+		if err := resetData(db); err != nil {
+			log.Fatalf("❌ Reset failed: %v", err)
+		}
+		log.Println("🧹 Existing data deleted")
+	}
+
+	var count int64
+	db.Model(&models.Service{}).Count(&count)
+	if count > 0 {
+		log.Printf("ℹ️  The database already has %d services, so nothing was seeded. Run with -reset to replace them with demo data.", count)
+	} else {
+		services.SeedDefaultAdmin(db, cfg)
+		d := newDemo(db, time.Now().UTC())
+		if err := db.Transaction(func(tx *gorm.DB) error {
+			d.db = tx
+			return d.seed()
+		}); err != nil {
+			log.Fatalf("❌ Seeding failed: %v", err)
+		}
+		d.db = db
+		log.Printf("✅ Demo data seeded: %d services on %d agents. Sign in at /admin/login as %s (password admin123 unless ADMIN_PASSWORD is set).",
+			len(d.services), len(d.agents), cfg.AdminEmail)
+	}
+
+	if !*live {
+		return
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := runLive(ctx, db); err != nil {
+		log.Printf("❌ %v", err)
+		os.Exit(1)
+	}
+}
+
+// resetData deletes every row the demo writes (and anything else in those
+// tables), keeping the schema
+func resetData(db *gorm.DB) error {
+	return db.Exec(`TRUNCATE alert_logs, notification_channels, incident_updates, incidents,
+		maintenance_windows, uptime_aggregations, check_results, services, agents, agent_groups`).Error
+}
+
+// demoService describes one sample service and how it behaves
+type demoService struct {
+	Name     string
+	Group    string
+	Agent    string // key into demo.agents
+	Type     string // http or tcp
+	URL      string
+	Public   bool
+	Source   string // manual or discovered
+	Key      string // discovery key for discovered services
+	Status   string // current status
+	Latency  int    // typical response time in ms
+	Interval int    // check interval in seconds
+	// BadDays maps "days ago" to that day's uptime percentage, for days that
+	// were not a clean 100%
+	BadDays map[int]float64
+}
+
+var demoServices = []demoService{
+	// Storefront: what customers see
+	{Name: "Web App", Group: "Storefront", Agent: "eu", Type: "http", URL: "http://storefront.shop.svc.cluster.local:3000/health",
+		Public: true, Source: "discovered", Key: "svc/shop/storefront", Status: "up", Latency: 84, Interval: 30,
+		BadDays: map[int]float64{41: 99.62, 17: 99.89}},
+	{Name: "Checkout API", Group: "Storefront", Agent: "eu", Type: "http", URL: "http://checkout.shop.svc.cluster.local:8080/healthz",
+		Public: true, Source: "discovered", Key: "svc/shop/checkout", Status: "up", Latency: 121, Interval: 30,
+		BadDays: map[int]float64{63: 98.40, 6: 97.92}},
+	{Name: "Product Search", Group: "Storefront", Agent: "eu", Type: "http", URL: "http://search.shop.svc.cluster.local:9200/_cluster/health",
+		Public: true, Source: "discovered", Key: "svc/shop/search", Status: "degraded", Latency: 640, Interval: 30,
+		BadDays: map[int]float64{52: 99.31, 23: 96.70, 1: 98.95, 0: 94.80}},
+	{Name: "Image CDN", Group: "Storefront", Agent: "us", Type: "http", URL: "https://images.demo-shop.example/health",
+		Public: true, Source: "discovered", Key: "ing/media/images/images.demo-shop.example", Status: "up", Latency: 38, Interval: 60},
+
+	// Platform: shared backend services
+	{Name: "Auth Service", Group: "Platform", Agent: "eu", Type: "http", URL: "http://auth.platform.svc.cluster.local:8080/health",
+		Public: true, Source: "discovered", Key: "svc/platform/auth", Status: "up", Latency: 46, Interval: 30,
+		BadDays: map[int]float64{35: 99.79}},
+	{Name: "Payments Webhooks", Group: "Platform", Agent: "us", Type: "http", URL: "http://payments-webhooks.platform.svc.cluster.local:8080/health",
+		Public: true, Source: "discovered", Key: "svc/platform/payments-webhooks", Status: "up", Latency: 97, Interval: 30,
+		BadDays: map[int]float64{28: 99.44}},
+	{Name: "Notifications", Group: "Platform", Agent: "us", Type: "http", URL: "http://notifications.platform.svc.cluster.local:8080/health",
+		Public: true, Source: "discovered", Key: "svc/platform/notifications", Status: "up", Latency: 72, Interval: 60},
+	{Name: "Public API", Group: "Platform", Agent: "us", Type: "http", URL: "https://api.demo-shop.example/v1/health",
+		Public: true, Source: "manual", Status: "up", Latency: 133, Interval: 30,
+		BadDays: map[int]float64{70: 99.10, 12: 99.72}},
+
+	// Data: databases and caches, checked over TCP
+	{Name: "Orders Database", Group: "Data", Agent: "eu", Type: "tcp", URL: "orders-db.data.svc.cluster.local:5432",
+		Public: true, Source: "discovered", Key: "svc/data/orders-db", Status: "up", Latency: 3, Interval: 30},
+	{Name: "Session Cache", Group: "Data", Agent: "eu", Type: "tcp", URL: "redis.data.svc.cluster.local:6379",
+		Public: true, Source: "discovered", Key: "svc/data/redis", Status: "up", Latency: 1, Interval: 30,
+		BadDays: map[int]float64{6: 99.65}},
+
+	// Internal tools: monitored, but hidden from the public status page
+	{Name: "Grafana", Group: "Internal", Agent: "eu", Type: "http", URL: "http://grafana.monitoring.svc.cluster.local:3000/api/health",
+		Public: false, Source: "discovered", Key: "svc/monitoring/grafana", Status: "up", Latency: 58, Interval: 60},
+	{Name: "Argo CD", Group: "Internal", Agent: "us", Type: "http", URL: "http://argocd-server.argocd.svc.cluster.local:8080/healthz",
+		Public: false, Source: "discovered", Key: "svc/argocd/argocd-server", Status: "up", Latency: 64, Interval: 60},
+	{Name: "Staging Storefront", Group: "Internal", Agent: "staging", Type: "http", URL: "http://storefront.shop.svc.cluster.local:3000/health",
+		Public: false, Source: "discovered", Key: "svc/shop/storefront", Status: "unknown", Latency: 95, Interval: 60},
+}
+
+// demoAgent describes one sample agent
+type demoAgent struct {
+	Key     string
+	Name    string
+	Group   string
+	Cluster string
+	Online  bool
+}
+
+var demoAgents = []demoAgent{
+	{Key: "eu", Name: "prod-eu-west-1", Group: "production", Cluster: "prod-eu-west-1", Online: true},
+	{Key: "us", Name: "prod-us-east-1", Group: "production", Cluster: "prod-us-east-1", Online: true},
+	// An agent that stopped reporting: shows how UptimeHub flags a dead agent
+	{Key: "staging", Name: "staging-eu", Group: "staging", Cluster: "staging-eu", Online: false},
+}
+
+type demo struct {
+	db       *gorm.DB
+	now      time.Time
+	rnd      *mrand.Rand
+	groups   map[string]uuid.UUID
+	agents   map[string]uuid.UUID
+	services map[string]uuid.UUID
+}
+
+func newDemo(db *gorm.DB, now time.Time) *demo {
+	return &demo{
+		db:       db,
+		now:      now,
+		rnd:      mrand.New(mrand.NewPCG(42, 2026)), //nolint:gosec // G404: sample data, not security; fixed seed gives the same data every run
+		groups:   map[string]uuid.UUID{},
+		agents:   map[string]uuid.UUID{},
+		services: map[string]uuid.UUID{},
+	}
+}
+
+func (d *demo) seed() error {
+	steps := []func() error{d.seedAgents, d.seedServices, d.seedHistory, d.seedIncidents, d.seedMaintenance, d.seedChannels}
+	for _, step := range steps {
+		if err := step(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// randomTokenHash returns the stored form of a fresh random token. Demo
+// tokens are never shown, so nothing can enroll with them.
+func randomTokenHash() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return security.HashToken(hex.EncodeToString(b))
+}
+
+func (d *demo) seedAgents() error {
+	for _, a := range demoAgents {
+		groupID, ok := d.groups[a.Group]
+		if !ok {
+			groupID = uuid.New()
+			group := models.AgentGroup{ID: groupID, Name: a.Group, Token: randomTokenHash(),
+				CreatedAt: d.now.AddDate(0, -4, 0)}
+			if err := d.db.Create(&group).Error; err != nil {
+				return fmt.Errorf("agent group %s: %w", a.Group, err)
+			}
+			d.groups[a.Group] = groupID
+		}
+
+		status := services.AgentStatusActive
+		heartbeat := d.now.Add(-12 * time.Second)
+		if !a.Online {
+			status = services.AgentStatusOffline
+			heartbeat = d.now.Add(-3*time.Hour - 17*time.Minute)
+		}
+		id := uuid.New()
+		agent := models.Agent{
+			ID:            id,
+			AgentGroupID:  &groupID,
+			Name:          a.Name,
+			Token:         randomTokenHash(),
+			Status:        status,
+			LastHeartbeat: &heartbeat,
+			Metadata:      models.JSON{"version": "0.1.0", "cluster": a.Cluster},
+			CreatedAt:     d.now.AddDate(0, -4, 2),
+		}
+		if err := d.db.Create(&agent).Error; err != nil {
+			return fmt.Errorf("agent %s: %w", a.Name, err)
+		}
+		d.agents[a.Key] = id
+	}
+	return nil
+}
+
+func (d *demo) seedServices() error {
+	for _, s := range demoServices {
+		agentID := d.agents[s.Agent]
+		id := uuid.New()
+		svc := models.Service{
+			ID:               id,
+			AgentID:          &agentID,
+			Name:             s.Name,
+			Type:             s.Type,
+			URL:              s.URL,
+			CheckInterval:    s.Interval,
+			Timeout:          10,
+			Retries:          1,
+			FailureThreshold: 3,
+			Status:           s.Status,
+			IsPublic:         s.Public,
+			GroupName:        s.Group,
+			Source:           s.Source,
+			DiscoveryKey:     s.Key,
+			CreatedAt:        d.now.AddDate(0, -3, 0),
+		}
+		if err := d.db.Create(&svc).Error; err != nil {
+			return fmt.Errorf("service %s: %w", s.Name, err)
+		}
+		// GORM leaves out zero values for columns with a default, so a
+		// false is_public would be stored as the column default (true)
+		if !s.Public {
+			if err := d.db.Model(&models.Service{}).Where("id = ?", id).Update("is_public", false).Error; err != nil {
+				return fmt.Errorf("service %s: %w", s.Name, err)
+			}
+		}
+		d.services[s.Name] = id
+	}
+	return nil
+}
+
+// seedHistory writes 89 days of daily uptime aggregations, hourly
+// aggregations for the last day, and raw check results for today. The
+// master's aggregator recomputes today's numbers from those check results,
+// so they stay consistent while the demo runs.
+func (d *demo) seedHistory() error {
+	today := time.Date(d.now.Year(), d.now.Month(), d.now.Day(), 0, 0, 0, 0, time.UTC)
+
+	for _, s := range demoServices {
+		id := d.services[s.Name]
+		agentID := d.agents[s.Agent]
+		checksPerDay := int((24 * time.Hour) / (time.Duration(s.Interval) * time.Second))
+
+		var aggs []models.UptimeAggregation
+		for daysAgo := 89; daysAgo >= 1; daysAgo-- {
+			start := today.AddDate(0, 0, -daysAgo)
+			pct := 100.0
+			if bad, ok := s.BadDays[daysAgo]; ok {
+				pct = bad
+			}
+			good := int(math.Round(float64(checksPerDay) * pct / 100))
+			aggs = append(aggs, models.UptimeAggregation{
+				ID: uuid.New(), ServiceID: id, PeriodStart: start, PeriodEnd: start.AddDate(0, 0, 1),
+				PeriodType: "daily", TotalChecks: checksPerDay, Successful: good,
+				UptimePct: math.Round(float64(good)/float64(checksPerDay)*10000) / 100, AvgResponseMs: d.jitter(s.Latency),
+			})
+		}
+		for hoursAgo := 24; hoursAgo >= 1; hoursAgo-- {
+			start := d.now.Truncate(time.Hour).Add(-time.Duration(hoursAgo) * time.Hour)
+			total := int(time.Hour / (time.Duration(s.Interval) * time.Second))
+			aggs = append(aggs, models.UptimeAggregation{
+				ID: uuid.New(), ServiceID: id, PeriodStart: start, PeriodEnd: start.Add(time.Hour),
+				PeriodType: "hourly", TotalChecks: total, Successful: total, UptimePct: 100,
+				AvgResponseMs: d.jitter(s.Latency),
+			})
+		}
+		if err := d.db.CreateInBatches(aggs, 200).Error; err != nil {
+			return fmt.Errorf("history for %s: %w", s.Name, err)
+		}
+
+		// The staging agent went silent hours ago, so it has no checks today
+		if s.Agent == "staging" {
+			continue
+		}
+		todayPct := 100.0
+		if bad, ok := s.BadDays[0]; ok {
+			todayPct = bad
+		}
+		var results []models.CheckResult
+		for t := today; t.Before(d.now); t = t.Add(checkEvery) {
+			results = append(results, d.checkResult(s, id, agentID, t, todayPct))
+		}
+		if err := d.db.CreateInBatches(results, 500).Error; err != nil {
+			return fmt.Errorf("check results for %s: %w", s.Name, err)
+		}
+	}
+
+	// Today's daily row, matching the check results just written, so the
+	// status page is complete before the aggregator's first run
+	return d.db.Exec(`
+		INSERT INTO uptime_aggregations (id, service_id, period_start, period_end, period_type, total_checks, successful, uptime_pct, avg_response_ms)
+		SELECT gen_random_uuid(), service_id, ?::timestamptz, ?::timestamptz, 'daily', COUNT(*), COUNT(*) FILTER (WHERE is_up),
+		       ROUND(100.0 * COUNT(*) FILTER (WHERE is_up) / COUNT(*), 2), ROUND(AVG(response_time))
+		FROM check_results WHERE checked_at >= ? GROUP BY service_id`,
+		today, today.AddDate(0, 0, 1), today).Error
+}
+
+// checkResult makes one check result for a service whose day has the given
+// uptime percentage
+func (d *demo) checkResult(s demoService, id, agentID uuid.UUID, at time.Time, dayPct float64) models.CheckResult {
+	up := d.rnd.Float64()*100 < dayPct
+	r := models.CheckResult{ID: uuid.New(), ServiceID: id, AgentID: agentID, IsUp: up, CheckedAt: at, CreatedAt: at}
+	switch {
+	case up && s.Type == "http":
+		r.StatusCode = 200
+		r.ResponseTime = d.jitter(s.Latency)
+	case up:
+		r.ResponseTime = d.jitter(s.Latency)
+	case s.Type == "http":
+		r.StatusCode = 503
+		r.ResponseTime = d.jitter(s.Latency * 3)
+		r.ErrorMessage = "unexpected status code 503"
+	default:
+		r.ErrorMessage = "dial tcp: i/o timeout"
+		r.ResponseTime = 10000
+	}
+	return r
+}
+
+// jitter returns ms ±20%
+func (d *demo) jitter(ms int) int {
+	if ms <= 1 {
+		return 1
+	}
+	return int(float64(ms) * (0.8 + 0.4*d.rnd.Float64()))
+}
+
+func (d *demo) seedIncidents() error {
+	type update struct {
+		ago     time.Duration
+		status  string
+		message string
+	}
+	incidents := []struct {
+		service  string
+		title    string
+		desc     string
+		severity string
+		manual   bool
+		started  time.Duration // ago
+		duration time.Duration // 0 = still open
+		status   string
+		updates  []update
+	}{
+		{
+			service: "Product Search", title: "Slow search results",
+			desc:     "Search requests are taking several seconds for some customers.",
+			severity: "minor", manual: true, started: 47 * time.Minute, status: "identified",
+			updates: []update{
+				{47 * time.Minute, "investigating", "We are looking into slow search responses."},
+				{22 * time.Minute, "identified", "A search index rebuild is using most of the cluster's capacity. Results are correct but slower. We are throttling the rebuild."},
+			},
+		},
+		{
+			service: "Checkout API", title: "Checkout API is down",
+			severity: "major", started: 6*24*time.Hour + 3*time.Hour, duration: 31 * time.Minute, status: "resolved",
+			updates: []update{
+				{6*24*time.Hour + 3*time.Hour, "investigating", "Checkout API failed 3 checks in a row."},
+				{6*24*time.Hour + 2*time.Hour + 29*time.Minute, "resolved", "Checkout API is responding again."},
+			},
+		},
+		{
+			service: "Product Search", title: "Product Search is down",
+			severity: "major", started: 23*24*time.Hour + 9*time.Hour, duration: 48 * time.Minute, status: "resolved",
+			updates: []update{
+				{23*24*time.Hour + 9*time.Hour, "investigating", "Product Search failed 3 checks in a row."},
+				{23*24*time.Hour + 8*time.Hour + 12*time.Minute, "resolved", "Product Search is responding again."},
+			},
+		},
+		{
+			service: "Payments Webhooks", title: "Delayed payment confirmations",
+			desc:     "Payment confirmations were delayed by up to 10 minutes after a provider outage.",
+			severity: "minor", manual: true, started: 28*24*time.Hour + 14*time.Hour, duration: 2 * time.Hour, status: "resolved",
+			updates: []update{
+				{28*24*time.Hour + 14*time.Hour, "investigating", "Payment confirmations are arriving late."},
+				{28*24*time.Hour + 13*time.Hour, "monitoring", "Our payment provider has fixed the issue on their side. Queued confirmations are being processed."},
+				{28*24*time.Hour + 12*time.Hour, "resolved", "All delayed confirmations have been delivered."},
+			},
+		},
+	}
+
+	for _, inc := range incidents {
+		serviceID := d.services[inc.service]
+		started := d.now.Add(-inc.started)
+		desc := inc.desc
+		if !inc.manual {
+			desc = services.AutoIncidentDescription(inc.service)
+		}
+		row := models.Incident{
+			ID: uuid.New(), ServiceID: &serviceID, Title: inc.title, Description: desc,
+			Status: inc.status, Severity: inc.severity, StartedAt: started, IsManual: inc.manual,
+			CreatedAt: started,
+		}
+		if inc.duration > 0 {
+			resolved := started.Add(inc.duration)
+			row.ResolvedAt = &resolved
+		}
+		if err := d.db.Create(&row).Error; err != nil {
+			return fmt.Errorf("incident %q: %w", inc.title, err)
+		}
+		for _, u := range inc.updates {
+			upd := models.IncidentUpdate{ID: uuid.New(), IncidentID: row.ID, Status: u.status, Message: u.message,
+				CreatedAt: d.now.Add(-u.ago)}
+			if err := d.db.Create(&upd).Error; err != nil {
+				return fmt.Errorf("incident update: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+func (d *demo) seedMaintenance() error {
+	start := time.Date(d.now.Year(), d.now.Month(), d.now.Day(), 2, 0, 0, 0, time.UTC).AddDate(0, 0, 3)
+	window := models.MaintenanceWindow{
+		ID:             uuid.New(),
+		Title:          "Orders database upgrade",
+		Description:    "We are upgrading the orders database to a new major version. Checkout may be read-only for up to 15 minutes.",
+		ServiceIDs:     models.UUIDArray{d.services["Orders Database"], d.services["Checkout API"]},
+		ScheduledStart: start,
+		ScheduledEnd:   start.Add(time.Hour),
+		CreatedAt:      d.now.AddDate(0, 0, -2),
+	}
+	return d.db.Create(&window).Error
+}
+
+func (d *demo) seedChannels() error {
+	channels := []models.NotificationChannel{
+		{ID: uuid.New(), Name: "#ops-alerts", Type: "slack", Enabled: true,
+			Config: models.JSON{"webhook_url": "https://hooks.slack.example/services/T0000000/B0000000/demo"}},
+		{ID: uuid.New(), Name: "On-call email", Type: "email", Enabled: true,
+			Config: models.JSON{"host": "smtp.example.com", "port": 587, "user": "alerts@example.com",
+				"password": "demo-password", "from": "alerts@example.com", "to": []string{"oncall@example.com"}}},
+		{ID: uuid.New(), Name: "Incident bot", Type: "webhook", Enabled: true,
+			Config: models.JSON{"url": "https://bots.example.com/uptimehub"}},
+	}
+	for i := range channels {
+		if err := d.db.Create(&channels[i]).Error; err != nil {
+			return fmt.Errorf("channel %s: %w", channels[i].Name, err)
+		}
+	}
+	return nil
+}
+
+// runLive writes a round of check results and agent heartbeats every 30s,
+// so a demo left running keeps looking alive (agents stay online, today's
+// uptime keeps moving)
+func runLive(ctx context.Context, db *gorm.DB) error {
+	d := newDemo(db, time.Now().UTC())
+	d.rnd = mrand.New(mrand.NewPCG(uint64(time.Now().UnixNano()), 7)) //nolint:gosec // G404: sample data, not security
+
+	var svcs []models.Service
+	if err := db.Preload("Agent").Find(&svcs).Error; err != nil {
+		return fmt.Errorf("load services: %w", err)
+	}
+	byName := map[string]demoService{}
+	for _, s := range demoServices {
+		byName[s.Name] = s
+	}
+
+	log.Printf("🔁 Writing check results every %s (Ctrl+C to stop)", liveEvery)
+	ticker := time.NewTicker(liveEvery)
+	defer ticker.Stop()
+	for {
+		now := time.Now().UTC()
+		var results []models.CheckResult
+		for _, svc := range svcs {
+			if svc.AgentID == nil || svc.Agent == nil || svc.Agent.Status != services.AgentStatusActive {
+				continue
+			}
+			s, ok := byName[svc.Name]
+			if !ok {
+				s = demoService{Type: svc.Type, Latency: 80}
+			}
+			pct := 100.0
+			if svc.Status == "degraded" {
+				pct = 90
+			}
+			results = append(results, d.checkResult(s, svc.ID, *svc.AgentID, now, pct))
+		}
+		if len(results) > 0 {
+			if err := db.Create(&results).Error; err != nil {
+				log.Printf("⚠️  Writing check results failed: %v", err)
+			}
+		}
+		if err := db.Model(&models.Agent{}).Where("status = ?", services.AgentStatusActive).
+			Update("last_heartbeat", now).Error; err != nil {
+			log.Printf("⚠️  Updating heartbeats failed: %v", err)
+		}
+
+		select {
+		case <-ctx.Done():
+			log.Println("👋 Stopped")
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
