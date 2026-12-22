@@ -279,7 +279,6 @@ async function captureCopy() {
     await copy.goto(COPY_URL);
     const extra = await copy.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (extra > 0) throw new Error(`The copy is ${extra}px wider than a phone`);
-    await shot(copy, 'status-copy-phone.png', { fullPage: true, scale: 'css' });
     await context.close();
 }
 
