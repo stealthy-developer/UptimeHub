@@ -37,7 +37,8 @@ export default function ResponseTimeChart({ points, hours, stepSeconds }: Props)
     // End at the newest point's step, so the chart doesn't move on every render
     const newest = points.length ? new Date(points[points.length - 1].start).getTime() : 0;
     const end = newest + stepSeconds * 1000;
-    const start = end - hours * 3600_000;
+    // The oldest step may begin a little before the range
+    const start = Math.min(end - hours * 3600_000, points.length ? new Date(points[0].start).getTime() : end);
 
     const ticks = axisTicks(Math.max(0, ...points.map((p) => p.avg_ms ?? 0)));
     const top = ticks[ticks.length - 1];
