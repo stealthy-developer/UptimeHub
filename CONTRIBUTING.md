@@ -67,7 +67,7 @@ chart pointing at your master, and label a Service.
 make checks-test      # the checker, shared by the master and the agent
 make master-test
 make agent-test
-make master-db-test   # needs DATABASE_URL pointing at a disposable Postgres
+make master-db-test   # the same on PostgreSQL; needs DATABASE_URL to a disposable one
 cd checks && go vet ./...
 cd master && go vet ./...
 cd agent && go vet ./...
@@ -93,13 +93,16 @@ CI runs the same checks on every pull request.
   `feat(agent): add TLS expiry checks`, `fix(frontend): ...`, `docs: ...`.
   The type and scope end up in the changelog.
 - **Tests** for behavior changes. Go tests sit next to the code (`*_test.go`);
-  database and API tests use the `integration` build tag.
+  database and API tests run on a temporary SQLite file, and on PostgreSQL too
+  when `DATABASE_URL` is set (CI does both).
 - **Configuration**: new master settings come from environment variables with
   sane defaults (see `master/internal/config/config.go`) and are documented in
   `.env.example`. New agent settings are exposed as Helm values.
-- **Database changes** need a new SQL file in
-  `master/internal/database/migrations/` (next number, for example
-  `0004_add_service_tags.sql`) as well as the GORM model change. Migrations
+- **Database changes** need two new SQL files with the same number, one for
+  PostgreSQL in `master/internal/database/migrations/` and one for SQLite in
+  its folder `sqlite/` (for example `0007_add_service_tags.sql`), as well as
+  the GORM model change. Raw SQL has to work on both: see
+  `master/internal/database/dialect`. Migrations
   run in order at startup, each once, in a transaction. Never edit a migration
   that has been released. `make master-db-test` (or CI) checks that every
   model field has a column.

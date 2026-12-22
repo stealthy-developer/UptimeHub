@@ -15,7 +15,7 @@ if [ "$data" = postgres ]; then
 else
   containers="uptimehub"
   file=deploy/docker/compose.containers.yaml
-  max_memory_mb=50
+  max_memory_mb=30
 fi
 main="${containers%% *}"
 max_image_mb=60   # the master's image, unpacked

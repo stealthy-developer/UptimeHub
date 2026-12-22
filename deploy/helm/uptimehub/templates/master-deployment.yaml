@@ -7,6 +7,9 @@ metadata:
     {{- include "uptimehub.labels" . | nindent 4 }}
     app.kubernetes.io/component: master
 spec:
+  {{- if and (include "uptimehub.sqlite" .) (gt (int .Values.master.replicaCount) 1) }}
+  {{- fail "sqlite.enabled needs master.replicaCount=1: two masters can't share one data file" }}
+  {{- end }}
   replicas: {{ .Values.master.replicaCount }}
   strategy:
     # Background workers (aggregation, retention) must not run twice
@@ -35,6 +38,9 @@ spec:
       {{- with .Values.master.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
+        {{- if and (include "uptimehub.sqlite" $) (not (hasKey . "fsGroup")) }}
+        fsGroup: 65532 # so that the master may write to its volume
+        {{- end }}
       {{- end }}
       containers:
         - name: master
@@ -49,6 +55,14 @@ spec:
               value: {{ .Values.master.env | quote }}
             - name: APP_PORT
               value: {{ .Values.master.port | quote }}
+            {{- if include "uptimehub.sqlite" . }}
+            - name: DB_DRIVER
+              value: sqlite
+            - name: SQLITE_PATH
+              value: /data/uptimehub.db
+            {{- else }}
+            - name: DB_DRIVER
+              value: postgres
             - name: DB_HOST
               value: {{ include "uptimehub.db.host" . | quote }}
             - name: DB_PORT
@@ -64,6 +78,7 @@ spec:
                 secretKeyRef:
                   name: {{ include "uptimehub.db.secretName" . }}
                   key: {{ include "uptimehub.db.secretKey" . }}
+            {{- end }}
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:
@@ -134,9 +149,18 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if include "uptimehub.sqlite" . }}
+            - name: data
+              mountPath: /data
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if include "uptimehub.sqlite" . }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.sqlite.existingClaim | default (printf "%s-data" (include "uptimehub.master.fullname" .)) }}
+        {{- end }}
       {{- with .Values.master.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

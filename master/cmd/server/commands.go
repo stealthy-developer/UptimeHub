@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"gorm.io/gorm"
@@ -17,7 +19,8 @@ import (
 
 const usage = `Usage:
   server                 run UptimeHub
-  server backup FILE     copy the database file while UptimeHub is running
+  server backup FILE     copy the database file while UptimeHub is running;
+                         "-" writes the copy to the standard output
   server healthcheck     exit with 0 when UptimeHub is running and ready
   server version         print the version`
 
@@ -50,11 +53,31 @@ func backup(cfg *config.Config, file string) error {
 	if err != nil {
 		return err
 	}
-	if err := database.Backup(db, file); err != nil {
+	if file != "-" {
+		if err := database.Backup(db, file); err != nil {
+			return fmt.Errorf("backup failed: %w", err)
+		}
+		fmt.Println("Saved a copy of", cfg.SQLitePath, "as", file)
+		return nil
+	}
+
+	// Next to the database, where there is room for it
+	dir, err := os.MkdirTemp(filepath.Dir(cfg.SQLitePath), "backup-")
+	if err != nil {
 		return fmt.Errorf("backup failed: %w", err)
 	}
-	fmt.Println("Saved a copy of", cfg.SQLitePath, "as", file)
-	return nil
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "uptimehub.db")
+	if err := database.Backup(db, path); err != nil {
+		return fmt.Errorf("backup failed: %w", err)
+	}
+	saved, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("backup failed: %w", err)
+	}
+	defer saved.Close()
+	_, err = io.Copy(os.Stdout, saved)
+	return err
 }
 
 func healthcheck(url string) error {

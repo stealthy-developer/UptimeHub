@@ -23,10 +23,11 @@ Enter an address, or label a Service in Kubernetes. UptimeHub checks it, shows i
 
 ## Why UptimeHub?
 
-It starts small: one program and a PostgreSQL database watch your websites, APIs
-and ports. And it grows into Kubernetes, where most uptime tools stop: they sit
-outside, need every URL by hand and can't reach anything that isn't public.
-UptimeHub runs a small agent **inside** each cluster instead:
+It starts small: one container watches your websites, APIs and ports, and tells
+you which of your Docker containers nobody is watching. And it grows into
+Kubernetes, where most uptime tools stop: they sit outside, need every URL by
+hand and can't reach anything that isn't public. UptimeHub runs a small agent
+**inside** each cluster instead:
 
 - **No per-endpoint config.** Add the label `monitoring.enabled: "true"` to a
   Service or Ingress and it is monitored within a minute. Remove it and it's gone.
@@ -35,39 +36,43 @@ UptimeHub runs a small agent **inside** each cluster instead:
 - **Many clusters, one status page.** Every cluster's agent reports to one master,
   so your users see one page and your team gets one set of alerts.
 - **Light.** The status page, the admin, the API and the checks are one small Go
-  program. With 100 services it uses about 11 MB of memory, plus 36 MB for
-  PostgreSQL ([measured](scripts/check-footprint.sh) on every change). Old results
-  are summed up, so 90 days of a service take about 5 MB.
-- **Self-hosted and open source.** Your data stays in your PostgreSQL. MIT licensed.
+  program. With 100 services it uses about 10 MB of memory with its data in a
+  file ([measured](scripts/check-footprint.sh) on every change). Old results are
+  summed up, so 90 days of a service take about 5 MB.
+- **Self-hosted and open source.** Your data stays with you, in one file or in
+  your PostgreSQL. MIT licensed.
 
 How it compares with two popular open-source tools:
 
 | | UptimeHub | [Uptime Kuma](https://github.com/louislam/uptime-kuma) | [Gatus](https://github.com/TwiN/gatus) |
 |---|---|---|---|
-| Add a monitor | Label a Service or Ingress | Web UI, per URL | YAML, per endpoint ([gatus-sidecar](https://github.com/home-operations/gatus-sidecar), a separate project, can generate it from a cluster) |
+| Add a monitor | Web UI, one click for a Docker container, or a label on a container, Service or Ingress | Web UI, per URL | YAML, per endpoint ([gatus-sidecar](https://github.com/home-operations/gatus-sidecar), a separate project, can generate it from a cluster) |
 | Checks internal cluster services | Yes, from inside each cluster | Only if it can reach them | Only if it can reach them |
+| Lists running containers nobody watches | Yes | No | No |
 | Many clusters, one status page | Yes, one agent per cluster | No | [Experimental](https://github.com/TwiN/gatus#remote-instances-experimental), one Gatus per cluster |
 | Public status page and incidents | Yes | Yes | Yes |
-| Check types and alert channels | A few (HTTP, TCP; email, Slack, webhooks) | Many | Many |
+| Check types | HTTP, TCP, Docker containers | Many | Many |
+| Alert channels | 7: email, Slack, Discord, Telegram, Teams, ntfy, webhooks | Many | Many |
 
-If you need many check types or alert channels today, Uptime Kuma and Gatus are
-great choices. UptimeHub is at its best when some of your services live in
-Kubernetes and monitoring should follow their deployments.
+If you need many check types today, Uptime Kuma and Gatus are great choices.
+UptimeHub is at its best when your services run in containers and monitoring
+should follow what you deploy.
 
 ## Features
 
 - **Public status page:** live status per service, 90-day uptime bars, open and past incidents, scheduled maintenance
 - **Built-in checks:** the server checks websites, APIs and TCP ports itself, no agent needed
+- **Docker:** watches containers on its server by label, and lists the running ones that nobody is watching
 - **Kubernetes auto-discovery:** Services (checked over cluster DNS) and Ingresses (checked on their hostnames) with a label
 - **Multi-cluster:** one master, any number of agents enrolled with group tokens
 - **Automatic incidents:** opened after a set number of failed checks in a row, resolved on recovery
 - **The reason it's down:** "Connection refused", "HTTP 503" or "TLS certificate expired" in the alert and the incident, with the full error, recent failures and response times on each service's page
-- **Alerts:** email, Slack and webhooks, with a test button for each channel
-- **Prometheus and Grafana:** metrics for every service, a ready-made dashboard and alert rules, so Alertmanager can reach PagerDuty, Teams, Telegram and the rest ([how](docs/prometheus-grafana.md))
+- **Alerts:** email, Slack, Discord, Telegram, Microsoft Teams, ntfy (push on your phone) and webhooks, with a test button for each channel
+- **Prometheus and Grafana:** metrics for every service, a ready-made dashboard and alert rules, so Alertmanager can reach PagerDuty, Opsgenie and the rest ([how](docs/prometheus-grafana.md))
 - **Dead agent detection:** an agent that stops reporting is marked offline, its services show "unknown", and you get an alert
 - **Maintenance windows:** no incidents or alerts while planned work is going on
 - **HTTP and TCP checks** with per-service interval, timeout, retries and failure threshold
-- **Admin dashboard** with users and two roles (admin, viewer)
+- **Admin dashboard** that works on a phone, with users and two roles (admin, viewer)
 - **Ready to operate:** Helm charts, health probes, JSON logs, versioned database migrations, an [OpenAPI spec](docs/openapi.yaml)
 
 ## Quick start
@@ -94,27 +99,66 @@ services, 90 days of history, an open incident) and keeps it live. Run
 
 ### Run it on one server
 
-You need Docker with Compose, nothing else. This starts two containers: UptimeHub
-and its database.
+You need Docker, nothing else:
 
 ```bash
-mkdir uptimehub && cd uptimehub
-curl -fsSLO https://raw.githubusercontent.com/stealthy-developer/UptimeHub/main/deploy/docker/compose.yaml
-echo "JWT_SECRET=$(openssl rand -hex 32)" > .env
-echo "DB_PASSWORD=$(openssl rand -hex 16)" >> .env
-docker compose up -d
-docker compose logs master | grep -i "admin password"
+docker run -d --name uptimehub --restart unless-stopped \
+  -p 8080:8080 -v uptimehub:/data \
+  ghcr.io/stealthy-developer/uptimehub-master:latest
+docker logs uptimehub 2>&1 | grep -i "admin password"
 ```
 
 Open http://localhost:8080/admin/login, sign in as `admin@uptimehub.local` with
 the password from the last command, and add an address under **Services**. It is
 checked within seconds.
 
+All data is in one file in the volume `uptimehub`. To back it up while UptimeHub
+runs:
+
+```bash
+docker exec uptimehub /server backup - > uptimehub-backup.db
+```
+
 <img src="docs/images/admin-add-service.png" alt="Form to add a service: type, name, address, and who checks it" width="800">
+
+### Watch the server's containers
+
+To let UptimeHub see your Docker containers, start it with this Compose file
+instead. It adds a small [proxy](https://github.com/Tecnativa/docker-socket-proxy)
+that lets UptimeHub read the list of containers and nothing more:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/stealthy-developer/UptimeHub/main/deploy/docker/compose.containers.yaml
+docker compose -f compose.containers.yaml up -d
+docker compose -f compose.containers.yaml logs uptimehub | grep -i "admin password"
+```
+
+The **Services** page then lists the running containers that nobody is watching:
+
+<img src="docs/images/admin-containers.png" alt="List of running containers that nobody is watching, each with a Watch button" width="800">
+
+A container can also ask for it with a label, and is then watched wherever you
+start it:
+
+```yaml
+services:
+  shop:
+    image: my-shop
+    labels:
+      uptimehub.enable: "true"
+```
+
+It counts as up while it runs and its health check passes. More labels, for a
+page to check, a name or the status page, are in
+[docs/architecture.md](docs/architecture.md#docker-containers).
+
+Prefer PostgreSQL? [`deploy/docker/compose.yaml`](deploy/docker/compose.yaml)
+runs UptimeHub with a database server.
 
 ### Run it in your cluster
 
-1. Install UptimeHub and PostgreSQL with Helm:
+1. Install UptimeHub and PostgreSQL with Helm. For a small install, add
+   `--set sqlite.enabled=true` to leave PostgreSQL out:
 
    ```bash
    helm install uptimehub ./deploy/helm/uptimehub -n uptimehub --create-namespace \
@@ -205,6 +249,10 @@ databases, existing secrets and other options.
 | **One service: why it failed, and how fast it answers** | |
 | <img src="docs/images/admin-service.png" alt="Page of one service with the reason of the last failure, uptime, response time chart, failed checks and incidents"> | |
 
+The admin pages on a phone:
+
+<img src="docs/images/admin-phone.png" alt="Dashboard, services and incidents in the admin on a phone" width="900">
+
 More: [alert channels](docs/images/admin-alerts.png), [the whole status page](docs/images/status-page-full.png).
 All screenshots are taken from the real app running on the demo data, by the
 [Screenshots workflow](.github/workflows/screenshots.yml).
@@ -219,9 +267,9 @@ flowchart LR
         agent -- "discover + check" --> svc
     end
     agent -- "results and heartbeats<br/>(outgoing HTTPS only)" --> master["Master<br/>status page + admin + API"]
-    master -- "built-in checks" --> sites["Websites, APIs, ports"]
-    master --> db[("PostgreSQL")]
-    master -- "alerts" --> alerts["Email · Slack · Webhooks"]
+    master -- "built-in checks" --> sites["Websites, APIs, ports,<br/>Docker containers"]
+    master --> db[("One file<br/>or PostgreSQL")]
+    master -- "alerts" --> alerts["Email · Slack · Discord · Telegram<br/>Teams · ntfy · Webhooks"]
     prom["Prometheus · Grafana<br/>(optional)"] -- "/metrics" --> master
     users(["Your users"]) --> master
 ```
@@ -241,7 +289,7 @@ detail, with a sequence diagram and the status rules, is in
 
 | Component | Tech | Code |
 |-----------|------|------|
-| Master | Go, Gin, GORM, PostgreSQL | [`master/`](master) |
+| Master | Go, Gin, GORM, SQLite or PostgreSQL | [`master/`](master) |
 | Agent | Go, client-go | [`agent/`](agent) |
 | Checks, used by both | Go | [`checks/`](checks) |
 | Web pages, built into the master | Next.js, Tailwind CSS, React Query | [`frontend/`](frontend) |
@@ -254,8 +302,10 @@ lists all of them; the main ones:
 
 | Variable | Default | Notes |
 |----------|---------|-------|
-| `APP_ENV` | `development` | Any other value turns on production checks |
-| `JWT_SECRET` | none | **Required in production**, 32+ characters (`openssl rand -hex 32`) |
+| `APP_ENV` | `development`; `production` with a data file | Any value but `development` turns on production checks |
+| `DB_DRIVER` | `auto` in the image | `postgres`, `sqlite`, or `auto`: PostgreSQL when a `DB_*` setting is there, otherwise the file `/data/uptimehub.db` |
+| `DOCKER_HOST` | empty | Docker server whose containers are watched, such as `tcp://docker-reader:2375` |
+| `JWT_SECRET` | none | **Required in production with PostgreSQL**, 32+ characters (`openssl rand -hex 32`). With a data file, one is made and kept there |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@uptimehub.local` / generated | First admin; in production a random password is printed once in the logs |
 | `CHECK_RETENTION_DAYS` | `90` | Days check results are kept; uptime history is kept forever |
 | `RAW_CHECK_DAYS` | `7` | Full days every single result is kept, before results are summed up in steps of 15 minutes |
@@ -277,13 +327,6 @@ described in [docs/openapi.yaml](docs/openapi.yaml).
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
 
-**v0.4: one server is enough**
-
-- [ ] One container with its data in one file; PostgreSQL stays available
-- [ ] Find Docker containers by themselves, and list what runs but isn't watched
-- [ ] Alert channels: Discord, Telegram, Microsoft Teams
-- [ ] Admin pages that work well on phones
-
 **v0.5: smarter about outages**
 
 - [ ] What changed just before: a new version, a restart, a certificate
@@ -291,6 +334,7 @@ Ideas for what comes next. Comments and help are welcome, see
 - [ ] Fire drill: play an outage and see which alerts arrive, and how fast
 - [ ] A copy of the status page that stays up when the server doesn't
 - [ ] TLS certificate expiry warnings
+- [ ] A tool to move from the data file to PostgreSQL
 
 **v0.6: for teams**
 

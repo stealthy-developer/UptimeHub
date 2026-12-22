@@ -66,6 +66,9 @@ done
 echo "── Backup while it runs"
 docker exec uh-one /server backup /data/backup.db
 docker exec uh-one /server backup /data/backup.db 2> /dev/null && fail "a second backup replaced the first"
+docker exec uh-one /server backup - > /tmp/uptimehub-backup.db
+[ "$(head -c 15 /tmp/uptimehub-backup.db)" = "SQLite format 3" ] || fail "the copy sent out is not a database"
+rm /tmp/uptimehub-backup.db
 docker exec uh-one /server version > /dev/null
 
 echo "── A new container with the same volume"

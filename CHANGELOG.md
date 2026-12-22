@@ -7,6 +7,58 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+One server is enough. UptimeHub now runs as a single container with its data in
+one file, and finds the containers next to it. PostgreSQL works as before.
+
+```bash
+docker run -d --name uptimehub --restart unless-stopped -p 8080:8080 -v uptimehub:/data \
+  ghcr.io/stealthy-developer/uptimehub-master:0.4.0
+```
+
+### Upgrade notes
+
+- **Installs with PostgreSQL stay on PostgreSQL**, and nothing has to be done.
+  The image looks for any `DB_*` setting (`DB_HOST`, `DB_PASSWORD` and so on)
+  and only uses a file when there is none. If you run the image without any of
+  them, against a database on `localhost`, set `DB_DRIVER=postgres`.
+- There is no tool yet to move the data from PostgreSQL to a file, or back.
+- The database schema didn't change, so going back to 0.3.0 works. Services of
+  the new type "container" and channels of the new types fail there.
+- Webhooks and Slack count an answer of 300 or more as a failure now, instead of
+  400 or more.
+- The API refuses to save a channel of an unknown type. Until now it was saved,
+  and every alert to it failed.
+
+### Added
+
+- **Data in one file.** Without a `DB_*` setting, the container keeps
+  everything in `/data/uptimehub.db` (SQLite). The secret that signs sessions
+  is made and kept there too, so there is nothing to configure. With 100
+  services that needs about 10 MB of memory. Helm: `sqlite.enabled=true` for a new
+  install.
+- **Backups while it runs:**
+  `docker exec uptimehub /server backup - > uptimehub-backup.db`
+- **Docker containers.** With `DOCKER_HOST` set, containers with the label
+  `uptimehub.enable=true` are watched by themselves, and the Services page lists
+  the running containers that nobody is watching, with a button to change that.
+  A container is up while it runs and its health check passes, and an alert says
+  why it isn't: "Container stopped (out of memory)".
+  [`deploy/docker/compose.containers.yaml`](deploy/docker/compose.containers.yaml)
+  sets it up so that UptimeHub can read, and never change, what runs.
+- **Alerts through Discord, Telegram, Microsoft Teams and ntfy**, next to email,
+  Slack and webhooks. ntfy sends push messages to a phone without an account.
+- The image has a health check, so `docker ps` shows whether UptimeHub is ready.
+
+### Changed
+
+- The admin pages work on phones: the menu folds away, tables fit the screen,
+  and the buttons of alert channels no longer need a mouse to appear.
+- Testing an alert channel shows the reason when it fails, such as "chat not
+  found", on the page.
+- Errors of alert channels no longer contain the channel's address.
+
 ## [0.3.0] - 2026-12-22
 
 The light release. UptimeHub now runs as two containers instead of four, with
@@ -187,7 +239,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/stealthy-developer/UptimeHub/compare/v0.1.0...v0.1.1
