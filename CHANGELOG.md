@@ -7,6 +7,53 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
+For teams. Sign in with the company login, let pipelines use the API, set services
+up from the cluster, and give the status page your own name.
+
+### Upgrade notes
+
+- **The agent's role may now also list HTTPRoutes** of the Gateway API, next to
+  Services and Ingresses. Only labelled ones are used, and clusters without the
+  Gateway API see no difference. If you manage the role yourself, add `list` on
+  `httproutes` in `gateway.networking.k8s.io`; without it everything else works.
+- **If you already label HTTPRoutes** with `monitoring.enabled=true`, their
+  hostnames appear as private services after the agent's upgrade.
+- The pages no longer load fonts from Google. They use the ones on the visitor's
+  device, so they look a little different, and nobody but your server sees who
+  opens the status page.
+- With no public services, the status page now says "No services here yet"
+  instead of "All Systems Operational".
+- The database gets two tables (`api_keys`, `sites`) and two columns. Nothing is
+  removed, and going back to 0.5.0 works. People who only have single sign-on
+  can't sign in there.
+- Agents of older versions keep working. Upgrade them to use the new annotations
+  and HTTPRoutes.
+
+### Added
+
+- **Single sign-on** with any OpenID Connect provider, by account or by group, and
+  a setting that turns passwords off. It is off until you set it up
+  ([how](docs/single-sign-on.md)).
+- **API keys** for scripts and pipelines: read-only or not, with an end date and
+  the day they were last used.
+- **Annotations** `monitoring.name`, `monitoring.group` and `monitoring.interval`,
+  and `monitoring.public` where the agent allows it (`agent.allowPublic`).
+- **Gateway API:** labelled HTTPRoutes are found and checked at their hostnames.
+- **Your own status page:** name, logo, color, a short text and a link to your
+  website, under **Admin → Status page**.
+- **Badges** with the status or uptime of a public service, or of all of them.
+- **A feed** of incidents and planned maintenance at `/feed.atom`.
+
+### Fixed
+
+- "Last updated" on the status page was the time the page was drawn, also when the
+  server didn't answer any more. It is now the time of the data, and the page says
+  when it can't reach the server.
+- One new service that wasn't checked yet turned the whole status page to "Status
+  Unknown".
+
 ## [0.5.0] - 2026-12-22
 
 Smarter about outages. One failing server or network is one alert instead of
@@ -296,7 +343,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.2.0...v0.3.0

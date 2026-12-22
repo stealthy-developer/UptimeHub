@@ -2,10 +2,13 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
@@ -23,6 +26,24 @@ const (
 	// AnnotationMonitoringType is the annotation for the check type of a
 	// Service: "http" or "tcp"
 	AnnotationMonitoringType = "monitoring.type"
+
+	// AnnotationMonitoringScheme is "http" for an HTTPRoute whose Gateway
+	// has no TLS
+	AnnotationMonitoringScheme = "monitoring.scheme"
+
+	// The next ones set up the service in UptimeHub. Without them it gets a
+	// name and group from Kubernetes, and stays private.
+
+	// AnnotationMonitoringName is what to call it
+	AnnotationMonitoringName = "monitoring.name"
+	// AnnotationMonitoringGroup is the group it is listed under
+	AnnotationMonitoringGroup = "monitoring.group"
+	// AnnotationMonitoringInterval is how often to check it, such as "60",
+	// "90s" or "5m"
+	AnnotationMonitoringInterval = "monitoring.interval"
+	// AnnotationMonitoringPublic puts it on the status page. It only counts
+	// when the agent allows it, see NewDiscovery.
+	AnnotationMonitoringPublic = "monitoring.public"
 )
 
 // Check types
@@ -58,6 +79,21 @@ type DiscoveredService struct {
 	Path      string
 	Port      string
 	Release   *Release // what runs behind it; nil when unknown
+	Settings  Settings
+}
+
+// Settings are what the annotations ask for; nil where they don't
+type Settings struct {
+	Title    *string
+	Group    *string
+	Interval *int // seconds
+	Public   *bool
+}
+
+// Options are what discovery may do beyond listing Services and Ingresses
+type Options struct {
+	WatchChanges bool // look up what runs behind the services
+	AllowPublic  bool // let annotations put services on the status page
 }
 
 // Discovery handles Kubernetes service discovery
@@ -66,12 +102,14 @@ type Discovery struct {
 	namespace string
 	// watchChanges looks up what runs behind the services
 	watchChanges bool
-	mu           sync.RWMutex
-	services     []DiscoveredService
+	// allowPublic lets annotations put services on the status page
+	allowPublic bool
+	mu          sync.RWMutex
+	services    []DiscoveredService
 }
 
 // NewDiscovery creates a new Discovery instance
-func NewDiscovery(inCluster bool, namespace string, watchChanges bool) (*Discovery, error) {
+func NewDiscovery(inCluster bool, namespace string, opts Options) (*Discovery, error) {
 	var cfg *rest.Config
 	var err error
 
@@ -100,12 +138,14 @@ func NewDiscovery(inCluster bool, namespace string, watchChanges bool) (*Discove
 	return &Discovery{
 		client:       clientset,
 		namespace:    namespace,
-		watchChanges: watchChanges,
+		watchChanges: opts.WatchChanges,
+		allowPublic:  opts.AllowPublic,
 	}, nil
 }
 
 // Discover finds all services with the monitoring label. The returned bool
-// reports whether the discovery covered all sources (Services and Ingresses);
+// reports whether the discovery covered all sources (Services, Ingresses and
+// HTTPRoutes);
 // callers should only treat the list as authoritative when it is true.
 func (d *Discovery) Discover(ctx context.Context) ([]DiscoveredService, bool, error) {
 	labelSelector := LabelMonitoringEnabled + "=true"
@@ -160,6 +200,7 @@ func (d *Discovery) Discover(ctx context.Context) ([]DiscoveredService, bool, er
 			Path:      path,
 			Port:      port,
 			Release:   releases.behind(ctx, svc.Namespace, svc.Spec.Selector),
+			Settings:  d.settings(svc.Annotations),
 		})
 	}
 
@@ -193,20 +234,82 @@ func (d *Discovery) Discover(ctx context.Context) ([]DiscoveredService, bool, er
 						URL:       url,
 						Path:      path,
 						Release:   releases.behindRule(ctx, ing.Namespace, rule),
+						Settings:  d.settings(ing.Annotations),
 					})
 				}
 			}
 		}
 	}
 
+	ingresses := len(discovered) - len(svcList.Items)
+
+	// Discover from the Gateway API, the successor of Ingress
+	routes, err := d.routes(ctx, namespace, labelSelector, releases)
+	if err != nil {
+		log.Printf("Warning: failed to list HTTPRoutes: %v", err)
+		complete = false
+	}
+	discovered = append(discovered, routes...)
+
 	d.mu.Lock()
 	d.services = discovered
 	d.mu.Unlock()
 
-	log.Printf("🔍 Discovered %d services (%d from K8s Services, %d from Ingresses)",
-		len(discovered), len(svcList.Items), len(discovered)-len(svcList.Items))
+	log.Printf("🔍 Discovered %d services (%d from K8s Services, %d from Ingresses, %d from HTTPRoutes)",
+		len(discovered), len(svcList.Items), ingresses, len(routes))
 
 	return discovered, complete, nil
+}
+
+// settings reads the annotations that set up the service in UptimeHub. Ones
+// that make no sense are ignored, with a line in the log.
+func (d *Discovery) settings(annotations map[string]string) Settings {
+	var out Settings
+	text := func(name string, longest int) *string {
+		value := strings.TrimSpace(annotations[name])
+		if value == "" {
+			return nil
+		}
+		if runes := []rune(value); len(runes) > longest {
+			value = string(runes[:longest])
+		}
+		return &value
+	}
+	out.Title = text(AnnotationMonitoringName, 255)
+	out.Group = text(AnnotationMonitoringGroup, 255)
+
+	if value := strings.TrimSpace(annotations[AnnotationMonitoringInterval]); value != "" {
+		seconds, err := parseInterval(value)
+		if err != nil {
+			log.Printf("Warning: ignoring %s: %q: %v", AnnotationMonitoringInterval, value, err)
+		} else {
+			out.Interval = &seconds
+		}
+	}
+	if value := strings.TrimSpace(annotations[AnnotationMonitoringPublic]); value != "" && d.allowPublic {
+		if public, err := strconv.ParseBool(value); err != nil {
+			log.Printf("Warning: ignoring %s: %q is not true or false", AnnotationMonitoringPublic, value)
+		} else {
+			out.Public = &public
+		}
+	}
+	return out
+}
+
+// parseInterval reads seconds ("60") or a duration ("5m")
+func parseInterval(value string) (int, error) {
+	seconds, err := strconv.Atoi(value)
+	if err != nil {
+		duration, err := time.ParseDuration(value)
+		if err != nil {
+			return 0, errors.New("write it like 60, 90s or 5m")
+		}
+		seconds = int(duration.Seconds())
+	}
+	if seconds < 5 || seconds > 86400 {
+		return 0, errors.New("it must be between 5 seconds and a day")
+	}
+	return seconds, nil
 }
 
 // serviceCheckType decides how to check a Service: as its annotations say, or

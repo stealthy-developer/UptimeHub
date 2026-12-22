@@ -76,6 +76,11 @@ type DiscoveredServiceItem struct {
 	Namespace string `json:"namespace"`
 	Type      string `json:"type" binding:"omitempty,oneof=http tcp"` // empty means http
 	URL       string `json:"url" binding:"required"`
+	// What the annotations in the cluster ask for; left out when they don't
+	Title    *string `json:"title" binding:"omitempty,min=1,max=255"`
+	Group    *string `json:"group" binding:"omitempty,max=255"`
+	Interval *int    `json:"interval" binding:"omitempty,min=5,max=86400"` // seconds
+	Public   *bool   `json:"public"`
 	// Release is what runs behind it, when the agent may look (WATCH_CHANGES)
 	Release *DiscoveredRelease `json:"release"`
 }
@@ -125,11 +130,19 @@ type AdminLoginResponse struct {
 	Role  string `json:"role"`
 }
 
+// SignInOptions are the ways to sign in
+type SignInOptions struct {
+	SSO      string `json:"sso"` // what to call it on the button; empty without single sign-on
+	Password bool   `json:"password"`
+}
+
 type AdminUserResponse struct {
 	ID        uuid.UUID `json:"id"`
 	Email     string    `json:"email"`
 	Name      string    `json:"name"`
 	Role      string    `json:"role"`
+	SSO       bool      `json:"sso"`          // signs in with single sign-on
+	Password  bool      `json:"has_password"` // can sign in with a password
 	CreatedAt time.Time `json:"created_at"`
 }
 
@@ -156,6 +169,33 @@ type UpdateUserRequest struct {
 	Role *string `json:"role" binding:"omitempty,oneof=admin viewer"`
 	// Password sets a new password for the user and signs out their sessions
 	Password *string `json:"password"`
+}
+
+type CreateAPIKeyRequest struct {
+	Name string `json:"name" binding:"required,max=100"`
+	Role string `json:"role" binding:"required,oneof=admin viewer"`
+	// ExpiresInDays is how long the key works; 0 for as long as it exists
+	ExpiresInDays int `json:"expires_in_days" binding:"min=0,max=3650"`
+}
+
+type APIKeyResponse struct {
+	models.APIKey
+	CreatedBy string `json:"created_by"`
+	// Token is the key itself, only returned when it is made
+	Token string `json:"token,omitempty"`
+}
+
+// SiteResponse is how the status page looks
+type SiteResponse struct {
+	models.Site
+	LogoURL string `json:"logo_url"` // empty without a logo
+}
+
+type UpdateSiteRequest struct {
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Homepage    string `json:"homepage"`
+	Color       string `json:"color"`
 }
 
 type CreateServiceRequest struct {

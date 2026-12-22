@@ -8,7 +8,9 @@ import { ArrowLeft, Eye, EyeOff, Lock } from 'lucide-react';
 import { apiErrorMessage, getAdminService } from '@/lib/api';
 import { formatMs } from '@/lib/chart';
 import { certificateText, changeBefore, changeText } from '@/lib/outages';
+import { badgeMarkdown } from '@/lib/site';
 import type { CheckDetail, ServiceDetail } from '@/types';
+import CopyField from '@/components/CopyField';
 import ResponseTimeChart from '@/components/ResponseTimeChart';
 
 const ranges = [
@@ -219,6 +221,15 @@ function ServiceView() {
                             </li>
                         ))}
                     </ul>
+                </div>
+            )}
+
+            {/* Badges */}
+            {service.is_public && (
+                <div className="glass-card p-5 space-y-3">
+                    <h2 className="text-lg font-semibold text-white">Badges for a README</h2>
+                    <CopyField label="Status" value={badgeMarkdown(window.location.origin, service.id, 'status', service.name)} />
+                    <CopyField label="Uptime" value={badgeMarkdown(window.location.origin, service.id, 'uptime', service.name)} />
                 </div>
             )}
         </div>

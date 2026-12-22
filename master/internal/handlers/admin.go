@@ -29,6 +29,9 @@ type AdminHandler struct {
 	db        *gorm.DB
 	jwtSecret string
 
+	// noPasswords leaves single sign-on as the only way in
+	noPasswords bool
+
 	// Failed logins are limited per client IP and per account
 	loginByIP      *ratelimit.Limiter
 	loginByAccount *ratelimit.Limiter
@@ -44,12 +47,19 @@ func NewAdminHandler(db *gorm.DB, jwtSecret string) *AdminHandler {
 	}
 }
 
+// TurnPasswordsOff leaves single sign-on as the only way to sign in
+func (h *AdminHandler) TurnPasswordsOff() { h.noPasswords = true }
+
 // dummyHash is compared against when the email is unknown, so a login for a
 // missing account takes as long as one with a wrong password.
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("uptimehub-dummy-password"), bcrypt.DefaultCost)
 
 // Login handles POST /api/admin/login
 func (h *AdminHandler) Login(c *gin.Context) {
+	if h.noPasswords {
+		c.JSON(http.StatusForbidden, dto.ErrorResponse{Error: "Signing in with a password is turned off"})
+		return
+	}
 	var req dto.AdminLoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
@@ -86,7 +96,11 @@ func (h *AdminHandler) Login(c *gin.Context) {
 		return
 	}
 
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
+	hash := []byte(user.PasswordHash)
+	if len(hash) == 0 {
+		hash = dummyHash // single sign-on only; answers like a wrong password
+	}
+	if err := bcrypt.CompareHashAndPassword(hash, []byte(req.Password)); err != nil || user.PasswordHash == "" {
 		fail()
 		return
 	}

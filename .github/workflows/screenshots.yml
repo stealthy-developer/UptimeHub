@@ -133,6 +133,11 @@ jobs:
           done
           docker logs grafana | tail -50; echo "Grafana did not become ready"; exit 1
 
+      - name: Install the fonts that the pages prefer
+        run: |
+          sudo apt-get update > /dev/null
+          sudo apt-get install -y --no-install-recommends fonts-inter fonts-jetbrains-mono > /dev/null
+
       - name: Capture
         working-directory: scripts/screenshots
         env:

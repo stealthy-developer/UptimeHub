@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 0.5.0
+  version: 0.6.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -11,10 +11,13 @@ info:
       check results, sync config and send heartbeats. Agents first call
       `/api/agent/register` with a group's enrollment token and get back a
       per-agent token for the other agent endpoints.
-    - **Admin** (JWT): used by the admin UI. Get a token from
-      `/api/admin/login` and send it as `Authorization: Bearer <token>`.
-      Users with the `viewer` role can only call GET endpoints (and change
-      their own password); everything else needs the `admin` role (403).
+    - **Admin** (API key or JWT): what the admin UI uses, and your scripts can
+      too. Make an API key in the admin UI under **API keys** and send it as
+      `Authorization: Bearer uhk_...`. The admin UI itself uses a session
+      token from `/api/admin/login` in the same place. The `viewer` role can
+      only call GET endpoints (and change its own password); everything else
+      needs the `admin` role (403). API keys can't call the endpoints for
+      users, passwords and API keys (403).
 
     Errors use the `Error` schema with an HTTP 4xx/5xx status.
   license:
@@ -35,6 +38,12 @@ tags:
     description: Alert channels (JWT)
   - name: users
     description: Admin users and roles (JWT)
+  - name: keys
+    description: API keys (JWT)
+  - name: site
+    description: How the status page looks
+  - name: sso
+    description: Single sign-on; a browser goes through these before it has a session
 
 paths:
   /livez:
@@ -163,6 +172,68 @@ paths:
                 items: { $ref: "#/components/schemas/MaintenanceWindow" }
 
   # ─── Agent ───────────────────────────────────────────────────────
+  /api/badges/{id}/{kind}:
+    get:
+      tags: [public]
+      summary: A badge for a README or a website
+      operationId: getBadge
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: A public service, or `all` for all of them together
+          schema: { type: string, example: all }
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string, enum: [status.svg, uptime.svg] }
+      responses:
+        "200":
+          description: The badge. The uptime is the average of the last 90 days
+          content:
+            image/svg+xml:
+              schema: { type: string }
+        "404":
+          description: There is no such public service. This is a badge too, which says "not found"
+          content:
+            image/svg+xml:
+              schema: { type: string }
+  /feed.atom:
+    get:
+      tags: [public]
+      summary: Incidents and planned maintenance as an Atom feed
+      description: The same incidents as `/api/incidents`. An entry changes with every update of its incident.
+      operationId: getFeed
+      responses:
+        "200":
+          description: The feed
+          content:
+            application/atom+xml:
+              schema: { type: string }
+  /api/site:
+    get:
+      tags: [site]
+      summary: The name, logo and color of the status page
+      operationId: getSite
+      responses:
+        "200":
+          description: Empty fields keep UptimeHub's own look
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+  /api/site/logo:
+    get:
+      tags: [site]
+      summary: The logo
+      operationId: getLogo
+      responses:
+        "200":
+          description: The image
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/NotFound" }
+
   /api/agent/register:
     post:
       tags: [agent]
@@ -309,6 +380,180 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/admin/sso:
+    get:
+      tags: [sso]
+      summary: The ways to sign in
+      operationId: getSignInOptions
+      responses:
+        "200":
+          description: Ways to sign in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sso: { type: string, description: What to call single sign-on; empty when it is not set up }
+                  password: { type: boolean }
+  /api/admin/sso/start:
+    get:
+      tags: [sso]
+      summary: Start signing in with the company login
+      operationId: startSSO
+      responses:
+        "302": { description: On to the provider }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/sso/callback:
+    get:
+      tags: [sso]
+      summary: Where the provider sends the browser back to
+      operationId: finishSSOAtProvider
+      parameters:
+        - { name: state, in: query, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        "302": { description: "To the sign-in page, with `sso=done` or what went wrong" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/sso/finish:
+    post:
+      tags: [sso]
+      summary: Get the session after signing in, once
+      description: Reads the cookie that the callback left, which works for a minute.
+      operationId: finishSSO
+      responses:
+        "200":
+          description: Logged in; the same answer as `/api/admin/login`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token: { type: string }
+                  name: { type: string }
+                  email: { type: string }
+                  role: { $ref: "#/components/schemas/AdminRole" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/api-keys:
+    get:
+      tags: [keys]
+      summary: List API keys
+      operationId: listApiKeys
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Keys, newest first, without the keys themselves
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ApiKey" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [keys]
+      summary: Make an API key (admin role)
+      description: The key never does more than the user who made it, and goes away with them.
+      operationId: createApiKey
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, role]
+              properties:
+                name: { type: string, maxLength: 100 }
+                role: { $ref: "#/components/schemas/AdminRole" }
+                expires_in_days: { type: integer, minimum: 0, maximum: 3650, default: 0, description: 0 for no end }
+      responses:
+        "201":
+          description: Created. `token` is the key; it is not shown again
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKey" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/api-keys/{id}:
+    delete:
+      tags: [keys]
+      summary: Delete an API key (admin role); it stops working at once
+      operationId: deleteApiKey
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/site:
+    put:
+      tags: [site]
+      summary: Change the name, text, website and color of the status page (admin role)
+      operationId: updateSite
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 80 }
+                description: { type: string, maxLength: 300 }
+                homepage: { type: string, format: uri }
+                color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/site/logo:
+    put:
+      tags: [site]
+      summary: Set the logo (admin role)
+      operationId: setLogo
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        description: A PNG, JPEG, WebP, GIF or SVG image, up to 256 KB
+        content:
+          image/*:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413":
+          description: The image is too big
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [site]
+      summary: Go back to UptimeHub's own logo (admin role)
+      operationId: deleteLogo
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/admin/me:
     get:
       tags: [users]
@@ -876,7 +1121,7 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Admin JWT from /api/admin/login
+      description: An API key (`uhk_...`), or the JWT from /api/admin/login
     agentToken:
       type: http
       scheme: bearer
@@ -962,7 +1207,30 @@ components:
         email: { type: string, format: email }
         name: { type: string }
         role: { $ref: "#/components/schemas/AdminRole" }
+        sso: { type: boolean, description: Has signed in with single sign-on }
+        has_password: { type: boolean }
         created_at: { type: string, format: date-time }
+    ApiKey:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        hint: { type: string, description: The key's first characters, example: uhk_3f9a1c }
+        role: { $ref: "#/components/schemas/AdminRole" }
+        user_id: { type: string, format: uuid }
+        created_by: { type: string, description: Email address of who made it }
+        expires_at: { type: [string, "null"], format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time, description: To the minute }
+        created_at: { type: string, format: date-time }
+        token: { type: string, description: The key itself, only when it is made }
+    Site:
+      type: object
+      properties:
+        title: { type: string }
+        description: { type: string }
+        homepage: { type: string }
+        color: { type: string, example: "#2563eb" }
+        logo_url: { type: string, description: Empty without a logo }
     ServiceStatus:
       type: string
       enum: [up, down, degraded, unknown]
@@ -1311,6 +1579,10 @@ components:
               namespace: { type: string }
               type: { type: string, enum: [http, tcp], default: http }
               url: { type: string, description: "URL for http, host:port for tcp, the container's name for container" }
+              title: { type: string, description: The annotation monitoring.name }
+              group: { type: string, description: The annotation monitoring.group }
+              interval: { type: integer, minimum: 5, maximum: 86400, description: "The annotation monitoring.interval, in seconds" }
+              public: { type: boolean, description: "The annotation monitoring.public, when the agent allows it (ALLOW_PUBLIC)" }
               release:
                 type: object
                 description: What runs behind it, when the agent may look (WATCH_CHANGES). A difference is recorded as a change

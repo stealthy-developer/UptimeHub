@@ -133,6 +133,38 @@ async function main() {
     await settle(page, 'Start fire drill');
     await shot(page.locator('section', { hasText: 'Fire drill' }), 'admin-fire-drill.png');
 
+    // API keys, with a new one, and the look of the status page
+    await page.goto(`${BASE_URL}/admin/settings/api-keys`);
+    await settle(page, 'API keys');
+    await page.getByRole('button', { name: 'New key' }).click();
+    await page.locator('input[name="name"]').fill('Deploy pipeline');
+    await page.getByRole('button', { name: 'Create key' }).click();
+    await settle(page, 'Copy the key now');
+    // Not a real one in the picture
+    await page.locator('code, .font-mono').evaluateAll((all) => all.forEach((e) => { e.textContent = e.textContent.replace(/uhk_[0-9a-f]+…?/, 'uhk_3f9a1c…'); }));
+    await shot(page, 'admin-api-keys.png');
+
+    await page.goto(`${BASE_URL}/admin/settings/status-page`);
+    await settle(page, 'Share it');
+    await page.locator('input[type="file"]').setInputFiles({
+        name: 'logo.svg', mimeType: 'image/svg+xml',
+        buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="52" height="40"><circle cx="20" cy="20" r="16" fill="#14b8a6"/><circle cx="32" cy="20" r="16" fill="#5eead4" fill-opacity=".7"/></svg>'),
+    });
+    await settle(page, 'Saved.');
+    await page.locator('input[name="title"]').fill('Northsea Shop');
+    await page.locator('textarea[name="description"]').fill('How our shop and its services are doing right now.');
+    await page.locator('input[name="homepage"]').fill('https://shop.example.com');
+    await page.locator('input[type="color"]').fill('#14b8a6');
+    const saved = page.waitForResponse((r) => r.url().endsWith('/api/admin/site') && r.ok());
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await saved;
+    await settle(page, 'Saved.');
+    await shot(page, 'admin-status-page.png', { fullPage: true });
+    await page.goto(`${BASE_URL}/`);
+    await page.getByRole('heading', { name: 'Northsea Shop' }).waitFor({ timeout: 30_000 });
+    await settle(page, 'Product Search');
+    await shot(page, 'status-page-branded.png');
+
     await capturePhone(await context.storageState());
 
     if (GRAFANA_URL) {
@@ -185,6 +217,8 @@ async function capturePhone(storageState) {
         { path: '/admin/maintenance', wait: 'Orders database upgrade' },
         { path: '/admin/agents', wait: 'prod-eu-west-1' },
         { path: '/admin/settings/alerts', wait: '#ops-alerts' },
+        { path: '/admin/settings/status-page', wait: 'Share it' },
+        { path: '/admin/settings/api-keys', wait: 'without a password' },
         { path: '/admin/users', wait: 'viewers can only look' },
         { path: '/admin/account', wait: 'Current password' },
     ];

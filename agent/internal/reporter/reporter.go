@@ -119,6 +119,12 @@ type DiscoveredServicePayload struct {
 	Type      string `json:"type"`
 	URL       string `json:"url"`
 
+	// What the annotations ask for; left out when they don't
+	Title    *string `json:"title,omitempty"`
+	Group    *string `json:"group,omitempty"`
+	Interval *int    `json:"interval,omitempty"`
+	Public   *bool   `json:"public,omitempty"`
+
 	Release *ReleasePayload `json:"release,omitempty"`
 }
 

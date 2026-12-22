@@ -39,7 +39,10 @@ func validatePassword(pw string) error {
 }
 
 func userResponse(u *models.AdminUser) dto.AdminUserResponse {
-	return dto.AdminUserResponse{ID: u.ID, Email: u.Email, Name: u.Name, Role: u.Role, CreatedAt: u.CreatedAt}
+	return dto.AdminUserResponse{
+		ID: u.ID, Email: u.Email, Name: u.Name, Role: u.Role, CreatedAt: u.CreatedAt,
+		SSO: u.SSOSubject != "", Password: u.PasswordHash != "",
+	}
 }
 
 func currentUser(c *gin.Context) *models.AdminUser {

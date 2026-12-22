@@ -59,6 +59,8 @@ kubectl create namespace demo > /dev/null
 kubectl -n demo create deployment web --image=demo-web:1 > /dev/null
 kubectl -n demo expose deployment web --port=80 > /dev/null
 kubectl -n demo label service web monitoring.enabled=true > /dev/null
+# Only the kind of object is needed: nothing serves the route here
+kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/releases/download/v1.3.0/standard-install.yaml > /dev/null
 
 echo "── Fresh installs of $version and $last"
 # At the same time, in namespaces of their own
@@ -78,16 +80,34 @@ wait_for 180 "the labelled service is up" web_is up
 before=$(api /api/admin/services | jq -S '[.[] | {id, name, type, url, is_public, agent_id}]')
 
 echo "── Upgrade to $version"
-helm upgrade uptimehub deploy/helm/uptimehub -n upgraded --reuse-values --wait --timeout 4m --set agent.watchChanges=true > /dev/null
+helm upgrade uptimehub deploy/helm/uptimehub -n upgraded --reuse-values --wait --timeout 4m --set agent.watchChanges=true --set agent.allowPublic=true > /dev/null
 wait_for 60 "the same password works" api /api/admin/me
 [ "$before" = "$(api /api/admin/services | jq -S '[.[] | {id, name, type, url, is_public, agent_id}]')" ] || fail "the upgrade changed services"
 knows_version() { api /api/admin/services | jq -e '.[] | select(.discovery_key == "svc/demo/web") | .version == "demo-web:1"'; }
 wait_for 150 "the agent sees which version runs" knows_version
 
+echo "── Annotations and a route"
+kubectl -n demo annotate service web monitoring.name=Shop monitoring.group=Customers monitoring.interval=20s monitoring.public=true > /dev/null
+kubectl apply -f - > /dev/null << YAML
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: shop, namespace: demo, labels: { monitoring.enabled: "true" } }
+spec:
+  hostnames: [shop.example.com]
+  rules: [{ backendRefs: [{ name: web, port: 80 }] }]
+YAML
+annotated() { api /api/admin/services | jq -e '.[] | select(.discovery_key == "svc/demo/web") | .name == "Shop" and .group_name == "Customers" and .check_interval == 20 and .is_public'; }
+wait_for 150 "the annotations count" annotated
+routed() { api /api/admin/services | jq -e 'any(.discovery_key == "route/demo/shop/shop.example.com" and .url == "https://shop.example.com/health" and (.is_public | not))'; }
+wait_for 90 "the route is found" routed
+kubectl -n demo delete httproute shop > /dev/null
+unrouted() { api /api/admin/services | jq -e 'all(.discovery_key != "route/demo/shop/shop.example.com")'; }
+wait_for 90 "the deleted route is gone" unrouted
+
 echo "── A new version that doesn't work"
 kubectl -n demo set image deployment/web demo-web=demo-web:2 > /dev/null
 wait_for 180 "the service is down" web_is down
-says_why() { api /api/admin/incidents | jq -e '.[0] | .cause == "HTTP 503 Service Unavailable" and (.changes | any(.summary == "New version: demo-web:1 → demo-web:2"))'; }
+says_why() { api /api/admin/incidents | jq -e 'map(select(.service.discovery_key == "svc/demo/web"))[0] | .cause == "HTTP 503 Service Unavailable" and (.changes | any(.summary == "New version: demo-web:1 → demo-web:2"))'; }
 wait_for 90 "the incident names the new version" says_why
 
 echo "── Back to $last"

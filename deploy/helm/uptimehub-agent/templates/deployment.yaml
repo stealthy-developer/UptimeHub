@@ -51,6 +51,10 @@ spec:
             - name: WATCH_CHANGES
               value: "true"
             {{- end }}
+            {{- if .Values.agent.allowPublic }}
+            - name: ALLOW_PUBLIC
+              value: "true"
+            {{- end }}
             - name: DEFAULT_INTERVAL
               value: {{ .Values.agent.defaultInterval | quote }}
             - name: DEFAULT_TIMEOUT

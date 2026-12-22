@@ -83,3 +83,36 @@ func unsetenv(t *testing.T, key string) {
 		t.Fatal(err)
 	}
 }
+
+func TestValidateSSO(t *testing.T) {
+	full := map[string]string{"OIDC_ISSUER": "https://login.example.com", "OIDC_CLIENT_ID": "uptimehub", "PUBLIC_URL": "https://status.example.com/"}
+	for _, tt := range []struct {
+		name    string
+		env     map[string]string
+		without string
+		wantErr bool
+	}{
+		{"complete", nil, "", false},
+		{"only single sign-on", map[string]string{"PASSWORD_LOGIN": "false"}, "", false},
+		{"no way to sign in", map[string]string{"PASSWORD_LOGIN": "false"}, "OIDC_ISSUER", true},
+		{"no client", nil, "OIDC_CLIENT_ID", true},
+		{"no address to come back to", nil, "PUBLIC_URL", true},
+		{"everybody is an owner", map[string]string{"OIDC_DEFAULT_ROLE": "owner"}, "", true},
+		{"everybody may look", map[string]string{"OIDC_DEFAULT_ROLE": "Viewer"}, "", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("DB_DRIVER", "sqlite")
+			for _, env := range []map[string]string{full, tt.env} {
+				for key, value := range env {
+					t.Setenv(key, value)
+				}
+			}
+			if tt.without != "" {
+				t.Setenv(tt.without, "")
+			}
+			if err := Load().Validate(); (err != nil) != tt.wantErr {
+				t.Errorf("Validate() = %v, want an error: %v", err, tt.wantErr)
+			}
+		})
+	}
+}

@@ -46,6 +46,9 @@ rules:
   - apiGroups: ["networking.k8s.io"]
     resources: ["ingresses"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["list"]
   {{- if .Values.agent.watchChanges }}
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "daemonsets"]
@@ -119,6 +122,10 @@ spec:
               value: {{ .Values.agent.watchNamespace | quote }}
             {{- if .Values.agent.watchChanges }}
             - name: WATCH_CHANGES
+              value: "true"
+            {{- end }}
+            {{- if .Values.agent.allowPublic }}
+            - name: ALLOW_PUBLIC
               value: "true"
             {{- end }}
             - name: DEFAULT_INTERVAL

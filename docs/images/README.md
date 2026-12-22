@@ -20,6 +20,7 @@ To refresh them:
 |------|----------|
 | `status-page.png` | README hero image |
 | `status-page-full.png` | The whole status page |
+| `status-page-branded.png` | The status page with its own name, logo and color |
 | `admin-*.png` | README screenshot gallery |
 | `social-preview.png` | GitHub social preview (1280×640, upload in repository settings) and link previews |
 | `logo.svg` | Logo |

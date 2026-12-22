@@ -49,9 +49,26 @@ export const getServiceHistory = (id: string) => publicApi.get(`/api/status/${id
 export const getPublicIncidents = () => publicApi.get('/api/incidents');
 export const getMaintenance = () => publicApi.get('/api/maintenance');
 
+export const getSite = () => publicApi.get('/api/site');
+
 // Auth
 export const login = (email: string, password: string) =>
     publicApi.post('/api/admin/login', { email, password });
+
+export const getSignInOptions = () => publicApi.get('/api/admin/sso');
+export const finishSSO = () => publicApi.post('/api/admin/sso/finish');
+export const ssoStartUrl = `${API_URL}/api/admin/sso/start`;
+
+// Admin — API keys
+export const getApiKeys = () => adminApi.get('/api/admin/api-keys');
+export const createApiKey = (data: Record<string, unknown>) => adminApi.post('/api/admin/api-keys', data);
+export const deleteApiKey = (id: string) => adminApi.delete(`/api/admin/api-keys/${id}`);
+
+// Admin — How the status page looks
+export const updateSite = (data: Record<string, unknown>) => adminApi.put('/api/admin/site', data);
+export const uploadLogo = (logo: File) =>
+    adminApi.put('/api/admin/site/logo', logo, { headers: { 'Content-Type': logo.type || 'application/octet-stream' } });
+export const deleteLogo = () => adminApi.delete('/api/admin/site/logo');
 
 // Admin — Services
 export const getAdminServices = () => adminApi.get('/api/admin/services');
