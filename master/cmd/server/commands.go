@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -37,7 +38,7 @@ func runCommand(name string, args []string) error {
 		fmt.Println(version)
 		return nil
 	default:
-		return errors.New(usage)
+		return fmt.Errorf("no such command: %s\n\n%s", strings.Join(append([]string{name}, args...), " "), usage)
 	}
 }
 
@@ -71,7 +72,7 @@ func backup(cfg *config.Config, file string) error {
 	if err := database.Backup(db, path); err != nil {
 		return fmt.Errorf("backup failed: %w", err)
 	}
-	saved, err := os.Open(path)
+	saved, err := os.Open(path) //nolint:gosec // G304: the file made above
 	if err != nil {
 		return fmt.Errorf("backup failed: %w", err)
 	}
