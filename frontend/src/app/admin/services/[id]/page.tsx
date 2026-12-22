@@ -1,0 +1,186 @@
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
+import { apiErrorMessage, getAdminService } from '@/lib/api';
+import { formatMs } from '@/lib/chart';
+import type { CheckDetail, ServiceDetail } from '@/types';
+import ResponseTimeChart from '@/components/ResponseTimeChart';
+
+const ranges = [
+    { hours: 3, label: '3 hours' },
+    { hours: 24, label: '24 hours' },
+    { hours: 168, label: '7 days' },
+    { hours: 720, label: '30 days' },
+];
+
+const statusText: Record<string, string> = {
+    up: 'Answering normally.',
+    degraded: 'The latest checks failed, but not enough of them in a row to count as down.',
+    down: 'Not answering.',
+    unknown: 'Nobody is checking this service right now.',
+};
+
+const formatTime = (iso: string) =>
+    new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+const formatUptime = (pct: number | null) => (pct === null ? 'No data yet' : `${pct.toFixed(2)}%`);
+
+export default function ServicePage() {
+    const { id } = useParams<{ id: string }>();
+    const [hours, setHours] = useState(24);
+
+    const { data, isLoading, error } = useQuery<ServiceDetail>({
+        queryKey: ['admin-service', id, hours],
+        queryFn: () => getAdminService(id, hours).then((r) => r.data),
+        refetchInterval: 30_000,
+        placeholderData: keepPreviousData, // keep the page while the range changes
+    });
+
+    const back = (
+        <Link href="/admin/services" className="inline-flex items-center gap-2 text-sm text-slate-400 hover:text-white">
+            <ArrowLeft className="w-4 h-4" /> All services
+        </Link>
+    );
+
+    if (isLoading) return <div className="glass-card p-8 text-center text-slate-400">Loading service...</div>;
+    if (!data) {
+        return (
+            <div className="space-y-4">
+                {back}
+                <div className="bg-red-500/10 border border-red-500/30 text-red-400 text-sm rounded-xl px-4 py-3">
+                    {apiErrorMessage(error, 'This service could not be loaded')}
+                </div>
+            </div>
+        );
+    }
+
+    const { service, last_check: last, uptime } = data;
+    const lastFailure: CheckDetail | undefined = data.failures[0];
+    const failing = last !== null && !last.is_up;
+
+    return (
+        <div className="space-y-6 animate-fade-in">
+            <div>
+                {back}
+                <div className="flex flex-wrap items-center gap-3 mt-3">
+                    <h1 className="text-2xl font-bold text-white break-words">{service.name}</h1>
+                    <span className={`status-badge status-${service.status}`}>{service.status}</span>
+                    <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                        {service.is_public ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+                        {service.is_public ? 'On the status page' : 'Private'}
+                    </span>
+                </div>
+                <p className="text-sm text-slate-400 mt-1 break-all">
+                    <span className="uppercase text-xs">{service.type}</span> {service.url}
+                    {service.agent && <span className="break-normal"> · checked by {service.agent.name} every {service.check_interval} s</span>}
+                </p>
+            </div>
+
+            {/* What is going on */}
+            <div className={`glass-card p-5 ${failing ? '!border-red-500/40' : ''}`}>
+                <p className="text-lg font-semibold text-white">
+                    {failing ? last.reason : statusText[service.status] ?? statusText.unknown}
+                </p>
+                {failing && <p className="text-sm text-slate-400 mt-1">{statusText[service.status]}</p>}
+                {failing && last.error && (
+                    <p className="text-sm font-mono text-slate-300 bg-slate-900/60 rounded-lg px-3 py-2 mt-3 break-all">{last.error}</p>
+                )}
+                {last ? (
+                    <p className="text-sm text-slate-400 mt-3">
+                        Last checked {formatTime(last.checked_at)}
+                        {last.is_up && `, answered in ${formatMs(last.response_time_ms)}`}
+                        {last.is_up && service.type === 'http' && ` with status ${last.status_code}`}.
+                        {!failing && lastFailure && ` Last failure: ${lastFailure.reason}, ${formatTime(lastFailure.checked_at)}.`}
+                    </p>
+                ) : (
+                    <p className="text-sm text-slate-400 mt-3">No check has come in yet.</p>
+                )}
+            </div>
+
+            {/* Uptime */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                {([['24 hours', uptime.day], ['7 days', uptime.week], ['30 days', uptime.month], ['90 days', uptime.quarter]] as const).map(([label, pct]) => (
+                    <div key={label} className="glass-card p-4">
+                        <p className="text-xs text-slate-400">Uptime, {label}</p>
+                        <p className={`font-bold mt-1 ${pct === null ? 'text-slate-500 text-base' : 'text-white text-xl'}`}>{formatUptime(pct)}</p>
+                    </div>
+                ))}
+            </div>
+
+            {/* Response times */}
+            <div className="glass-card p-5">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                    <h2 className="text-lg font-semibold text-white">Response time</h2>
+                    <div className="flex rounded-lg border border-slate-700 overflow-hidden" role="group" aria-label="Time range">
+                        {ranges.map((r) => (
+                            <button
+                                key={r.hours}
+                                onClick={() => setHours(r.hours)}
+                                aria-pressed={hours === r.hours}
+                                className={`px-3 py-1.5 text-xs font-medium transition-colors ${hours === r.hours ? 'bg-brand-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+                            >
+                                {r.label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                {data.points.length > 0 ? (
+                    <ResponseTimeChart points={data.points} hours={data.hours} stepSeconds={data.step_seconds} />
+                ) : (
+                    <p className="text-sm text-slate-400 py-8 text-center">No checks in this time range.</p>
+                )}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                {/* Failed checks */}
+                <div className="glass-card p-5">
+                    <h2 className="text-lg font-semibold text-white">Failed checks</h2>
+                    <p className="text-xs text-slate-400 mb-3">The newest {data.failures.length || ''} from the last 7 days</p>
+                    {data.failures.length > 0 ? (
+                        <ul className="divide-y divide-slate-700/40 max-h-96 overflow-auto">
+                            {data.failures.map((f) => (
+                                <li key={f.checked_at} className="py-2.5">
+                                    <div className="flex items-baseline justify-between gap-3">
+                                        <span className="text-sm text-white">{f.reason}</span>
+                                        <span className="text-xs text-slate-400 whitespace-nowrap">{formatTime(f.checked_at)}</span>
+                                    </div>
+                                    {f.error && <p className="text-xs text-slate-400 mt-0.5 break-all">{f.error}</p>}
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <p className="text-sm text-slate-400">No check failed.</p>
+                    )}
+                </div>
+
+                {/* Incidents */}
+                <div className="glass-card p-5">
+                    <h2 className="text-lg font-semibold text-white mb-3">Incidents</h2>
+                    {data.incidents.length > 0 ? (
+                        <ul className="divide-y divide-slate-700/40">
+                            {data.incidents.map((i) => (
+                                <li key={i.id} className="py-2.5">
+                                    <div className="flex items-start justify-between gap-3">
+                                        <span className="text-sm text-white">{i.title}</span>
+                                        <span className={`status-badge ${i.status === 'resolved' ? 'status-up' : 'status-degraded'}`}>{i.status}</span>
+                                    </div>
+                                    <p className="text-xs text-slate-400 mt-0.5">
+                                        {i.cause && `${i.cause}. `}
+                                        Started {formatTime(i.started_at)}
+                                        {i.resolved_at && `, resolved ${formatTime(i.resolved_at)}`}
+                                    </p>
+                                </li>
+                            ))}
+                        </ul>
+                    ) : (
+                        <p className="text-sm text-slate-400">No incidents recorded.</p>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}

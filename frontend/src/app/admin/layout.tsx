@@ -80,7 +80,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                 {/* Navigation */}
                 <nav className="flex-1 p-4 space-y-1">
                     {navItems.filter((item) => !item.adminOnly || user?.role !== 'viewer').map((item) => {
-                        const isActive = pathname === item.href;
+                        // Pages below an item (one service) keep it highlighted
+                        const isActive = pathname === item.href || (item.href !== '/admin' && pathname.startsWith(`${item.href}/`));
                         return (
                             <Link
                                 key={item.href}

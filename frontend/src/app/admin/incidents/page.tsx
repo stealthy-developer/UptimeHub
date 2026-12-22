@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getAdminIncidents, createIncident, updateIncident } from '@/lib/api';
 import type { Incident } from '@/types';
 import { useState } from 'react';
+import Link from 'next/link';
 import { AlertTriangle, Plus, X } from 'lucide-react';
 
 export default function IncidentsPage() {
@@ -132,6 +133,17 @@ export default function IncidentsPage() {
                                 <div>
                                     <h3 className="text-lg font-semibold text-white">{incident.title}</h3>
                                     <p className="text-sm text-slate-400 mt-1">{incident.description}</p>
+                                    {incident.cause && (
+                                        <p className="text-sm text-slate-300 mt-1">Reason: {incident.cause}</p>
+                                    )}
+                                    {incident.service_id && incident.service && (
+                                        <Link
+                                            href={`/admin/services/${incident.service_id}`}
+                                            className="inline-block text-sm text-brand-400 hover:text-brand-300 hover:underline underline-offset-4 mt-1"
+                                        >
+                                            Checks and response times
+                                        </Link>
+                                    )}
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <span className={`status-badge ${statusColors[incident.status] || 'status-unknown'}`}>
