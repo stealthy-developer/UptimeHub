@@ -119,6 +119,8 @@ runs:
 docker exec uptimehub /server backup - > uptimehub-backup.db
 ```
 
+Keep that file private: it also holds the tokens of your alert channels.
+
 <img src="docs/images/admin-add-service.png" alt="Form to add a service: type, name, address, and who checks it" width="800">
 
 ### Watch the server's containers
