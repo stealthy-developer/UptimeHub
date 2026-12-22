@@ -69,8 +69,13 @@ is set, so they are off until you ask for them:
 | `false` | any | off |
 
 The chart sets `METRICS_SERVICES=true` when you turn on any of the three parts
-above. Its Ingress never routes `/metrics`. To limit access inside the cluster
-as well, set `master.metricsToken`; the ServiceMonitor then uses it.
+above. To limit access inside the cluster as well, set `master.metricsToken`;
+the ServiceMonitor then uses it.
+
+The web pages are on the same port. So that the Ingress or proxy in front of
+them doesn't make the metrics public, the master refuses `/metrics` to
+requests that came through a proxy (they carry a header such as
+`X-Forwarded-For`), unless a token is set and sent.
 
 ## Metrics
 

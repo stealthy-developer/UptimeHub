@@ -29,7 +29,7 @@ func TestAlertText(t *testing.T) {
 	}
 
 	s.SetPublicURL("https://status.example.com")
-	link := "\nDetails: https://status.example.com/admin/services/" + id.String()
+	link := "\nDetails: https://status.example.com/admin/services/detail?id=" + id.String()
 	if got, want := s.alertText(&down), "Checkout API is not responding\nReason: HTTP 503 Service Unavailable"+link; got != want {
 		t.Errorf("down: %q, want %q", got, want)
 	}
@@ -79,7 +79,7 @@ func TestWebhookSaysWhy(t *testing.T) {
 	if err := json.Unmarshal(body, &p); err != nil {
 		t.Fatal(err)
 	}
-	if want := "https://status.example.com/admin/services/" + incident.Service.ID.String(); p.URL != want || p.Cause != "Connection refused" {
+	if want := "https://status.example.com/admin/services/detail?id=" + incident.Service.ID.String(); p.URL != want || p.Cause != "Connection refused" {
 		t.Errorf("payload cause %q url %q, want Connection refused and %q", p.Cause, p.URL, want)
 	}
 }

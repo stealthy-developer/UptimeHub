@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/stealthy-developer/UptimeHub/agent/internal/checker"
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
 )
 
 // CheckFunc runs one health check for a target

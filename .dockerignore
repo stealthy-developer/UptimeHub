@@ -8,3 +8,6 @@
 .github
 agent/bin
 master/bin
+docs
+deploy
+scripts

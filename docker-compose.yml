@@ -21,12 +21,15 @@ services:
 
   master:
     build:
-      context: ./master
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: master/Dockerfile
     container_name: uptimehub-master
     restart: unless-stopped
     ports:
+      # The status page, the admin pages and the API
       - "8080:8080"
+      # Where the pages were before 0.3.0, so old bookmarks keep working
+      - "3000:8080"
     environment:
       - APP_ENV=development
       - APP_PORT=8080
@@ -38,7 +41,7 @@ services:
       - DB_SSLMODE=disable
       - JWT_SECRET=dev-jwt-secret-change-in-production
       - CORS_ORIGINS=http://localhost:3000
-      - PUBLIC_URL=http://localhost:3000
+      - PUBLIC_URL=http://localhost:8080
       # Adds every service by name to /metrics, which anyone who can reach
       # port 8080 can read. `make demo-grafana` turns it on.
       - METRICS_SERVICES=${METRICS_SERVICES:-false}
@@ -46,24 +49,14 @@ services:
       postgres:
         condition: service_healthy
 
-  frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-    container_name: uptimehub-frontend
-    restart: unless-stopped
-    ports:
-      - "3000:3000"
-    environment:
-      # Where the frontend forwards /api requests; read at runtime
-      - API_URL=http://master:8080
-    depends_on:
-      - master
-
+  # Only for trying out an agent: the master checks services itself. Create an
+  # agent group in the admin UI, put its token in .env and start this with
+  # `docker compose --profile agent up -d`.
   agent:
     build:
-      context: ./agent
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: agent/Dockerfile
+    profiles: ["agent"]
     container_name: uptimehub-agent
     restart: unless-stopped
     environment:
@@ -71,7 +64,6 @@ services:
       - AGENT_NAME=local-agent-1
       - CLUSTER_NAME=local-docker
       - IN_CLUSTER=false
-      # Create an agent group in the admin UI and put its token in .env
       - ENROLLMENT_TOKEN=${ENROLLMENT_TOKEN:-}
     depends_on:
       - master
@@ -88,6 +80,7 @@ services:
     command: ["go", "run", "./cmd/demo", "-live"]
     volumes:
       - ./master:/src/master:ro
+      - ./checks:/src/checks:ro
       - gocache:/go/pkg/mod
     environment:
       - APP_ENV=development

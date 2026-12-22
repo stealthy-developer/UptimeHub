@@ -156,3 +156,41 @@ func TestServiceDetailRequests(t *testing.T) {
 		t.Errorf("without signing in: %d, want 401", code)
 	}
 }
+
+// The longer charts reach back to when only summaries are left
+func TestServiceChartIncludesSummaries(t *testing.T) {
+	a := newAPI(t, "uptimehub_api_summaries")
+	a.createUser("admin@example.com", "correct-horse-1", "admin")
+	tok := a.login("admin@example.com", "correct-horse-1")
+	agent := a.register(a.createGroup(tok, "production"), "eu", "cluster-1")
+	a.discover(agent, discovered("checkout"))
+	id := a.services(tok)["shop/checkout"].ID
+	a.report(agent, id, map[string]interface{}{"is_up": true, "status_code": 200, "response_time_ms": 40})
+
+	slowest := 300
+	old := time.Now().UTC().AddDate(0, 0, -60).Truncate(24 * time.Hour)
+	if err := a.db.Create(&[]models.CheckSummary{
+		{ServiceID: uuid.MustParse(id), PeriodStart: old, Checks: 30, Failures: 10, TotalMs: 2000, MaxMs: &slowest},
+		{ServiceID: uuid.MustParse(id), PeriodStart: old.Add(15 * time.Minute), Checks: 30, Failures: 30},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	points := func(hours string) []dto.CheckPoint {
+		var detail dto.ServiceDetail
+		if code := a.do("GET", "/api/admin/services/"+id+"?hours="+hours, tok, nil, &detail); code != http.StatusOK {
+			t.Fatalf("detail: %d", code)
+		}
+		return detail.Points
+	}
+	if p := points("720"); len(p) != 1 {
+		t.Errorf("30 days: %d points, want only today's", len(p))
+	}
+	p := points("2160")
+	if len(p) != 2 {
+		t.Fatalf("90 days: %d points, want 2", len(p))
+	}
+	if first := p[0]; first.Checks != 60 || first.Failures != 40 || first.AvgMs == nil || *first.AvgMs != 100 || first.MaxMs == nil || *first.MaxMs != 300 {
+		t.Errorf("summed-up day = %+v, want 60 checks, 40 failures, 100 ms on average and 300 ms at most", first)
+	}
+}

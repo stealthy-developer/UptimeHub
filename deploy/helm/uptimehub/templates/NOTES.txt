@@ -7,15 +7,10 @@ Admin UI:     http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.ho
 {{- else }}
 
 No Ingress is enabled. To try it locally:
-{{- if .Values.frontend.enabled }}
-
-  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "uptimehub.frontend.fullname" . }} 3000:{{ .Values.frontend.service.port }}
-
-Then open http://localhost:3000/admin/login
-{{- else }}
 
   kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "uptimehub.master.fullname" . }} 8080:{{ .Values.master.service.port }}
-{{- end }}
+
+Then open http://localhost:8080/admin/login
 {{- end }}
 
 Admin login: {{ .Values.master.adminEmail }}
@@ -27,13 +22,23 @@ Password:    generated on first start and printed once in the master logs:
   kubectl -n {{ .Release.Namespace }} logs deploy/{{ include "uptimehub.master.fullname" . }} | grep -i "admin password"
 {{- end }}
 
+Add the first address to check in Admin -> Services. This server checks it.
+
 {{- if not .Values.agent.enabled }}
 
-To monitor this cluster, create an agent group in Admin -> Agents -> Groups,
+To find this cluster's services by itself, create an agent group in Admin -> Agents -> Groups,
 copy its enrollment token, then:
 
   helm upgrade {{ .Release.Name }} <chart> -n {{ .Release.Namespace }} --reuse-values \
     --set agent.enabled=true --set agent.enrollmentToken=<token>
 
 For other clusters, install the uptimehub-agent chart there.
+{{- end }}
+{{- if .Release.IsUpgrade }}
+
+New in 0.3: the master serves the web pages itself, so the separate frontend
+pods are gone. Check results older than {{ .Values.master.rawCheckDays | default 7 }} days are now summed up in steps of
+15 minutes, which saves most of the storage. Uptime and incidents stay as
+they were. To keep every single result, set master.rawCheckDays to
+{{ .Values.master.checkRetentionDays }}, the same as master.checkRetentionDays.
 {{- end }}

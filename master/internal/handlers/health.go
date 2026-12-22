@@ -48,8 +48,15 @@ func (h *HealthHandler) Readyz(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"status": "ok", "database": "ok"})
 }
 
-// Metrics handles GET /metrics in the Prometheus text format.
+// Metrics handles GET /metrics in the Prometheus text format. Without a
+// token it only answers requests that come straight to the master, as
+// Prometheus does. The web pages are on the same port, so the proxy that
+// makes them public would otherwise make the metrics public too.
 func (h *HealthHandler) Metrics(c *gin.Context) {
+	if h.metricsToken == "" && viaProxy(c.Request) {
+		c.String(http.StatusForbidden, "Set METRICS_TOKEN to read /metrics through a proxy.\n")
+		return
+	}
 	if h.metricsToken != "" {
 		got := strings.TrimPrefix(c.GetHeader("Authorization"), "Bearer ")
 		if subtle.ConstantTimeCompare([]byte(got), []byte(h.metricsToken)) != 1 {
@@ -61,6 +68,16 @@ func (h *HealthHandler) Metrics(c *gin.Context) {
 	c.Header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	c.Status(http.StatusOK)
 	h.registry.Render(c.Writer)
+}
+
+// viaProxy reports whether a proxy passed the request on
+func viaProxy(r *http.Request) bool {
+	for _, header := range []string{"X-Forwarded-For", "X-Forwarded-Host", "X-Real-Ip", "Forwarded", "Via"} {
+		if r.Header.Get(header) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // RegisterAppMetrics adds gauges read from the database and the runtime at

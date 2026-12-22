@@ -3,6 +3,7 @@ module github.com/stealthy-developer/UptimeHub/agent
 go 1.27.0
 
 require (
+	github.com/stealthy-developer/UptimeHub/checks v0.0.0
 	k8s.io/apimachinery v0.38.0
 	k8s.io/client-go v0.38.0
 )
@@ -42,3 +43,6 @@ require (
 	sigs.k8s.io/structured-merge-diff/v7 v7.0.1 // indirect
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
+
+// Part of this repository, shared by the master and the agent
+replace github.com/stealthy-developer/UptimeHub/checks => ../checks

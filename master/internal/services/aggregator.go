@@ -13,21 +13,26 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
-// AggregatorService computes hourly/daily uptime aggregations and prunes
-// old raw check results
+// AggregatorService computes hourly/daily uptime aggregations, sums up older
+// check results and prunes the oldest ones
 type AggregatorService struct {
 	db            *gorm.DB
 	retentionDays int
+	rawDays       int
 	wg            sync.WaitGroup
 }
 
-// NewAggregatorService creates a new AggregatorService. retentionDays controls
-// how long raw check results are kept (aggregations are kept forever).
-func NewAggregatorService(db *gorm.DB, retentionDays int) *AggregatorService {
+// NewAggregatorService creates a new AggregatorService. Every check result is
+// kept for rawDays full days, then summed up (see summary.go) until it is
+// retentionDays old. Aggregations are kept forever.
+func NewAggregatorService(db *gorm.DB, retentionDays, rawDays int) *AggregatorService {
 	if retentionDays < 1 {
 		retentionDays = 90
 	}
-	return &AggregatorService{db: db, retentionDays: retentionDays}
+	if rawDays < 1 {
+		rawDays = 1
+	}
+	return &AggregatorService{db: db, retentionDays: retentionDays, rawDays: rawDays}
 }
 
 // Start begins the periodic aggregation workers. They stop when ctx is
@@ -37,13 +42,17 @@ func (s *AggregatorService) Start(ctx context.Context) {
 	// install doesn't show an empty status page until midnight
 	s.every(ctx, time.Hour, func() { s.aggregate("hourly", time.Hour) })
 	s.every(ctx, time.Hour, func() { s.aggregate("daily", 24*time.Hour) })
-	// Once per start: correct past days from the raw results
-	s.wg.Add(1)
-	go func() {
-		defer s.wg.Done()
-		s.rebuildHistory(ctx, time.Now().UTC())
-	}()
-	// Prune raw check results past the retention window once a day
+	// Once per start: correct past days from the raw results. Only after
+	// that are old results summed up, now and every hour.
+	rebuilt := false
+	s.every(ctx, time.Hour, func() {
+		if !rebuilt {
+			s.rebuildHistory(ctx, time.Now().UTC())
+			rebuilt = true
+		}
+		s.summarizeOldChecks(ctx, time.Now().UTC())
+	})
+	// Prune check results past the retention window once a day
 	s.every(ctx, 24*time.Hour, s.pruneCheckResults)
 	log.Println("📊 Aggregation workers started")
 }
@@ -74,11 +83,20 @@ func (s *AggregatorService) every(ctx context.Context, interval time.Duration, f
 
 func (s *AggregatorService) pruneCheckResults() {
 	cutoff := time.Now().UTC().AddDate(0, 0, -s.retentionDays)
-	result := s.db.Where("checked_at < ?", cutoff).Delete(&models.CheckResult{})
-	if result.Error != nil {
-		log.Printf("⚠️  Check result retention failed: %v", result.Error)
-	} else if result.RowsAffected > 0 {
-		log.Printf("🧹 Pruned %d check results older than %d days", result.RowsAffected, s.retentionDays)
+	for _, old := range []struct {
+		model interface{}
+		where string
+		what  string
+	}{
+		{&models.CheckResult{}, "checked_at < ?", "check results"},
+		{&models.CheckSummary{}, "period_start < ?", "check summaries"},
+	} {
+		result := s.db.Where(old.where, cutoff).Delete(old.model)
+		if result.Error != nil {
+			log.Printf("⚠️  Pruning %s failed: %v", old.what, result.Error)
+		} else if result.RowsAffected > 0 {
+			log.Printf("🧹 Pruned %d %s older than %d days", result.RowsAffected, old.what, s.retentionDays)
+		}
 	}
 }
 
@@ -92,7 +110,7 @@ func (s *AggregatorService) aggregate(periodType string, period time.Duration) {
 	case "hourly":
 		currentStart = now.Truncate(time.Hour)
 	case "daily":
-		currentStart = time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+		currentStart = startOfDay(now)
 	}
 
 	s.aggregatePeriod(periodType, currentStart.Add(-period), currentStart)
@@ -231,9 +249,7 @@ func (s *AggregatorService) aggregateService(svc models.Service, periodType stri
 // checks instead of time and showed too little uptime. The last two days
 // belong to the hourly run.
 func (s *AggregatorService) rebuildHistory(ctx context.Context, now time.Time) {
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	// The day the retention cutoff falls in is already partly deleted
-	oldest := today.AddDate(0, 0, -s.retentionDays+1)
+	today := startOfDay(now)
 
 	var services []models.Service
 	if err := s.db.Find(&services).Error; err != nil {
@@ -241,6 +257,11 @@ func (s *AggregatorService) rebuildHistory(ctx context.Context, now time.Time) {
 		return
 	}
 	for _, svc := range services {
+		oldest, err := s.oldestFullDay(svc, today)
+		if err != nil {
+			log.Printf("⚠️  Rebuilding uptime history of %s failed: %v", svc.Name, err)
+			continue
+		}
 		for day := today.AddDate(0, 0, -2); !day.Before(oldest); day = day.AddDate(0, 0, -1) {
 			if ctx.Err() != nil {
 				return
@@ -252,4 +273,37 @@ func (s *AggregatorService) rebuildHistory(ctx context.Context, now time.Time) {
 		}
 	}
 	log.Println("📊 Uptime history rebuilt from check results")
+}
+
+// oldestFullDay returns the first day of which all of a service's raw check
+// results are still there
+func (s *AggregatorService) oldestFullDay(svc models.Service, today time.Time) (time.Time, error) {
+	var have struct{ FirstCheck, LastSummary *time.Time }
+	if err := s.db.Raw(`
+		SELECT (SELECT MIN(checked_at) FROM check_results WHERE service_id = @service) AS first_check,
+		       (SELECT MAX(period_start) FROM check_summaries WHERE service_id = @service) AS last_summary`,
+		map[string]interface{}{"service": svc.ID}).Scan(&have).Error; err != nil {
+		return time.Time{}, err
+	}
+	if have.FirstCheck == nil {
+		return today, nil
+	}
+	// The day the retention cutoff falls in is already partly deleted
+	oldest := today.AddDate(0, 0, -s.retentionDays+1)
+	if first := startOfDay(*have.FirstCheck); first.After(oldest) {
+		oldest = first
+	}
+	// Results that arrive late for a summed-up day are not the whole day
+	if have.LastSummary != nil {
+		if next := startOfDay(*have.LastSummary).AddDate(0, 0, 1); next.After(oldest) {
+			oldest = next
+		}
+	}
+	return oldest, nil
+}
+
+// startOfDay returns midnight UTC of the day t is in
+func startOfDay(t time.Time) time.Time {
+	t = t.UTC()
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 }

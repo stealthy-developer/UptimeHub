@@ -30,7 +30,7 @@ details publicly.
 
 ## Scope
 
-In scope: the master, the agent, the frontend, the Helm charts and the
+In scope: the master with its web pages, the agent, the Helm charts and the
 container images published from this repository.
 
 Out of scope: problems that need an already-compromised admin account or
@@ -43,7 +43,8 @@ vulnerabilities in dependencies that UptimeHub doesn't use in an affected way
 - Set `APP_ENV=production` and a random `JWT_SECRET` of at least 32 characters.
 - Change or set the first admin password (`ADMIN_PASSWORD`); in production a
   random one is printed once to the logs.
-- Put the master and frontend behind HTTPS.
+- Put the master behind HTTPS. It serves the status page, the admin pages and the API.
 - Set `METRICS_TOKEN` if `/metrics` is reachable from outside your network.
+  Without one, the master refuses it to requests that a proxy passed on.
   With `METRICS_SERVICES=true` it lists all services by name, private ones too.
 - Set `TRUSTED_PROXIES` to your ingress controller so login rate limits see real client IPs.

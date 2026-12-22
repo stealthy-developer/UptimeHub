@@ -2,7 +2,7 @@
 // data (see `make demo`). Usage:
 //
 //   cd scripts/screenshots && npm ci && npx playwright install chromium
-//   BASE_URL=http://localhost:3000 npm run capture
+//   BASE_URL=http://localhost:8080 npm run capture
 //
 // Set GRAFANA_URL as well to capture the Grafana dashboard (`make demo-grafana`
 // serves it on http://localhost:3001).
@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const BASE_URL = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
+const BASE_URL = (process.env.BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
 const GRAFANA_URL = (process.env.GRAFANA_URL || '').replace(/\/$/, '');
 const OUT_DIR = path.resolve(process.env.OUT_DIR || path.join(here, '../../docs/images'));
 const EMAIL = process.env.ADMIN_EMAIL || 'admin@uptimehub.local';

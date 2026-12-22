@@ -112,7 +112,7 @@ export default function AgentsPage() {
                                                 <h3 className="font-semibold text-white">{agent.name}</h3>
                                                 <div className="flex items-center gap-1.5 mt-0.5">
                                                     <Globe className="w-3 h-3 text-slate-500" />
-                                                    <span className="text-sm text-slate-400">{agent.group?.name || 'Unknown Group'}</span>
+                                                    <span className="text-sm text-slate-400">{agent.built_in ? 'Checks from this UptimeHub server' : agent.group?.name || 'Unknown Group'}</span>
                                                 </div>
                                             </div>
                                         </div>

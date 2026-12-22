@@ -3,7 +3,7 @@ package scheduler
 import (
 	"sync"
 
-	"github.com/stealthy-developer/UptimeHub/agent/internal/checker"
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
 )
 
 // Buffer holds check results until they are sent to the master. When the

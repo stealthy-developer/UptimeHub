@@ -47,13 +47,22 @@ jobs:
       - name: Private service names stay out of /metrics by default
         run: |
           ! helm template t deploy/helm/uptimehub | grep -q METRICS_SERVICES
-      - name: Upgrade from 0.1.1 with --reuse-values
-        # Helm then renders with the old values, which lack newer keys
+      - name: One pod serves everything, and old addresses still lead there
         run: |
-          yq 'del(.metrics.perService, .metrics.prometheusRule, .metrics.grafanaDashboard, .master.publicUrl)' \
-            deploy/helm/uptimehub/values.yaml > /tmp/old-values.yaml
-          cp -r deploy/helm/uptimehub /tmp/old-chart && cp /tmp/old-values.yaml /tmp/old-chart/values.yaml
-          helm template t /tmp/old-chart > /dev/null
+          helm template t deploy/helm/uptimehub --set ingress.enabled=true --set ingress.host=status.example.com > /tmp/default.yaml
+          test "$(yq ea '[select(.kind == "Deployment")] | length' /tmp/default.yaml)" = 1
+          yq -e 'select(.kind == "Ingress") | .spec.rules[0].http.paths[0] | .path == "/" and .backend.service.name == "t-uptimehub-master"' /tmp/default.yaml
+          yq -e 'select(.kind == "Service" and .metadata.name == "t-uptimehub-frontend") | .spec.selector."app.kubernetes.io/component" == "master"' /tmp/default.yaml
+      - name: Upgrade from 0.1.1 with --reuse-values
+        # Helm then renders with the old values, which lack newer keys and
+        # still ask for the separate frontend
+        run: |
+          helm pull oci://ghcr.io/stealthy-developer/charts/uptimehub --version 0.1.1 --untar --untardir /tmp/released
+          grep -q uptimehub-frontend /tmp/released/uptimehub/values.yaml
+          cp -r deploy/helm/uptimehub /tmp/upgraded && cp /tmp/released/uptimehub/values.yaml /tmp/upgraded/values.yaml
+          helm template t /tmp/upgraded --set ingress.enabled=true --set ingress.host=status.example.com > /tmp/upgraded.yaml
+          ! grep -q uptimehub-frontend: /tmp/upgraded.yaml
+          yq -e 'select(.kind == "Service" and .metadata.name == "t-uptimehub-frontend") | .spec.selector."app.kubernetes.io/component" == "master"' /tmp/upgraded.yaml
       - name: Validate manifests against Kubernetes schemas
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform

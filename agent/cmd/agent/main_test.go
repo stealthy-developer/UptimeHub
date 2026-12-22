@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stealthy-developer/UptimeHub/agent/internal/checker"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/config"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/reporter"
-	"github.com/stealthy-developer/UptimeHub/agent/internal/scheduler"
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
+	"github.com/stealthy-developer/UptimeHub/checks/scheduler"
 )
 
 func TestNextBackoff(t *testing.T) {

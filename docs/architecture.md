@@ -1,12 +1,16 @@
 # Architecture
 
-UptimeHub has three parts:
+UptimeHub has two parts, and small setups only need the first:
 
 | Part | Runs where | Tech | Job |
 |------|-----------|------|-----|
-| **Agent** | Inside each Kubernetes cluster you want to monitor | Go, client-go | Finds labelled Services and Ingresses, checks them over HTTP or TCP, reports results |
-| **Master** | Once, anywhere the agents can reach | Go, Gin, GORM, PostgreSQL | Stores results, works out each service's status, opens and resolves incidents, sends alerts, serves the API |
-| **Frontend** | Next to the master | Next.js, Tailwind, React Query | Public status page and admin dashboard |
+| **Master** | Once, anywhere the agents can reach | Go, Gin, GORM, PostgreSQL; pages in Next.js, Tailwind, React Query | Serves the status page, the admin pages and the API, checks services itself, stores results, works out each service's status, opens and resolves incidents, sends alerts |
+| **Agent** (optional) | Inside each Kubernetes cluster you want to monitor | Go, client-go | Finds labelled Services and Ingresses, checks them over HTTP or TCP, reports results |
+
+The web pages are built into plain files and embedded in the master's binary,
+so no Node.js runs in production. The master's own checks use the same code as
+the agent ([`checks/`](../checks)). In the admin they appear as an agent called
+"Built-in", and they only check the services assigned to them.
 
 Agents only make outgoing HTTPS calls to the master, so clusters need no
 inbound access, and one master can watch many clusters.
@@ -32,19 +36,19 @@ flowchart LR
 
     subgraph central["UptimeHub (one install)"]
         direction TB
-        master["Master API<br/>(Go)"]
+        master["Master (Go)<br/>status page + admin<br/>API + built-in checks"]
         db[("PostgreSQL")]
-        frontend["Frontend<br/>status page + admin"]
         master --> db
-        frontend -- "/api" --> master
     end
+
+    master -- "HTTP / TCP checks" --> sites["Websites, APIs, ports<br/>the master can reach"]
 
     agentA -- "register, discovery,<br/>results, heartbeat (HTTPS)" --> master
     agentB -- "HTTPS" --> master
     master -- "alerts" --> channels["Email · Slack · Webhooks"]
     prometheus["Prometheus · Grafana<br/>(optional)"] -- "/metrics" --> master
-    visitors(["Your users"]) --> frontend
-    admins(["Your team"]) --> frontend
+    visitors(["Your users"]) --> master
+    admins(["Your team"]) --> master
 ```
 
 ## From a label to an alert
@@ -116,11 +120,15 @@ opened then.
 
 | Table | Holds | Kept for |
 |-------|-------|---------|
-| `check_results` | Every check: up or down, status code, response time | `CHECK_RETENTION_DAYS` (90) |
+| `check_results` | Every check: up or down, status code, response time, error | `RAW_CHECK_DAYS` (7 full days) |
+| `check_summaries` | Older checks, added up in steps of 15 minutes: how many, how many failed, response times | `CHECK_RETENTION_DAYS` (90) |
 | `uptime_aggregations` | Hourly and daily uptime % (share of the checked time a service was up) and average response time | Forever |
 | `incidents`, `incident_updates` | Automatic and manual incidents with their timeline, and why the check failed (admins only) | Forever |
 | `services`, `agents`, `agent_groups` | What is monitored, and by whom | Until deleted |
 | `maintenance_windows`, `notification_channels`, `alert_logs`, `admin_users` | Admin data | Until deleted |
+
+A service checked every 30 seconds takes about 5 MB this way, instead of about
+50 MB when every check is kept for 90 days.
 
 Prometheus can read the current figures from `/metrics`; PostgreSQL stays the
 only store. [Prometheus and Grafana](prometheus-grafana.md) explains how to
@@ -140,6 +148,9 @@ applied in order at startup.
 | Uptime history | [`master/internal/services/aggregator.go`](../master/internal/services/aggregator.go) |
 | Alerts | [`master/internal/notifier`](../master/internal/notifier) |
 | Kubernetes discovery | [`agent/internal/discovery`](../agent/internal/discovery) |
-| Checks and scheduling | [`agent/internal/checker`](../agent/internal/checker), [`agent/internal/scheduler`](../agent/internal/scheduler) |
+| Checks and scheduling | [`checks/checker`](../checks/checker), [`checks/scheduler`](../checks/scheduler) |
+| Built-in checks | [`master/internal/services/builtin.go`](../master/internal/services/builtin.go) |
+| Summing up old checks | [`master/internal/services/summary.go`](../master/internal/services/summary.go) |
+| Serving the web pages | [`master/internal/web`](../master/internal/web) |
 | Status page | [`frontend/src/app/page.tsx`](../frontend/src/app/page.tsx) |
 | API reference | [`docs/openapi.yaml`](openapi.yaml) |

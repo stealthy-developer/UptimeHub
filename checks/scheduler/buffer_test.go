@@ -3,7 +3,7 @@ package scheduler
 import (
 	"testing"
 
-	"github.com/stealthy-developer/UptimeHub/agent/internal/checker"
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
 )
 
 func res(id string) checker.CheckResult { return checker.CheckResult{ServiceID: id} }

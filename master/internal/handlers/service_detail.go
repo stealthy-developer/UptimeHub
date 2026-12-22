@@ -18,10 +18,11 @@ import (
 // chartRanges are the time ranges the service page offers, in hours, with
 // how much time one point of its chart covers
 var chartRanges = map[int]time.Duration{
-	3:   2 * time.Minute,
-	24:  15 * time.Minute,
-	168: 2 * time.Hour,
-	720: 8 * time.Hour,
+	3:    2 * time.Minute,
+	24:   15 * time.Minute,
+	168:  2 * time.Hour,
+	720:  8 * time.Hour,
+	2160: 24 * time.Hour,
 }
 
 const (
@@ -31,22 +32,32 @@ const (
 	recentIncidents   = 10
 )
 
-// checkPointsSQL groups a service's checks into equal steps of time. The
-// response time only counts successful checks: a failed one measures how long
-// it took to give up.
+// checkPointsSQL groups a service's checks into equal steps of time. Older
+// checks are only there as 15-minute summaries. The response time only
+// counts successful checks: a failed one measures how long it took to give up.
 const checkPointsSQL = `
-SELECT to_timestamp(floor(EXTRACT(EPOCH FROM checked_at) / @step) * @step) AS start,
-       ROUND(AVG(response_time) FILTER (WHERE is_up))::int AS avg_ms,
-       MAX(response_time) FILTER (WHERE is_up) AS max_ms,
-       COUNT(*) AS checks,
-       COUNT(*) FILTER (WHERE NOT is_up) AS failures
-FROM check_results
-WHERE service_id = @service AND checked_at >= @from
+SELECT to_timestamp(floor(EXTRACT(EPOCH FROM at) / @step) * @step) AS start,
+       ROUND(SUM(total_ms)::numeric / NULLIF(SUM(checks - failures), 0))::int AS avg_ms,
+       MAX(max_ms) AS max_ms,
+       SUM(checks) AS checks,
+       SUM(failures) AS failures
+FROM (
+    SELECT checked_at AS at, 1 AS checks,
+           CASE WHEN is_up THEN 0 ELSE 1 END AS failures,
+           CASE WHEN is_up THEN response_time ELSE 0 END AS total_ms,
+           CASE WHEN is_up THEN response_time END AS max_ms
+    FROM check_results
+    WHERE service_id = @service AND checked_at >= @from
+    UNION ALL
+    SELECT period_start, checks, failures, total_ms, max_ms
+    FROM check_summaries
+    WHERE service_id = @service AND period_start >= @from
+) recorded
 GROUP BY 1 ORDER BY 1`
 
 // GetService handles GET /api/admin/services/:id: one service with why it
 // last failed, its response times and its recent incidents. ?hours= picks the
-// chart's time range (3, 24, 168 or 720).
+// chart's time range (3, 24, 168, 720 or 2160).
 func (h *AdminHandler) GetService(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -59,7 +70,7 @@ func (h *AdminHandler) GetService(c *gin.Context) {
 	}
 	step, ok := chartRanges[hours]
 	if !ok {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: "hours must be 3, 24, 168 or 720"})
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: "hours must be 3, 24, 168, 720 or 2160"})
 		return
 	}
 

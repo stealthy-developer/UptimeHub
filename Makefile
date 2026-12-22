@@ -1,4 +1,4 @@
-.PHONY: help dev dev-down dev-logs demo demo-grafana demo-reset demo-seed db-up db-down master-run master-test master-db-test master-lint master-build agent-run agent-test agent-lint agent-build frontend-dev frontend-build frontend-typecheck lint vulncheck docker-master docker-agent docker-frontend
+.PHONY: help dev dev-down dev-logs demo demo-grafana demo-reset demo-seed db-up db-down web master-run master-test master-db-test master-lint master-build checks-test checks-lint agent-run agent-test agent-lint agent-build frontend-dev frontend-build frontend-typecheck lint vulncheck docker-master docker-agent
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -6,7 +6,7 @@ help: ## Show this help
 # ─── Local Development ───────────────────────────────────────────────
 
 dev: ## Start all services (docker-compose)
-	docker compose up --build -d
+	docker compose up --build -d --remove-orphans
 
 dev-down: ## Stop all services
 	docker compose down
@@ -14,13 +14,13 @@ dev-down: ## Stop all services
 dev-logs: ## Tail logs for all services
 	docker compose logs -f
 
-demo: ## Start everything with sample data (status page on http://localhost:3000)
-	docker compose --profile demo up --build -d
-	@echo "Demo starting: status page http://localhost:3000, admin http://localhost:3000/admin/login (admin@uptimehub.local / admin123)"
+demo: ## Start everything with sample data (status page on http://localhost:8080)
+	docker compose --profile demo up --build -d --remove-orphans
+	@echo "Demo starting: status page http://localhost:8080, admin http://localhost:8080/admin/login (admin@uptimehub.local / admin123)"
 
 demo-grafana: ## The demo plus Prometheus and Grafana (dashboard on http://localhost:3001)
-	METRICS_SERVICES=true docker compose --profile demo --profile monitoring up --build -d
-	@echo "Demo starting: Grafana http://localhost:3001, status page http://localhost:3000"
+	METRICS_SERVICES=true docker compose --profile demo --profile monitoring up --build -d --remove-orphans
+	@echo "Demo starting: Grafana http://localhost:3001, status page http://localhost:8080"
 
 demo-reset: ## Replace all data in the local stack with fresh sample data
 	docker compose --profile demo stop demo
@@ -38,6 +38,11 @@ db-down: ## Stop PostgreSQL
 
 # ─── Master Server ───────────────────────────────────────────────────
 
+web: ## Build the web pages into the master (then `make master-run` serves them)
+	cd frontend && npm ci && npm run build
+	find master/internal/web/dist -mindepth 1 -not -name README.md -delete
+	cp -R frontend/out/. master/internal/web/dist/
+
 master-run: ## Run the master server locally
 	cd master && go run cmd/server/main.go
 
@@ -52,6 +57,14 @@ master-lint: ## Lint master code
 
 master-build: ## Build master binary
 	cd master && go build -o bin/server cmd/server/main.go
+
+# ─── Checks (shared by the master and the agent) ─────────────────────
+
+checks-test: ## Run the tests of the checker and its scheduler
+	cd checks && go test ./... -v -cover
+
+checks-lint: ## Lint the shared checks code
+	cd checks && golangci-lint run ./...
 
 # ─── Worker Agent ────────────────────────────────────────────────────
 
@@ -69,10 +82,10 @@ agent-build: ## Build agent binary
 
 # ─── Frontend ────────────────────────────────────────────────────────
 
-frontend-dev: ## Run frontend dev server
+frontend-dev: ## Run the web pages on :3000 with live reload (next to `make master-run`)
 	cd frontend && npm run dev
 
-frontend-build: ## Build frontend for production
+frontend-build: ## Build the web pages
 	cd frontend && npm run build
 
 frontend-typecheck: ## Type-check the frontend
@@ -80,7 +93,7 @@ frontend-typecheck: ## Type-check the frontend
 
 # ─── Checks ──────────────────────────────────────────────────────────
 
-lint: master-lint agent-lint ## Lint both Go modules (needs golangci-lint v2)
+lint: checks-lint master-lint agent-lint ## Lint the Go modules (needs golangci-lint v2)
 
 vulncheck: ## Scan Go modules for known vulnerabilities (needs govulncheck)
 	cd master && govulncheck ./...
@@ -89,10 +102,7 @@ vulncheck: ## Scan Go modules for known vulnerabilities (needs govulncheck)
 # ─── Docker ──────────────────────────────────────────────────────────
 
 docker-master: ## Build master Docker image
-	docker build -t uptimehub-master:latest ./master
+	docker build -t uptimehub-master:latest -f master/Dockerfile .
 
 docker-agent: ## Build agent Docker image
-	docker build -t uptimehub-agent:latest ./agent
-
-docker-frontend: ## Build frontend Docker image
-	docker build -t uptimehub-frontend:latest ./frontend
+	docker build -t uptimehub-agent:latest -f agent/Dockerfile .

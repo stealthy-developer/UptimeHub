@@ -1,0 +1,47 @@
+# UptimeHub on one server, without Kubernetes: the master (status page, admin
+# pages, API and checks) and its PostgreSQL database.
+#
+#   echo "JWT_SECRET=$(openssl rand -hex 32)" > .env
+#   echo "DB_PASSWORD=$(openssl rand -hex 16)" >> .env
+#   docker compose up -d
+#   docker compose logs master | grep -i "admin password"
+#
+# Then open http://localhost:8080. For other people, put a proxy with HTTPS in
+# front of port 8080 (Caddy, Traefik, nginx) and set PUBLIC_URL in .env.
+services:
+  master:
+    # "latest" follows the newest code. Put UPTIMEHUB_VERSION=X.Y.Z in .env to
+    # stay on one release.
+    image: ghcr.io/stealthy-developer/uptimehub-master:${UPTIMEHUB_VERSION:-latest}
+    restart: unless-stopped
+    ports:
+      - "${UPTIMEHUB_PORT:-8080}:8080"
+    environment:
+      APP_ENV: production
+      JWT_SECRET: ${JWT_SECRET:?put JWT_SECRET in .env, see the top of this file}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@uptimehub.local}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      DB_HOST: postgres
+      DB_PASSWORD: ${DB_PASSWORD:?put DB_PASSWORD in .env, see the top of this file}
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: uptimehub
+      POSTGRES_DB: uptimehub
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?put DB_PASSWORD in .env, see the top of this file}
+    volumes:
+      # `docker compose down` keeps the data, `down -v` deletes it
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U uptimehub"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  data:

@@ -1,8 +1,8 @@
 # Default values for the UptimeHub full-stack chart.
 #
-# One install gives you: the master API, the status page + admin UI
-# (frontend), a PostgreSQL database (or point it at your own), an optional
-# Ingress, and optionally an agent that monitors this same cluster.
+# One install gives you: the master (status page, admin UI, API and built-in
+# checks), a PostgreSQL database (or point it at your own), an optional
+# Ingress, and optionally an agent that discovers this cluster's services.
 # For other clusters, install the separate `uptimehub-agent` chart there.
 
 nameOverride: ""
@@ -15,7 +15,7 @@ imageTag: ""
 
 imagePullSecrets: []
 
-# ─── Master (Go API) ────────────────────────────────────────────────
+# ─── Master (web pages, API and built-in checks) ────────────────────
 master:
   image:
     repository: ghcr.io/stealthy-developer/uptimehub-master
@@ -28,7 +28,14 @@ master:
   # Where people open UptimeHub, such as https://status.example.com. Alerts
   # link to it. Defaults to the Ingress host when ingress is enabled.
   publicUrl: ""
+  # Check results: every single one is kept for rawCheckDays full days, then
+  # summed up in steps of 15 minutes until checkRetentionDays. Set both to the
+  # same number to keep every one. Daily uptime and incidents are kept forever.
   checkRetentionDays: 90
+  rawCheckDays: 7
+  # The master checks the services assigned to "This server" itself. false
+  # leaves all checks to agents.
+  builtinChecks: true
   agentOfflineAfter: 180  # seconds without a heartbeat before an agent is marked offline
 
   # Secrets: JWT_SECRET (required, 32+ chars) and ADMIN_PASSWORD (optional;
@@ -71,7 +78,7 @@ master:
   logFormat: json       # json or text
   logLevel: info        # debug, info, warn or error
   # Bearer token required on /metrics; empty leaves it open inside the
-  # cluster (the Ingress never routes /metrics)
+  # cluster. Without a token, requests through the Ingress are refused.
   metricsToken: ""
   service:
     type: ClusterIP
@@ -103,48 +110,18 @@ metrics:
     labels: { grafana_dashboard: "1" }
     annotations: {}     # such as { grafana_folder: Monitoring }
 
-# ─── Frontend (status page + admin UI) ─────────────────────────────
+# ─── Old address of the web pages ──────────────────────────────────
+# The master serves the web pages since 0.3.0, on the same port as the API.
+# The Service <release>-frontend stays, so whatever points to it keeps
+# working. Set enabled to false if nothing does. Other frontend settings from
+# before 0.3.0 (image, resources and so on) no longer have an effect.
 frontend:
   enabled: true
-  image:
-    repository: ghcr.io/stealthy-developer/uptimehub-frontend
-    tag: ""
-    pullPolicy: IfNotPresent
-  replicaCount: 1
-  port: 3000
-  # Browsers call the frontend's own /api, which it forwards to the master
-  # Service (API_URL is set automatically). The Ingress also sends /api
-  # straight to the master.
-  extraEnv: []
-  resources:
-    requests: { cpu: 50m, memory: 128Mi }
-    limits: { cpu: 500m, memory: 384Mi }
-  podAnnotations: {}
-  podLabels: {}
-  nodeSelector: {}
-  tolerations: []
-  affinity: {}
-  podSecurityContext:
-    runAsNonRoot: true
-    runAsUser: 1001
-    runAsGroup: 1001
-    seccompProfile: { type: RuntimeDefault }
-  securityContext:
-    allowPrivilegeEscalation: false
-    capabilities: { drop: ["ALL"] }
-  livenessProbe:
-    tcpSocket: { port: http }
-    initialDelaySeconds: 10
-    periodSeconds: 20
-  readinessProbe:
-    httpGet: { path: /, port: http }
-    initialDelaySeconds: 5
-    periodSeconds: 10
   service:
     type: ClusterIP
     port: 3000
 
-# ─── Ingress (one host: / -> frontend, /api and /health -> master) ──
+# ─── Ingress (one host for the web pages and the API) ───────────────
 ingress:
   enabled: false
   className: ""

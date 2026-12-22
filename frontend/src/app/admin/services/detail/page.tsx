@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useSearchParams } from 'next/navigation';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
 import { apiErrorMessage, getAdminService } from '@/lib/api';
@@ -15,6 +15,7 @@ const ranges = [
     { hours: 24, label: '24 hours' },
     { hours: 168, label: '7 days' },
     { hours: 720, label: '30 days' },
+    { hours: 2160, label: '90 days' },
 ];
 
 const statusText: Record<string, string> = {
@@ -29,8 +30,18 @@ const formatTime = (iso: string) =>
 
 const formatUptime = (pct: number | null) => (pct === null ? 'No data yet' : `${pct.toFixed(2)}%`);
 
+// The service is in the address as ?id=, because the built pages are files:
+// there can't be one for every service.
 export default function ServicePage() {
-    const { id } = useParams<{ id: string }>();
+    return (
+        <Suspense>
+            <ServiceView />
+        </Suspense>
+    );
+}
+
+function ServiceView() {
+    const id = useSearchParams().get('id') ?? '';
     const [hours, setHours] = useState(24);
 
     const { data, isLoading, error } = useQuery<ServiceDetail>({
@@ -76,7 +87,7 @@ export default function ServicePage() {
                 </div>
                 <p className="text-sm text-slate-400 mt-1 break-all">
                     <span className="uppercase text-xs">{service.type}</span> {service.url}
-                    {service.agent && <span className="break-normal"> · checked by {service.agent.name} every {service.check_interval} s</span>}
+                    {service.agent && <span className="break-normal"> · checked by {service.agent.built_in ? 'this server' : service.agent.name} every {service.check_interval} s</span>}
                 </p>
             </div>
 

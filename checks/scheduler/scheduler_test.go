@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/stealthy-developer/UptimeHub/agent/internal/checker"
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
 )
 
 type counter struct {

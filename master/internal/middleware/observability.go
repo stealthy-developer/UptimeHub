@@ -59,7 +59,12 @@ func NewHTTPMetrics(reg *metrics.Registry) *HTTPMetrics {
 }
 
 // quietRoutes are probed often; they are logged at debug level unless they fail.
-var quietRoutes = map[string]bool{"/health": true, "/livez": true, "/readyz": true, "/metrics": true}
+var quietRoutes = map[string]bool{"/health": true, "/livez": true, "/readyz": true, "/metrics": true, WebRoute: true}
+
+// WebRoute is the route recorded for the web pages and their files, which
+// have no route pattern of their own. Handlers that serve them set it as
+// "route" in the context.
+const WebRoute = "web"
 
 // AccessLog writes one structured log line per request and records request
 // metrics. Routes are the matched patterns (/api/status/:id), so metrics
@@ -73,6 +78,9 @@ func AccessLog(m *HTTPMetrics) gin.HandlerFunc {
 		route := c.FullPath()
 		if route == "" {
 			route = "unmatched"
+			if c.GetString("route") == WebRoute {
+				route = WebRoute
+			}
 		}
 		status := c.Writer.Status()
 		method := knownMethod(c.Request.Method)

@@ -96,6 +96,8 @@ export default function ServicesPage() {
     };
 
     const discovered = editing?.source === 'discovered';
+    // New services are checked by the server itself unless an agent is picked
+    const builtIn = agents?.find((a) => a.built_in && a.status !== 'inactive');
     const saving = createMutation.isPending || updateMutation.isPending;
 
     return (
@@ -166,22 +168,26 @@ export default function ServicesPage() {
                         </div>
                         {!discovered && (
                             <div>
-                                <label className="block text-sm font-medium text-slate-300 mb-1">Agent</label>
+                                <label className="block text-sm font-medium text-slate-300 mb-1">Checked by</label>
                                 <select
                                     // Agents may load after the form opens
                                     key={agents ? 'loaded' : 'loading'}
                                     name="agent_id"
                                     className="input-field appearance-none"
-                                    defaultValue={editing?.agent_id ?? ''}
+                                    defaultValue={(editing ? editing.agent_id : builtIn?.id) ?? ''}
                                     required={!editing}
                                 >
                                     {!editing?.agent_id && <option value="">Select an Agent</option>}
-                                    {agents?.map((agent) => (
+                                    {builtIn && <option value={builtIn.id}>This server (built-in)</option>}
+                                    {agents?.filter((a) => a.id !== builtIn?.id).map((agent) => (
                                         <option key={agent.id} value={agent.id}>
-                                            {agent.name} ({agent.group?.name || 'Unknown Group'})
+                                            {agent.built_in ? 'This server (built-in checks are off)' : `${agent.name} (${agent.group?.name || 'Unknown Group'})`}
                                         </option>
                                     ))}
                                 </select>
+                                <p className="text-xs text-slate-400 mt-1">
+                                    Pick an agent for an address that only its cluster can reach.
+                                </p>
                             </div>
                         )}
                         <div>
@@ -245,7 +251,7 @@ export default function ServicesPage() {
                                     <td className="py-4 px-6">
                                         <div className="flex items-center gap-3">
                                             <span className={`status-dot-${svc.status}`} />
-                                            <Link href={`/admin/services/${svc.id}`} className="font-medium text-white hover:text-brand-300 hover:underline underline-offset-4">
+                                            <Link href={`/admin/services/detail?id=${svc.id}`} className="font-medium text-white hover:text-brand-300 hover:underline underline-offset-4">
                                                 {svc.name}
                                             </Link>
                                             {svc.source === 'discovered' && (
@@ -296,7 +302,7 @@ export default function ServicesPage() {
                     </table>
                 ) : (
                     <div className="p-8 text-center text-slate-400">
-                        No services configured. Click &ldquo;Add Service&rdquo; to get started.
+                        Nothing is being checked yet. Click &ldquo;Add Service&rdquo; and enter an address to start.
                     </div>
                 )}
             </div>

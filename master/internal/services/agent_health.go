@@ -16,6 +16,9 @@ import (
 const (
 	AgentStatusActive  = "active"
 	AgentStatusOffline = "offline"
+	// AgentStatusInactive is the built-in checks turned off on purpose, so no
+	// alert goes out
+	AgentStatusInactive = "inactive"
 )
 
 // AgentHealthService marks agents offline when their heartbeats stop, so the
