@@ -252,6 +252,19 @@ every 15 seconds. It only reads.
 Name, group, public and interval are only read when the service is added, so
 changes in the admin stay.
 
+## The copy of the status page
+
+With `STATUS_COPY_TO` the master writes the public status page to a bucket or a
+folder every minute ([how to set it up](status-page-copy.md)). It is one page with
+everything in it, made by a Go template and not by the web pages above, because
+those ask the API for everything they show. It is filled by the same functions as
+the public API, so it can't know more.
+
+The master only ever replaces it with a complete new one. When the database doesn't
+answer, the old copy stays. The page compares the time it was made with the time
+now, and calls itself out of date after 5 minutes. It trusts the clock of the
+storage service more than that of the device it is read on.
+
 ## Where to look in the code
 
 | Area | Path |
@@ -271,5 +284,6 @@ changes in the admin stay.
 | Built-in checks | [`master/internal/services/builtin.go`](../master/internal/services/builtin.go) |
 | Summing up old checks | [`master/internal/services/summary.go`](../master/internal/services/summary.go) |
 | Serving the web pages | [`master/internal/web`](../master/internal/web) |
+| Copy of the status page | [`master/internal/statuscopy`](../master/internal/statuscopy), [`master/internal/handlers/status_copy.go`](../master/internal/handlers/status_copy.go) |
 | Status page | [`frontend/src/app/page.tsx`](../frontend/src/app/page.tsx) |
 | API reference | [`docs/openapi.yaml`](openapi.yaml) |

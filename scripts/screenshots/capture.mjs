@@ -7,6 +7,9 @@
 // Set GRAFANA_URL as well to capture the Grafana dashboard (`make demo-grafana`
 // serves it on http://localhost:3001).
 //
+// Set COPY_URL to where the copy of the status page is (STATUS_COPY_URL) to
+// check it in a browser, and to capture it.
+//
 // Images are written to docs/images (override with OUT_DIR). The CI workflow
 // .github/workflows/screenshots.yml runs the same script.
 
@@ -18,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BASE_URL = (process.env.BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
 const GRAFANA_URL = (process.env.GRAFANA_URL || '').replace(/\/$/, '');
+const COPY_URL = process.env.COPY_URL || '';
 const OUT_DIR = path.resolve(process.env.OUT_DIR || path.join(here, '../../docs/images'));
 const EMAIL = process.env.ADMIN_EMAIL || 'admin@uptimehub.local';
 const PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
@@ -165,6 +169,7 @@ async function main() {
     await settle(page, 'Product Search');
     await shot(page, 'status-page-branded.png');
 
+    if (COPY_URL) await captureCopy();
     await capturePhone(await context.storageState());
 
     if (GRAFANA_URL) {
@@ -191,6 +196,86 @@ async function main() {
     }
 
     await browser.close();
+}
+
+// The copy of the status page. Its script is what tells people that the copy is
+// old, so this also checks that it does, and only then.
+async function captureCopy() {
+    await page.goto(`${BASE_URL}/admin/settings/status-page`);
+    await page.getByRole('button', { name: 'Copy now' }).click();
+    await page.getByText('Copied less than a minute ago').waitFor({ timeout: 30_000 });
+
+    const open = async (options = {}) => {
+        const context = await browser.newContext({
+            viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, locale: 'en-US', timezoneId: 'Asia/Karachi', ...options,
+        });
+        const copy = await context.newPage();
+        copy.on('console', (m) => { if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED/.test(m.text())) throw new Error(`The copy: ${m.text()}`); });
+        copy.on('pageerror', (e) => { throw e; });
+        return { context, copy };
+    };
+    const isOld = (copy, old, when) => copy.waitForFunction(
+        (want) => document.querySelector('#page').classList.contains('old') === want
+            && document.querySelector('#old').hidden !== want, old, { timeout: 10_000 },
+    ).catch(() => { throw new Error(`The copy ${old ? 'does not say' : 'says'} that it is old ${when}`); });
+
+    // A new copy, in the reader's own time zone
+    let { context, copy } = await open();
+    await copy.goto(COPY_URL);
+    await copy.getByText('less than 2 minutes ago').waitFor();
+    await copy.getByText('Partial Service Degradation').waitFor();
+    if (await copy.locator('time', { hasText: 'UTC' }).count()) throw new Error('The copy shows UTC');
+    await isOld(copy, false, 'when it is new');
+    await shot(copy, 'status-copy.png');
+
+    // The storage service can't be reached any more: the page grows old
+    await copy.clock.install();
+    await copy.goto(COPY_URL);
+    await context.setOffline(true);
+    await copy.clock.runFor(4 * 60_000);
+    await isOld(copy, false, 'after 4 minutes');
+    await copy.clock.runFor(5 * 60_000);
+    await isOld(copy, true, 'after 9 minutes');
+    // And it is back when there is a new copy
+    await context.setOffline(false);
+    await copy.clock.runFor(61_000);
+    await isOld(copy, false, 'after it was renewed');
+    await context.close();
+
+    // A device whose clock is wrong doesn't make a new copy old
+    ({ context, copy } = await open());
+    await copy.clock.install({ time: Date.now() + 3 * 3600_000 });
+    await copy.goto(COPY_URL);
+    await isOld(copy, false, 'on a device whose clock is ahead');
+    await context.close();
+
+    // The server went down 25 minutes ago
+    const outage = async (route) => {
+        const response = await route.fetch();
+        const then = new Date(Date.now() - 25 * 60_000).toISOString().slice(0, 19) + 'Z';
+        const made = /data-copied="([^"]+)"/.exec(await response.text())[1];
+        await route.fulfill({ response, body: (await response.text()).replaceAll(made, then) });
+    };
+    ({ context, copy } = await open());
+    await copy.route(COPY_URL, outage);
+    await copy.goto(COPY_URL);
+    await isOld(copy, true, 'after 25 minutes');
+    await copy.getByText('Current status unknown').waitFor();
+    if (await copy.getByText('Partial Service Degradation').isVisible()) throw new Error('An old copy still says how things are');
+    await shot(copy, 'status-copy-old.png');
+    await context.close();
+
+    // On a phone, and without scripts
+    ({ context, copy } = await open({ viewport: { width: 390, height: 844 }, isMobile: true, javaScriptEnabled: false }));
+    await copy.goto(COPY_URL);
+    await copy.getByText('If that is more than 5 minutes ago').waitFor();
+    await context.close();
+    ({ context, copy } = await open({ viewport: { width: 390, height: 844 }, isMobile: true }));
+    await copy.goto(COPY_URL);
+    const extra = await copy.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (extra > 0) throw new Error(`The copy is ${extra}px wider than a phone`);
+    await shot(copy, 'status-copy-phone.png');
+    await context.close();
 }
 
 // The admin pages on a phone. Fails when a page is wider than the screen,

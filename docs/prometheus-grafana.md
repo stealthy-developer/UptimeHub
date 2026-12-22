@@ -93,6 +93,7 @@ Every per-service metric has the labels `service_id`, `service_name`,
 | `uptimehub_service_uptime_ratio{window}` | Average daily uptime over `7d`, `30d` or `90d`, from 0 to 1, as on the status page |
 | `uptimehub_agent_up{agent, agent_group}` | 0 when an agent stopped reporting |
 | `uptimehub_agent_last_heartbeat_timestamp_seconds{agent, agent_group}` | When it last reported |
+| `uptimehub_status_copy_timestamp_seconds` | When the status page was last [copied](status-page-copy.md). Only there when it is |
 
 Always there, without names: `uptimehub_services{status}`,
 `uptimehub_agents{status}`, `uptimehub_open_incidents`,

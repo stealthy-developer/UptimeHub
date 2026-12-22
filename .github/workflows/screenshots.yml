@@ -16,6 +16,7 @@ on:
     paths:
       - "frontend/src/**"
       - "master/cmd/demo/**"
+      - "master/internal/statuscopy/**"
       - "scripts/screenshots/**"
       - "deploy/helm/uptimehub/files/grafana-dashboard.json"
       - ".github/workflows/screenshots.yml"
@@ -97,7 +98,11 @@ jobs:
       - name: Start master with the web pages
         env:
           DOCKER_HOST: unix:///var/run/docker.sock
+          STATUS_COPY_TO: /tmp/status-copy
+          STATUS_COPY_URL: http://127.0.0.1:8090/
         run: |
+          mkdir /tmp/status-copy
+          nohup python3 -m http.server 8090 --bind 127.0.0.1 --directory /tmp/status-copy > /dev/null 2>&1 &
           make web
           cd master
           go build -o /tmp/uptimehub-master ./cmd/server
@@ -143,6 +148,7 @@ jobs:
         env:
           BASE_URL: http://127.0.0.1:8080
           GRAFANA_URL: http://localhost:3001
+          COPY_URL: http://127.0.0.1:8090/
         run: |
           npm ci
           npx playwright install --with-deps chromium

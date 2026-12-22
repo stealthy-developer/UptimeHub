@@ -26,11 +26,13 @@ var siteColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 // SiteHandler handles how the status page looks: its name, logo and color
 type SiteHandler struct {
 	db *gorm.DB
+	// copyURL is where the copy of the status page is; empty when it has none
+	copyURL string
 }
 
 // NewSiteHandler creates a new SiteHandler
-func NewSiteHandler(db *gorm.DB) *SiteHandler {
-	return &SiteHandler{db: db}
+func NewSiteHandler(db *gorm.DB, copyURL string) *SiteHandler {
+	return &SiteHandler{db: db, copyURL: copyURL}
 }
 
 // loadSite returns the site's settings, empty ones until somebody saved them
@@ -41,8 +43,8 @@ func loadSite(db *gorm.DB) (models.Site, error) {
 	return site, err
 }
 
-func siteResponse(site models.Site) dto.SiteResponse {
-	out := dto.SiteResponse{Site: site}
+func (h *SiteHandler) response(site models.Site) dto.SiteResponse {
+	out := dto.SiteResponse{Site: site, CopyURL: h.copyURL}
 	if len(site.Logo) > 0 {
 		// Another address for each logo, so that browsers can keep it
 		out.LogoURL = fmt.Sprintf("/api/site/logo?v=%d", site.UpdatedAt.UnixMilli())
@@ -57,7 +59,7 @@ func (h *SiteHandler) Get(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load the status page's settings"})
 		return
 	}
-	c.JSON(http.StatusOK, siteResponse(site))
+	c.JSON(http.StatusOK, h.response(site))
 }
 
 // Logo handles GET /api/site/logo

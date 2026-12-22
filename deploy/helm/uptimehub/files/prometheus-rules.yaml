@@ -46,6 +46,16 @@ groups:
           summary: "The TLS certificate of {{ $labels.service_name }} runs out in {{ $value | humanizeDuration }}"
           description: "Certificates usually renew themselves well before this. Check what renews this one."
 
+      - alert: UptimeHubStatusCopyOld
+        # Only there when the status page is copied somewhere
+        expr: time() - uptimehub_status_copy_timestamp_seconds > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The copy of the status page is out of date"
+          description: "UptimeHub can't renew the copy that people read when it is down. Admin → Status page in UptimeHub says why."
+
       - alert: UptimeHubDown
         expr: absent(uptimehub_build_info)
         for: 5m

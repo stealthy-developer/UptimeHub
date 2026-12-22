@@ -93,3 +93,25 @@ tests:
             exp_annotations:
               summary: "UptimeHub itself is not answering"
               description: "Prometheus gets no metrics from the UptimeHub master, so no service is being watched."
+
+  - name: The copy of the status page grows old
+    interval: 1m
+    input_series:
+      - series: 'uptimehub_build_info{version="0.7.0"}'
+        values: '1x60'
+      # Renewed every minute for 10 minutes, then no more
+      - series: 'uptimehub_status_copy_timestamp_seconds{instance="a"}'
+        values: '0+60x10 600x50'
+      - series: 'uptimehub_status_copy_timestamp_seconds{instance="b"}'
+        values: '0+60x60'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: UptimeHubStatusCopyOld
+        exp_alerts: []
+      - eval_time: 40m
+        alertname: UptimeHubStatusCopyOld
+        exp_alerts:
+          - exp_labels: { severity: warning, instance: a }
+            exp_annotations:
+              summary: "The copy of the status page is out of date"
+              description: "UptimeHub can't renew the copy that people read when it is down. Admin → Status page in UptimeHub says why."

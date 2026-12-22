@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/stealthy-developer/UptimeHub/master/internal/statuscopy"
 )
 
 // The databases UptimeHub can keep its data in
@@ -82,6 +84,10 @@ type Config struct {
 	// https://status.example.com. Alerts link to it; empty sends no links.
 	PublicURL string
 
+	// StatusCopy is where a copy of the status page is kept, for when this
+	// server is down; off without a place
+	StatusCopy statuscopy.Config
+
 	// OIDC is single sign-on with a company login; off without an issuer
 	OIDC OIDC
 	// NoPasswords leaves single sign-on as the only way to sign in
@@ -156,6 +162,15 @@ func Load() *Config {
 		DefaultRole:  strings.ToLower(strings.TrimSpace(getEnv("OIDC_DEFAULT_ROLE", ""))),
 		TrustEmail:   getEnvBool("OIDC_TRUST_EMAIL", false),
 	}
+	cfg.StatusCopy = statuscopy.Config{
+		To:        strings.TrimSpace(getEnv("STATUS_COPY_TO", "")),
+		Endpoint:  strings.TrimSpace(getEnv("STATUS_COPY_ENDPOINT", "")),
+		Region:    strings.TrimSpace(getEnv("STATUS_COPY_REGION", "")),
+		KeyID:     strings.TrimSpace(getEnv("STATUS_COPY_ACCESS_KEY_ID", "")),
+		SecretKey: strings.TrimSpace(getEnv("STATUS_COPY_SECRET_ACCESS_KEY", "")),
+		URL:       strings.TrimSpace(getEnv("STATUS_COPY_URL", "")),
+		Interval:  time.Duration(getEnvInt("STATUS_COPY_INTERVAL", 60)) * time.Second,
+	}
 	cfg.MetricsServices = getEnvBool("METRICS_SERVICES", cfg.MetricsToken != "")
 	defaultFormat := "json"
 	if cfg.IsDevelopment() {
@@ -199,6 +214,9 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("DB_DRIVER must be postgres, sqlite or auto, not %q", c.DBDriver)
 	}
 	if err := c.validateSSO(); err != nil {
+		return err
+	}
+	if err := c.StatusCopy.Validate(); err != nil {
 		return err
 	}
 	if c.DBDriver == SQLite && c.JWTSecret == "" {

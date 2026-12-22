@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{.Policy}}">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="uptimehub-copy" content="{{.CopiedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='7' fill='%236366f1'/%3E%3C/svg%3E">
+<title>{{.Title}} — Status</title>
+<style>{{.Style}}</style>
+</head>
+<body>
+<div id="page" data-copied="{{.CopiedAt.UTC.Format "2006-01-02T15:04:05Z07:00"}}" data-old-after="{{.OldAfter}}">
+<header>
+<div class="wide">
+{{- if .LogoURL}}
+{{if .Homepage}}<a href="{{.Homepage}}"><img src="{{.LogoURL}}" alt="{{.Title}}"></a>{{else}}<img src="{{.LogoURL}}" alt="{{.Title}}">{{end}}
+{{- else}}
+{{if .Homepage}}<a href="{{.Homepage}}" aria-label="{{.Title}}">{{end}}<svg class="logo"{{if .Color}} style="background:{{.Color}};color:{{.OnColor}}"{{end}} viewBox="-12 -12 48 48" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>{{if .Homepage}}</a>{{end}}
+{{- end}}
+<h1>{{.Title}}</h1>
+</div>
+</header>
+<main class="wide">
+{{if .Description}}<p class="about">{{.Description}}</p>{{end}}
+<p id="old" role="alert" hidden><strong>This page is out of date.</strong> The server that keeps it up to date has sent nothing since {{when .CopiedAt}}, so it may be down. Below is how things were then.</p>
+<section class="card top"{{if .Color}} style="border-top:3px solid {{.Color}}"{{end}}>
+<h2 class="now {{.Class}}">{{.Headline}}</h2>
+<h2 class="then">Current status unknown</h2>
+<p class="small">Last updated: {{when .CopiedAt}} <span id="age"></span></p>
+<noscript><p class="small">If that is more than {{.OldAfterText}} ago, the server that keeps this page up to date may be down.</p></noscript>
+</section>
+{{if .Open}}
+<section>
+<h3>Active Incidents</h3>
+{{range .Open}}<article class="card edge-degraded">
+<div class="row"><h4>{{.Title}}</h4><span class="badge {{severity .Severity}}">{{.Severity}}</span></div>
+{{if .Description}}<p>{{.Description}}</p>{{end}}
+{{if .Updates}}<ul>{{range .Updates}}<li><span class="small">{{when .At}}</span> {{.Message}}</li>{{end}}</ul>{{end}}
+</article>
+{{end}}</section>
+{{end}}
+{{if .Maintenance}}
+<section>
+<h3>Scheduled Maintenance</h3>
+{{range .Maintenance}}<article class="card edge-planned">
+<h4>{{.Title}}</h4>
+{{if .Description}}<p>{{.Description}}</p>{{end}}
+<p class="small">{{when .Start}} — {{when .End}}</p>
+</article>
+{{end}}</section>
+{{end}}
+{{range .Groups}}
+<section class="services">
+<h3>{{.Name}}</h3>
+<ul class="card list">
+{{range .Services}}<li><span class="name {{.Status}}">{{.Name}}</span>{{bars .Days}}<span class="state"><span class="badge {{.Status}}">{{.Status}}</span><span class="small">{{if .Uptime}}{{percent .Uptime}} uptime{{else}}No data yet{{end}}</span></span></li>
+{{end}}</ul>
+</section>
+{{end}}
+{{if .Past}}
+<section>
+<h3>Past Incidents</h3>
+{{range .Past}}<article class="card">
+<div class="row"><h4>{{.Title}}</h4><span class="badge up">Resolved</span></div>
+<p class="small">{{when .StartedAt}}{{if .ResolvedAt}} — {{when .ResolvedAt}}{{end}}</p>
+</article>
+{{end}}</section>
+{{end}}
+<footer>
+<p>This page is kept apart from the server that watches these services, and renewed {{every .Every}}. It stays here when that server is down.</p>
+<p>Powered by <strong>UptimeHub</strong></p>
+</footer>
+</main>
+</div>
+<script>{{.Script}}</script>
+</body>
+</html>

@@ -61,6 +61,7 @@ should follow what you deploy.
 ## Features
 
 - **Public status page:** live status per service, 90-day uptime bars, open and past incidents, scheduled maintenance, with your own name, logo and color
+- **A copy that stays up when your server is down:** the status page in cloud storage or a folder, renewed every minute, that says how old it is ([how](docs/status-page-copy.md))
 - **Badges and a feed:** show the status in a README, and let people follow incidents in a feed reader
 - **Built-in checks:** the server checks websites, APIs and TCP ports itself, no agent needed
 - **Docker:** watches containers on its server by label, and lists the running ones that nobody is watching
@@ -87,6 +88,11 @@ should follow what you deploy.
 Give the status page your own name, logo and color:
 
 <img src="docs/images/status-page-branded.png" alt="The status page with the name, logo and color of a made-up shop" width="800">
+
+And keep a copy of it somewhere else, which people can still read when your server
+is down ([how](docs/status-page-copy.md)):
+
+<img src="docs/images/status-copy-old.png" alt="The copy 25 minutes after the server went down. It says that it is out of date, and since when" width="800">
 
 ## Quick start
 
@@ -336,6 +342,7 @@ lists all of them; the main ones:
 | `PUBLIC_URL` | empty | Where people open UptimeHub, such as `https://status.example.com`; alerts link to the service's page |
 | `ALERT_GROUPING` | `true` | One alert for services of an agent that fail together; `false` sends one for each |
 | `CERT_WARN_DAYS` | `14` | Days before a TLS certificate runs out to warn for the first time; `0` turns the warnings off |
+| `STATUS_COPY_TO`, `STATUS_COPY_*` | empty | [A copy of the status page](docs/status-page-copy.md) for when the server is down, such as `s3://my-status-page` |
 | `OIDC_ISSUER`, `OIDC_*` | empty | [Single sign-on](docs/single-sign-on.md) with a company login |
 | `PASSWORD_LOGIN` | `true` | `false` leaves single sign-on as the only way in |
 | `METRICS_TOKEN` | empty | When set, `/metrics` needs `Authorization: Bearer <token>` |
@@ -362,7 +369,6 @@ itself. The whole HTTP API is described in [docs/openapi.yaml](docs/openapi.yaml
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
 
-- [ ] A copy of the status page that stays up when the server doesn't
 - [ ] A tool to move from the data file to PostgreSQL
 
 ## Contributing

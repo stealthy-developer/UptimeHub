@@ -5,6 +5,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, Palette } from 'lucide-react';
 import CopyField from '@/components/CopyField';
 import Logo from '@/components/Logo';
+import StatusCopy from '@/components/StatusCopy';
 import { apiErrorMessage, deleteLogo, updateSite, uploadLogo } from '@/lib/api';
 import { badgeMarkdown, siteName, type Site } from '@/lib/site';
 import { useSite } from '@/lib/useSite';
@@ -112,6 +113,8 @@ export default function StatusPageSettings() {
                     </form>
                 )}
             </div>
+
+            <StatusCopy />
 
             <div className="glass-card p-6 space-y-4">
                 <h2 className="text-lg font-semibold text-white">Share it</h2>
