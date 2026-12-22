@@ -7,6 +7,7 @@ import (
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
+	"github.com/stealthy-developer/UptimeHub/master/internal/statuscopy"
 )
 
 // ─── Agent DTOs ─────────────────────────────────────────────────────
@@ -189,6 +190,13 @@ type APIKeyResponse struct {
 type SiteResponse struct {
 	models.Site
 	LogoURL string `json:"logo_url"` // empty without a logo
+	CopyURL string `json:"copy_url"` // of the copy that outlives this server; empty without one
+}
+
+// StatusCopyResponse tells how copying the status page goes
+type StatusCopyResponse struct {
+	Enabled bool `json:"enabled"`
+	*statuscopy.State
 }
 
 type UpdateSiteRequest struct {

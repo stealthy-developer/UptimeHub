@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 0.6.0
+  version: 0.7.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -554,6 +554,37 @@ paths:
               schema: { $ref: "#/components/schemas/Site" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/status-copy:
+    get:
+      tags: [site]
+      summary: How copying the status page goes
+      operationId: getStatusCopy
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The state of the copy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusCopy" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [site]
+      summary: Copy the status page right away (admin role)
+      operationId: copyStatusPage
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: How it went; `problem` is empty when it worked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusCopy" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: No copy is set up
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/admin/me:
     get:
       tags: [users]
@@ -1231,6 +1262,21 @@ components:
         homepage: { type: string }
         color: { type: string, example: "#2563eb" }
         logo_url: { type: string, description: Empty without a logo }
+        copy_url: { type: string, description: The copy of the status page that outlives this server; empty without one }
+    StatusCopy:
+      type: object
+      required: [enabled]
+      description: How copying the status page goes. Everything but `enabled` is only there when it is on.
+      properties:
+        enabled: { type: boolean }
+        target: { type: string, example: s3://my-status-page/index.html at s3.eu-central-1.amazonaws.com }
+        url: { type: string, description: Where people open the copy; empty when it isn't set }
+        interval_seconds: { type: integer }
+        copied_at: { type: [string, "null"], format: date-time, description: The last good copy }
+        bytes: { type: integer }
+        problem: { type: string, description: Why the last try failed; empty when it worked }
+        problem_since: { type: [string, "null"], format: date-time }
+        address_problem: { type: string, description: Why people can't read the copy at `url` }
     ServiceStatus:
       type: string
       enum: [up, down, degraded, unknown]

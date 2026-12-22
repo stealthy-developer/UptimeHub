@@ -21,6 +21,14 @@ services:
       JWT_SECRET: ${JWT_SECRET:?put JWT_SECRET in .env, see the top of this file}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@uptimehub.local}
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # A copy of the status page for when this server is down, see
+      # docs/status-page-copy.md. Off while STATUS_COPY_TO is empty.
+      STATUS_COPY_TO: ${STATUS_COPY_TO:-}
+      STATUS_COPY_ENDPOINT: ${STATUS_COPY_ENDPOINT:-}
+      STATUS_COPY_REGION: ${STATUS_COPY_REGION:-}
+      STATUS_COPY_ACCESS_KEY_ID: ${STATUS_COPY_ACCESS_KEY_ID:-}
+      STATUS_COPY_SECRET_ACCESS_KEY: ${STATUS_COPY_SECRET_ACCESS_KEY:-}
+      STATUS_COPY_URL: ${STATUS_COPY_URL:-}
       DB_HOST: postgres
       DB_PASSWORD: ${DB_PASSWORD:?put DB_PASSWORD in .env, see the top of this file}
     depends_on:

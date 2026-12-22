@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestValidate(t *testing.T) {
@@ -114,5 +115,22 @@ func TestValidateSSO(t *testing.T) {
 				t.Errorf("Validate() = %v, want an error: %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestStatusCopy(t *testing.T) {
+	t.Setenv("DB_DRIVER", "sqlite")
+	if cfg := Load(); cfg.StatusCopy.On() || cfg.Validate() != nil {
+		t.Errorf("without settings: %+v, %v", cfg.StatusCopy, cfg.Validate())
+	}
+	t.Setenv("STATUS_COPY_TO", " s3://status ")
+	if err := Load().Validate(); err == nil {
+		t.Error("a bucket without keys is fine")
+	}
+	t.Setenv("STATUS_COPY_ACCESS_KEY_ID", "key")
+	t.Setenv("STATUS_COPY_SECRET_ACCESS_KEY", "secret")
+	cfg := Load()
+	if err := cfg.Validate(); err != nil || cfg.StatusCopy.To != "s3://status" || cfg.StatusCopy.Interval != time.Minute {
+		t.Errorf("complete: %v, %+v", err, cfg.StatusCopy)
 	}
 }

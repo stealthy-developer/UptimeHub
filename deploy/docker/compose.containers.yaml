@@ -26,6 +26,14 @@ services:
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@uptimehub.local}
       PUBLIC_URL: ${PUBLIC_URL:-}
       DOCKER_HOST: tcp://docker-reader:2375
+      # A copy of the status page for when this server is down, see
+      # docs/status-page-copy.md. Off while STATUS_COPY_TO is empty.
+      STATUS_COPY_TO: ${STATUS_COPY_TO:-}
+      STATUS_COPY_ENDPOINT: ${STATUS_COPY_ENDPOINT:-}
+      STATUS_COPY_REGION: ${STATUS_COPY_REGION:-}
+      STATUS_COPY_ACCESS_KEY_ID: ${STATUS_COPY_ACCESS_KEY_ID:-}
+      STATUS_COPY_SECRET_ACCESS_KEY: ${STATUS_COPY_SECRET_ACCESS_KEY:-}
+      STATUS_COPY_URL: ${STATUS_COPY_URL:-}
     volumes:
       # `docker compose down` keeps the data, `down -v` deletes it
       - data:/data

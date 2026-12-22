@@ -16,7 +16,7 @@ To monitor more clusters, install the separate `uptimehub-agent` chart in each o
 From the published chart (each release is pushed to GitHub Container Registry):
 
 ```bash
-helm install uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version 0.6.0 \
+helm install uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version 0.7.0 \
   -n uptimehub --create-namespace \
   --set ingress.enabled=true --set ingress.host=status.example.com
 ```
@@ -46,7 +46,7 @@ helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
 
 | Value | Default | Notes |
 |-------|---------|-------|
-| `imageTag` | `""` (the chart's appVersion) | Tag for both images, such as `0.6.0`; `latest` follows `main` |
+| `imageTag` | `""` (the chart's appVersion) | Tag for both images, such as `0.7.0`; `latest` follows `main` |
 | `master.existingSecret` | `""` | Secret with `JWT_SECRET` and optionally `ADMIN_PASSWORD` |
 | `master.env` | `production` | `development` relaxes the JWT secret check |
 | `sqlite.enabled` | `false` | Keep the data in one file on a volume, without PostgreSQL; for new, small installs |
@@ -63,6 +63,7 @@ helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
 | `master.oidc.issuer` | `""` | [Single sign-on](https://github.com/stealthy-developer/UptimeHub/blob/main/docs/single-sign-on.md) with a company login |
 | `master.passwordLogin` | `true` | `false` leaves single sign-on as the only way in |
 | `master.publicUrl` | the Ingress host | Alerts link to the service's page there |
+| `master.statusCopy.to` | `""` | [A copy of the status page](https://github.com/stealthy-developer/UptimeHub/blob/main/docs/status-page-copy.md) in a bucket, such as `s3://my-status-page`, for when the cluster is down |
 | `metrics.serviceMonitor.enabled` | `false` | Lets the Prometheus Operator scrape UptimeHub |
 | `metrics.prometheusRule.enabled` | `false` | Alert rules for the Prometheus Operator |
 | `metrics.grafanaDashboard.enabled` | `false` | Dashboard for Grafana's sidecar |

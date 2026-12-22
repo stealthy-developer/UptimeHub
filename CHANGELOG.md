@@ -7,6 +7,36 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
+A status page that outlives your server. UptimeHub can keep a copy of it somewhere
+else, for the moment people need it most.
+
+### Upgrade notes
+
+- Nothing changes until you set up the copy, and nothing has to be done. The
+  database stays as it is, and going back to 0.6.0 works.
+- Agents don't change. Those of older versions keep working.
+- `/api/status` and `/api/maintenance` now answer with an error (500) when the
+  database can't be read. Until now they said that there are no services and no
+  maintenance.
+
+### Added
+
+- **A copy of the status page** in the cloud storage of any provider that speaks the S3
+  protocol, or in a folder. It is one small page with everything in it, renewed
+  every minute. It shows what the public status page shows and nothing else, and it says
+  so itself when it is out of date ([how](docs/status-page-copy.md)).
+- **Admin → Status page** shows how copying goes, looks whether people can really
+  open the copy, and has a button to copy right away.
+- An alert when copying has failed for 15 minutes, a metric
+  (`uptimehub_status_copy_timestamp_seconds`) and an alert rule for Prometheus.
+
+### Changed
+
+- The status page reads the history of all services at once, not one after the other,
+  so it answers faster when there are many.
+
 ## [0.6.0] - 2026-12-22
 
 For teams. Sign in with the company login, let pipelines use the API, set services
@@ -343,7 +373,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.3.0...v0.4.0

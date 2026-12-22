@@ -69,6 +69,8 @@ export const updateSite = (data: Record<string, unknown>) => adminApi.put('/api/
 export const uploadLogo = (logo: File) =>
     adminApi.put('/api/admin/site/logo', logo, { headers: { 'Content-Type': logo.type || 'application/octet-stream' } });
 export const deleteLogo = () => adminApi.delete('/api/admin/site/logo');
+export const getStatusCopy = () => adminApi.get('/api/admin/status-copy');
+export const copyStatusNow = () => adminApi.post('/api/admin/status-copy');
 
 // Admin — Services
 export const getAdminServices = () => adminApi.get('/api/admin/services');

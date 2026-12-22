@@ -159,6 +159,29 @@ spec:
             - name: PASSWORD_LOGIN
               value: "false"
             {{- end }}
+            {{- with .Values.master.statusCopy }}
+            {{- if .to }}
+            - name: STATUS_COPY_TO
+              value: {{ .to | quote }}
+            {{- if .accessKeyId }}
+            - name: STATUS_COPY_ACCESS_KEY_ID
+              value: {{ .accessKeyId | quote }}
+            {{- end }}
+            {{- range $name := ternary (list "STATUS_COPY_SECRET_ACCESS_KEY") (list "STATUS_COPY_ACCESS_KEY_ID" "STATUS_COPY_SECRET_ACCESS_KEY") (not (empty .accessKeyId)) }}
+            - name: {{ $name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "uptimehub.master.secretName" $ }}
+                  key: {{ $name }}
+            {{- end }}
+            {{- range $name, $value := dict "STATUS_COPY_ENDPOINT" .endpoint "STATUS_COPY_REGION" .region "STATUS_COPY_URL" .url "STATUS_COPY_INTERVAL" .interval }}
+            {{- if $value }}
+            - name: {{ $name }}
+              value: {{ $value | toString | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.master.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

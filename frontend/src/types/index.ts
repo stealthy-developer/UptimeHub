@@ -220,3 +220,16 @@ export interface DrillResponse {
     noticed_from: number; // seconds until a real outage is noticed, at best
     noticed_to: number; // and at worst
 }
+
+// How copying the status page goes; the rest is only there when it is on
+export interface StatusCopyState {
+    enabled: boolean;
+    target: string;
+    url: string;
+    interval_seconds: number;
+    copied_at: string | null;
+    bytes: number;
+    problem: string;
+    problem_since: string | null;
+    address_problem: string;
+}

@@ -22,3 +22,15 @@ func TestAgentStatusAlert(t *testing.T) {
 		t.Errorf("online alert = %+v, want a resolved alert", up)
 	}
 }
+
+func TestStatusCopyAlert(t *testing.T) {
+	now := time.Now()
+	bad := statusCopyAlert("the storage service answered 403", now.Add(-20*time.Minute), now)
+	if bad.Status != "investigating" || !strings.Contains(bad.Description, "20m: the storage service answered 403") || bad.Link == "" {
+		t.Errorf("alert = %+v", bad)
+	}
+	good := statusCopyAlert("", now.Add(-time.Hour), now)
+	if good.Status != "resolved" || good.ResolvedAt == nil || headline(good) != good.Title {
+		t.Errorf("alert when it works again = %+v", good)
+	}
+}

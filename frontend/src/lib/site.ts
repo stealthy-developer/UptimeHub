@@ -6,6 +6,7 @@ export interface Site {
     homepage: string;
     color: string; // such as #2563eb; empty: UptimeHub's own
     logo_url: string; // empty: UptimeHub's own
+    copy_url: string; // of the copy that outlives the server; empty without one
 }
 
 export const siteName = (site?: Pick<Site, 'title'>) => site?.title || 'UptimeHub';

@@ -42,7 +42,7 @@ jobs:
             --set metrics.grafanaDashboard.enabled=true > /tmp/monitoring.yaml
           grep -A1 'name: METRICS_SERVICES' /tmp/monitoring.yaml | grep -q '"true"'
           # The files arrive whole and valid
-          yq -e 'select(.kind == "PrometheusRule") | .spec.groups[0].rules | length == 5' /tmp/monitoring.yaml
+          yq -e 'select(.kind == "PrometheusRule") | .spec.groups[0].rules | length == 6' /tmp/monitoring.yaml
           yq -e 'select(.kind == "ConfigMap") | .data["uptimehub.json"] | from_json | .uid == "uptimehub"' /tmp/monitoring.yaml
       - name: Private service names stay out of /metrics by default
         run: |
@@ -81,6 +81,19 @@ jobs:
           test -z "$(env OIDC_VIEWER_GROUPS)"
           if grep -q very-secret /tmp/sso.yaml; then echo "::error::the client secret is readable outside the Secret"; exit 1; fi
           if helm template t deploy/helm/uptimehub | grep -q OIDC_; then echo "::error::single sign-on is on by default"; exit 1; fi
+      - name: A copy of the status page
+        run: |
+          copy="--set master.statusCopy.to=s3://status --set master.statusCopy.endpoint=https://storage.example.com --set master.statusCopy.accessKeyId=key --set master.statusCopy.secretAccessKey=very-secret"
+          helm template t deploy/helm/uptimehub $copy > /tmp/copy.yaml
+          env() { yq "select(.kind == \"Deployment\") | .spec.template.spec.containers[0].env[] | select(.name == \"$1\") | $2" "$3"; }
+          test "$(env STATUS_COPY_TO .value /tmp/copy.yaml)" = s3://status
+          test "$(env STATUS_COPY_INTERVAL .value /tmp/copy.yaml)" = 60
+          test "$(env STATUS_COPY_SECRET_ACCESS_KEY .valueFrom.secretKeyRef.name /tmp/copy.yaml)" = t-uptimehub
+          if grep -q very-secret /tmp/copy.yaml; then echo "::error::the key is readable outside the Secret"; exit 1; fi
+          # Both keys from a Secret that is there already
+          helm template t deploy/helm/uptimehub --set master.statusCopy.to=s3://status --set master.existingSecret=mine > /tmp/copy2.yaml
+          test "$(env STATUS_COPY_ACCESS_KEY_ID .valueFrom.secretKeyRef.name /tmp/copy2.yaml)" = mine
+          if helm template t deploy/helm/uptimehub | grep -q STATUS_COPY_; then echo "::error::the copy is on by default"; exit 1; fi
       - name: Upgrade from 0.1.1 with --reuse-values
         # Helm then renders with the old values, which lack newer keys and
         # still ask for the separate frontend

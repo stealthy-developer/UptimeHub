@@ -10,7 +10,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
-	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
 type atomFeed struct {
@@ -50,13 +49,13 @@ type atomText struct {
 // readers and for chat apps that can follow a feed. It has what the status
 // page shows and nothing else.
 func (h *PublicHandler) Feed(c *gin.Context) {
-	incidents, err := h.publicIncidents()
+	incidents, err := publicIncidents(h.db)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load incidents"})
 		return
 	}
-	var windows []models.MaintenanceWindow
-	if err := h.db.Where("scheduled_end > ?", time.Now()).Order("scheduled_start ASC").Find(&windows).Error; err != nil {
+	windows, err := publicMaintenance(h.db)
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load maintenance"})
 		return
 	}

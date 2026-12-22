@@ -71,6 +71,20 @@ master:
     trustEmail: false   # believe email addresses the provider doesn't call verified
   passwordLogin: true   # false leaves single sign-on as the only way in
 
+  # A copy of the status page in a bucket, for when the cluster or this server is
+  # down: any storage service that speaks the S3 protocol. See
+  # docs/status-page-copy.md in the repository.
+  statusCopy:
+    to: ""              # such as s3://my-status-page; empty = off
+    endpoint: ""        # the storage service; empty = Amazon S3
+    region: ""          # empty = us-east-1, which Cloudflare R2 takes too
+    # Set them here, or as the keys STATUS_COPY_ACCESS_KEY_ID and
+    # STATUS_COPY_SECRET_ACCESS_KEY in master.existingSecret
+    accessKeyId: ""
+    secretAccessKey: ""
+    url: ""             # where people open the copy; the status page links to it
+    interval: 60        # seconds between two copies
+
   extraEnv: []
   resources:
     requests: { cpu: 50m, memory: 64Mi }

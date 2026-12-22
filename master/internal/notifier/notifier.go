@@ -101,6 +101,32 @@ func agentStatusAlert(agentName string, online bool, services int64, silence tim
 	}
 }
 
+// NotifyStatusCopy tells people that the status page can't be copied any more,
+// and with an empty problem that it can again. They would otherwise find out
+// when the server is down and the copy is old.
+func (s *Service) NotifyStatusCopy(problem string, since time.Time) {
+	s.NotifyOnce(statusCopyAlert(problem, since, time.Now()))
+}
+
+func statusCopyAlert(problem string, since, now time.Time) *models.Incident {
+	alert := &models.Incident{
+		ID:          uuid.New(),
+		Title:       "The copy of the status page is out of date",
+		Description: "Copying it has failed for " + HumanDuration(now.Sub(since)) + ": " + problem + "\nPeople who open the copy read that it is old. Your services are watched as usual.",
+		Status:      "investigating",
+		Severity:    "minor",
+		StartedAt:   since,
+		Link:        "/admin/settings/status-page",
+	}
+	if problem == "" {
+		alert.Title = "The copy of the status page is up to date again"
+		alert.Description = "Copying it works again after " + HumanDuration(now.Sub(since)) + "."
+		alert.Status = "resolved"
+		alert.ResolvedAt = &now
+	}
+	return alert
+}
+
 func (s *Service) enabledChannels() []models.NotificationChannel {
 	var channels []models.NotificationChannel
 	if err := s.db.Where("enabled = ?", true).Find(&channels).Error; err != nil {

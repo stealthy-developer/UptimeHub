@@ -11,7 +11,7 @@ image=ghcr.io/stealthy-developer/uptimehub-master:one-container
 export UPTIMEHUB_VERSION=one-container UPTIMEHUB_PORT=18083
 compose() { docker compose -p uh-watch -f deploy/docker/compose.containers.yaml "$@"; }
 cleanup() {
-  docker rm -f uh-one uh-one-login uh-one-blog uh-one-db uh-one-inbox > /dev/null 2>&1 || true
+  docker rm -f uh-one uh-one-login uh-one-storage uh-one-blog uh-one-db uh-one-inbox > /dev/null 2>&1 || true
   docker volume rm uh-one-data > /dev/null 2>&1 || true
   compose down -v > /dev/null 2>&1 || true
 }
@@ -86,6 +86,52 @@ docker run -d --name uh-one -v uh-one-data:/data -e SQLITE_PATH=/data/backup.db 
 wait_for "$base" || fail "the backup does not start"
 [ "$(api "$base/api/admin/services" | jq -r '.[].name')" = Itself ] || fail "the backup is not complete"
 docker rm -f uh-one > /dev/null
+
+echo "── A copy of the status page that outlives the server"
+# SeaweedFS stands in for the storage service: it checks signatures like the others
+storage=http://localhost:18086 base=http://localhost:18084
+storage_for() { # what people without a key may do
+  echo '{"identities": [{"name": "uptimehub", "credentials": [{"accessKey": "uptimehub", "secretKey": "a-long-secret"}], "actions": ["Admin", "Read", "Write", "List"]}, {"name": "anonymous", "actions": ['"$1"']}]}' > /tmp/uh-storage.json
+}
+storage_for ''
+chmod a+r /tmp/uh-storage.json
+docker run -d --name uh-one-storage -p 18086:8333 -v /tmp/uh-storage.json:/etc/uh-storage.json:ro chrislusf/seaweedfs:4.58 \
+  server -dir=/data -s3 -s3.config=/etc/uh-storage.json > /dev/null
+new_bucket() { curl -fsS -o /dev/null -X PUT --aws-sigv4 aws:amz:us-east-1:s3 --user uptimehub:a-long-secret "$storage/status"; }
+for i in $(seq 1 60); do new_bucket 2> /dev/null && break; [ "$i" -lt 60 ] || fail "the storage service did not start" uh-one-storage; sleep 1; done
+with_copy() { # secret key
+  docker run -d --name uh-one --network host -v uh-one-data:/data -e SQLITE_PATH=/data/copy.db -e APP_PORT=18084 -e ADMIN_PASSWORD=correct-horse-1 \
+    -e STATUS_COPY_TO=s3://status -e STATUS_COPY_ENDPOINT=$storage -e STATUS_COPY_ACCESS_KEY_ID=uptimehub -e STATUS_COPY_SECRET_ACCESS_KEY="$1" \
+    -e STATUS_COPY_URL=$storage/status/index.html -e STATUS_COPY_INTERVAL=10 "$image" > /dev/null
+  wait_for "$base" || fail "it did not become ready with a copy"
+  token=$(sign_in "$base" correct-horse-1)
+}
+copy_state() { api "$base/api/admin/status-copy" -X POST | jq -c .; }
+with_copy a-long-secret
+builtin_agent || fail "there is no built-in agent"
+for service in Shop:true Payroll:false; do
+  api "$base/api/admin/services" -o /dev/null -d "{\"name\":\"${service%:*}\",\"type\":\"http\",\"url\":\"http://localhost:18084/livez\",\"agent_id\":\"$agent\",\"check_interval\":5,\"is_public\":${service#*:}}"
+  service_is "${service%:*}" up || fail "${service%:*} did not come up"
+done
+state=$(copy_state)
+echo "$state"
+jq -e '.problem == "" and .bytes > 1000 and (.address_problem | contains("open to everybody"))' <<< "$state" > /dev/null || fail "it doesn't notice that nobody can read the copy"
+storage_for '"Read:status"'
+docker restart uh-one-storage > /dev/null
+for i in $(seq 1 60); do curl -fsS -o /dev/null "$storage/status/index.html" 2> /dev/null && break; sleep 1; done
+state=$(copy_state)
+jq -e '.problem == "" and .address_problem == ""' <<< "$state" > /dev/null || fail "the copy is wrong: $state"
+[ "$(curl -fsS "$base/api/site" | jq -r .copy_url)" = "$storage/status/index.html" ] || fail "the status page doesn't link to the copy"
+docker rm -f uh-one > /dev/null
+page=$(curl -fsS -D /tmp/copy-headers "$storage/status/index.html") || fail "the copy is gone with the server" uh-one-storage
+grep -qi '^content-type: text/html' /tmp/copy-headers || fail "browsers would download the copy" uh-one-storage
+grep -qi '^cache-control: public, max-age=30' /tmp/copy-headers || fail "caches may keep the copy for long" uh-one-storage
+grep -q "All Systems Operational" <<< "$page" && grep -q ">Shop<" <<< "$page" || fail "the copy doesn't show the public service" uh-one-storage
+if grep -q "Payroll\|localhost" <<< "$page"; then fail "the copy tells too much" uh-one-storage; fi
+echo "the copy has $(wc -c <<< "$page") bytes"
+with_copy not-the-secret
+copy_state | jq -e '.problem | contains("Check the secret access key")' > /dev/null || fail "a wrong key isn't explained"
+docker rm -f uh-one uh-one-storage > /dev/null
 
 echo "── Single sign-on with a real provider (Dex)"
 # Both on the host's network, so that they and curl use the same addresses

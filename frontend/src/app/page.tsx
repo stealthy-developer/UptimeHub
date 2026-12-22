@@ -236,6 +236,11 @@ export default function StatusPage() {
                             <Rss className="w-4 h-4" /> Follow incidents by feed
                         </a>
                     </p>
+                    {site?.copy_url && (
+                        <p className="mb-3 text-sm text-slate-400">
+                            If this page doesn’t open one day, <a href={site.copy_url} className="underline hover:text-white">this copy of it</a> still does.
+                        </p>
+                    )}
                     <p className="text-sm text-slate-500">
                         Powered by <span className="text-brand-400 font-semibold">UptimeHub</span>
                     </p>

@@ -24,6 +24,7 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 	"github.com/stealthy-developer/UptimeHub/master/internal/sso"
+	"github.com/stealthy-developer/UptimeHub/master/internal/statuscopy"
 	"github.com/stealthy-developer/UptimeHub/master/internal/web"
 )
 
@@ -102,7 +103,7 @@ func main() {
 	agentHandler := handlers.NewAgentHandler(db, monitorSvc, agentHealthSvc)
 	adminHandler := handlers.NewAdminHandler(db, cfg.JWTSecret)
 	publicHandler := handlers.NewPublicHandler(db, cfg.PublicURL)
-	siteHandler := handlers.NewSiteHandler(db)
+	siteHandler := handlers.NewSiteHandler(db, cfg.StatusCopy.URL)
 	ssoHandler := newSSOHandler(db, cfg)
 	if cfg.NoPasswords {
 		adminHandler.TurnPasswordsOff()
@@ -115,6 +116,18 @@ func main() {
 	if cfg.MetricsServices {
 		handlers.RegisterServiceMetrics(registry, db)
 	}
+
+	// A copy of the status page, for when this server is down
+	var statusCopier *statuscopy.Copier
+	if cfg.StatusCopy.On() {
+		if statusCopier, err = statuscopy.New(cfg.StatusCopy, handlers.StatusPage(db), notifierSvc.NotifyStatusCopy); err != nil {
+			log.Fatalf("❌ Invalid configuration: %v", err)
+		}
+		statusCopier.Start(ctx)
+		handlers.RegisterStatusCopyMetrics(registry, statusCopier)
+	}
+	statusCopyHandler := handlers.NewStatusCopyHandler(statusCopier)
+
 	healthHandler := handlers.NewHealthHandler(db, registry, cfg.MetricsToken)
 
 	// Setup router: request IDs, structured access logs, panic recovery
@@ -194,6 +207,8 @@ func main() {
 		admin.PUT("/site", siteHandler.Update)
 		admin.PUT("/site/logo", siteHandler.SetLogo)
 		admin.DELETE("/site/logo", siteHandler.DeleteLogo)
+		admin.GET("/status-copy", statusCopyHandler.Get)
+		admin.POST("/status-copy", statusCopyHandler.Now)
 
 		// Agents
 		admin.GET("/agents", adminHandler.ListAgents)
