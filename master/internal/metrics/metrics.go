@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -15,8 +16,9 @@ import (
 // Registry holds metric families and writes them in the Prometheus text
 // format (version 0.0.4).
 type Registry struct {
-	mu       sync.Mutex
-	families []family
+	mu         sync.Mutex
+	families   []family
+	collectors []func() []Gauge
 }
 
 type family interface {
@@ -37,7 +39,13 @@ func (r *Registry) register(f family) {
 func (r *Registry) Render(w io.Writer) {
 	r.mu.Lock()
 	fams := append([]family(nil), r.families...)
+	collectors := append([]func() []Gauge(nil), r.collectors...)
 	r.mu.Unlock()
+	for _, collect := range collectors {
+		for _, g := range collect() {
+			fams = append(fams, g)
+		}
+	}
 	sort.Slice(fams, func(i, j int) bool { return fams[i].name() < fams[j].name() })
 	for _, f := range fams {
 		f.write(w)
@@ -180,14 +188,35 @@ func (r *Registry) NewGaugeFunc(name, help string, collect func() []Sample, labe
 func (g *gaugeFunc) name() string { return g.n }
 
 func (g *gaugeFunc) write(w io.Writer) {
-	samples := g.collect()
-	if samples == nil {
+	Gauge{Name: g.n, Help: g.help, Labels: g.labels, Samples: g.collect()}.write(w)
+}
+
+// Gauge is a gauge with the samples it has right now. No samples (nil)
+// leaves the metric out.
+type Gauge struct {
+	Name, Help string
+	Labels     []string
+	Samples    []Sample
+}
+
+// NewCollector registers a function that returns several gauges at once, for
+// figures that come from the same query. It runs on every scrape.
+func (r *Registry) NewCollector(collect func() []Gauge) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.collectors = append(r.collectors, collect)
+}
+
+func (g Gauge) name() string { return g.Name }
+
+func (g Gauge) write(w io.Writer) {
+	if g.Samples == nil {
 		return
 	}
-	fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s gauge\n", g.n, escapeHelp(g.help), g.n)
-	lines := make([]string, 0, len(samples))
-	for _, s := range samples {
-		lines = append(lines, fmt.Sprintf("%s%s %s\n", g.n, labelKey(g.labels, s.LabelValues), formatFloat(s.Value)))
+	fmt.Fprintf(w, "# HELP %s %s\n# TYPE %s gauge\n", g.Name, escapeHelp(g.Help), g.Name)
+	lines := make([]string, 0, len(g.Samples))
+	for _, s := range g.Samples {
+		lines = append(lines, fmt.Sprintf("%s%s %s\n", g.Name, labelKey(g.Labels, s.LabelValues), formatFloat(s.Value)))
 	}
 	sort.Strings(lines)
 	for _, l := range lines {
@@ -247,7 +276,7 @@ func formatFloat(v float64) string {
 	case math.IsNaN(v):
 		return "NaN"
 	}
-	return fmt.Sprintf("%g", v)
+	return strconv.FormatFloat(v, 'g', -1, 64)
 }
 
 func sortedKeys(m map[string]float64) []string {

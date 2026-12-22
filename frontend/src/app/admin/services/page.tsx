@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getAdminServices, getAdminAgents, createService, updateService, deleteService, apiErrorMessage } from '@/lib/api';
 import type { Service, Agent } from '@/types';
 import { useState } from 'react';
+import Link from 'next/link';
 import { Server, Plus, Trash2, Pencil, Eye, EyeOff, X } from 'lucide-react';
 
 export default function ServicesPage() {
@@ -244,7 +245,9 @@ export default function ServicesPage() {
                                     <td className="py-4 px-6">
                                         <div className="flex items-center gap-3">
                                             <span className={`status-dot-${svc.status}`} />
-                                            <span className="font-medium text-white">{svc.name}</span>
+                                            <Link href={`/admin/services/${svc.id}`} className="font-medium text-white hover:text-brand-300 hover:underline underline-offset-4">
+                                                {svc.name}
+                                            </Link>
                                             {svc.source === 'discovered' && (
                                                 <span className="text-[10px] uppercase tracking-wide text-slate-500 border border-slate-700 rounded px-1.5 py-0.5">discovered</span>
                                             )}

@@ -56,6 +56,32 @@ app.kubernetes.io/component: {{ .component }}
 {{- .Values.master.existingSecret | default (include "uptimehub.fullname" .) }}
 {{- end }}
 
+{{/* Address people open, for links in alerts; empty when unknown */}}
+{{- define "uptimehub.publicUrl" -}}
+{{- if .Values.master.publicUrl }}
+{{- .Values.master.publicUrl }}
+{{- else if .Values.ingress.enabled }}
+{{- printf "%s://%s" (ternary "https" "http" (not (empty .Values.ingress.tls))) .Values.ingress.host }}
+{{- end }}
+{{- end }}
+
+{{/*
+METRICS_SERVICES for the master: "true" or "false" when metrics.perService
+says so, "true" when Prometheus or Grafana is set up here, else empty (the
+master then decides by METRICS_TOKEN)
+*/}}
+{{- define "uptimehub.metrics.perService" -}}
+{{- /* Parentheses: upgrades with --reuse-values from 0.1 lack the newer keys */}}
+{{- $m := .Values.metrics }}
+{{- if kindIs "bool" $m.perService }}
+{{- toString $m.perService }}
+{{- else if $m.perService }}
+{{- $m.perService }}
+{{- else if or ($m.serviceMonitor).enabled ($m.prometheusRule).enabled ($m.grafanaDashboard).enabled }}
+{{- "true" }}
+{{- end }}
+{{- end }}
+
 {{/* Database connection */}}
 {{- define "uptimehub.db.host" -}}
 {{- if .Values.postgresql.enabled }}

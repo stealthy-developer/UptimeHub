@@ -40,6 +40,14 @@ type Config struct {
 	LogLevel string
 	// MetricsToken, when set, is required as a bearer token on /metrics
 	MetricsToken string
+	// MetricsServices adds figures for every service and agent, with their
+	// names, to /metrics. Off unless asked for or protected by MetricsToken,
+	// because the names of private services would be readable there.
+	MetricsServices bool
+
+	// PublicURL is where people open UptimeHub, such as
+	// https://status.example.com. Alerts link to it; empty sends no links.
+	PublicURL string
 }
 
 // Load reads configuration from environment variables
@@ -63,7 +71,9 @@ func Load() *Config {
 		TrustedProxies:     splitList(getEnv("TRUSTED_PROXIES", "")),
 		LogLevel:           getEnv("LOG_LEVEL", "info"),
 		MetricsToken:       getEnv("METRICS_TOKEN", ""),
+		PublicURL:          strings.TrimRight(strings.TrimSpace(getEnv("PUBLIC_URL", "")), "/"),
 	}
+	cfg.MetricsServices = getEnvBool("METRICS_SERVICES", cfg.MetricsToken != "")
 	defaultFormat := "json"
 	if cfg.IsDevelopment() {
 		defaultFormat = "text"
@@ -123,6 +133,14 @@ func getEnvInt(key string, fallback int) int {
 		if i, err := strconv.Atoi(value); err == nil {
 			return i
 		}
+	}
+	return fallback
+}
+
+// getEnvBool reads true/false (or 1/0); anything else gives the fallback
+func getEnvBool(key string, fallback bool) bool {
+	if b, err := strconv.ParseBool(strings.TrimSpace(os.Getenv(key))); err == nil {
+		return b
 	}
 	return fallback
 }

@@ -1,0 +1,67 @@
+package notifier
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+)
+
+// alertDetails returns what an alert says beyond the incident's description:
+// why the service is down, how long it was down, and where to look
+func (s *Service) alertDetails(incident *models.Incident) []string {
+	var lines []string
+	if incident.Cause != "" && incident.Status != "resolved" {
+		lines = append(lines, "Reason: "+incident.Cause)
+	}
+	if incident.Status == "resolved" && incident.ResolvedAt != nil && incident.Service != nil {
+		if d := incident.ResolvedAt.Sub(incident.StartedAt); d > 0 {
+			lines = append(lines, "Was down for: "+humanDuration(d))
+			if incident.Cause != "" {
+				lines = append(lines, "Reason it was down: "+incident.Cause)
+			}
+		}
+	}
+	if link := s.serviceLink(incident); link != "" {
+		lines = append(lines, "Details: "+link)
+	}
+	return lines
+}
+
+// alertText is the incident's description followed by its details
+func (s *Service) alertText(incident *models.Incident) string {
+	lines := s.alertDetails(incident)
+	if incident.Description != "" {
+		lines = append([]string{incident.Description}, lines...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// serviceLink returns the address of the service's page in the admin UI, or
+// "" when PUBLIC_URL isn't set or the alert isn't about one service
+func (s *Service) serviceLink(incident *models.Incident) string {
+	if s.publicURL == "" || incident.Service == nil || incident.Service.ID == uuid.Nil {
+		return ""
+	}
+	return s.publicURL + "/admin/services/" + incident.Service.ID.String()
+}
+
+// humanDuration writes a duration without needless parts: 45s, 12m, 2h, 3h5m
+func humanDuration(d time.Duration) string {
+	if d < time.Minute {
+		return d.Round(time.Second).String()
+	}
+	d = d.Round(time.Minute)
+	hours, minutes := int(d.Hours()), int(d.Minutes())%60
+	switch {
+	case hours == 0:
+		return fmt.Sprintf("%dm", minutes)
+	case minutes == 0:
+		return fmt.Sprintf("%dh", hours)
+	default:
+		return fmt.Sprintf("%dh%dm", hours, minutes)
+	}
+}

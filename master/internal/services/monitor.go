@@ -190,6 +190,7 @@ func (s *MonitorService) createAutoIncident(service *models.Service) {
 		Description: AutoIncidentDescription(service.Name),
 		Status:      "investigating",
 		Severity:    "major",
+		Cause:       s.lastFailureReason(service.ID),
 		StartedAt:   time.Now(),
 		IsManual:    false,
 	}
@@ -210,7 +211,7 @@ func (s *MonitorService) createAutoIncident(service *models.Service) {
 	}
 	s.db.Create(&update)
 
-	log.Printf("🔴 Auto-incident created for service %s: %s", service.Name, incident.ID)
+	log.Printf("🔴 Auto-incident created for service %s: %s (%s)", service.Name, incident.ID, incident.Cause)
 
 	// Trigger Alert
 	go s.notifier.Notify(&incident)
@@ -238,6 +239,8 @@ func (s *MonitorService) resolveAutoIncidents(service *models.Service) {
 
 		// Load service details for notification context
 		incident.Service = service
+		incident.Status = "resolved"
+		incident.ResolvedAt = &now
 
 		update := models.IncidentUpdate{
 			IncidentID: incident.ID,

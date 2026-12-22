@@ -7,6 +7,39 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-22
+
+UptimeHub now says why a service is down, and works with Prometheus and
+Grafana.
+
+### Upgrade notes
+
+- One small database change runs by itself at startup.
+- Nothing new is switched on for you: `/metrics` only lists services by name
+  once you ask for it, or if you already set `METRICS_TOKEN`.
+- Webhook alerts have two new fields, `cause` and `url`, and Slack and email
+  alerts have extra lines at the end. Existing fields are unchanged.
+
+### Added
+
+- **Why it's down.** Alerts and incidents give the reason, such as "Connection
+  refused", "HTTP 503 Service Unavailable" or "TLS certificate expired". The
+  public status page doesn't show it.
+- **A page for every service** in the admin, with the full error, uptime for 24
+  hours to 90 days, a response time chart, the latest failed checks and past
+  incidents. Click a service's name to open it.
+- **Links in alerts** to that page, and how long the service was down once it
+  recovers. Set `PUBLIC_URL`; the Helm chart uses your Ingress host.
+- **Prometheus metrics for every service and agent**: status, response time,
+  uptime and maintenance. See
+  [docs/prometheus-grafana.md](docs/prometheus-grafana.md).
+- **A Grafana dashboard and alert rules** in the Helm chart
+  (`metrics.grafanaDashboard`, `metrics.prometheusRule`). With the rules,
+  Alertmanager can pass alerts on to PagerDuty, Microsoft Teams, Telegram and
+  others.
+- `make demo-grafana` runs the demo with Prometheus and Grafana.
+- API: `GET /api/admin/services/{id}`.
+
 ## [0.1.1] - 2026-12-22
 
 Fixes only. If you run 0.1.0, please read the upgrade notes.
@@ -93,6 +126,7 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/stealthy-developer/UptimeHub/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/stealthy-developer/UptimeHub/releases/tag/v0.1.0

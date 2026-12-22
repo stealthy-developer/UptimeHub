@@ -92,6 +92,7 @@ type Incident struct {
 	Description string           `gorm:"type:text" json:"description"`
 	Status      string           `gorm:"size:20;default:'investigating'" json:"status"` // investigating, identified, monitoring, resolved
 	Severity    string           `gorm:"size:20;default:'minor'" json:"severity"`       // minor, major, critical
+	Cause       string           `gorm:"size:255;not null;default:''" json:"cause"`     // why the check failed, for admins and alerts only
 	StartedAt   time.Time        `gorm:"default:now()" json:"started_at"`
 	ResolvedAt  *time.Time       `json:"resolved_at"`
 	IsManual    bool             `gorm:"default:false" json:"is_manual"`

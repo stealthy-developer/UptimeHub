@@ -22,6 +22,7 @@ export interface Incident {
     description: string;
     status: 'investigating' | 'identified' | 'monitoring' | 'resolved';
     severity: 'minor' | 'major' | 'critical';
+    cause?: string; // why the service was seen as down; admin API only
     started_at: string;
     resolved_at: string | null;
     is_manual: boolean;
@@ -117,4 +118,34 @@ export interface NotificationChannel {
     enabled: boolean;
     created_at: string;
     updated_at: string;
+}
+
+// ─── One service in the admin UI ────────────────────────────────────
+
+export interface CheckDetail {
+    checked_at: string;
+    is_up: boolean;
+    status_code: number;
+    response_time_ms: number;
+    reason: string; // short, such as "Connection refused"
+    error: string; // as the agent reported it
+}
+
+export interface CheckPoint {
+    start: string;
+    avg_ms: number | null; // null when every check failed
+    max_ms: number | null;
+    checks: number;
+    failures: number;
+}
+
+export interface ServiceDetail {
+    service: Service;
+    last_check: CheckDetail | null;
+    failures: CheckDetail[]; // of the last 7 days, newest first
+    uptime: { day: number | null; week: number | null; month: number | null; quarter: number | null };
+    hours: number;
+    step_seconds: number;
+    points: CheckPoint[];
+    incidents: Incident[];
 }

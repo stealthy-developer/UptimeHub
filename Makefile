@@ -1,4 +1,4 @@
-.PHONY: help dev dev-down dev-logs demo demo-reset demo-seed db-up db-down master-run master-test master-db-test master-lint master-build agent-run agent-test agent-lint agent-build frontend-dev frontend-build frontend-typecheck lint vulncheck docker-master docker-agent docker-frontend
+.PHONY: help dev dev-down dev-logs demo demo-grafana demo-reset demo-seed db-up db-down master-run master-test master-db-test master-lint master-build agent-run agent-test agent-lint agent-build frontend-dev frontend-build frontend-typecheck lint vulncheck docker-master docker-agent docker-frontend
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -17,6 +17,10 @@ dev-logs: ## Tail logs for all services
 demo: ## Start everything with sample data (status page on http://localhost:3000)
 	docker compose --profile demo up --build -d
 	@echo "Demo starting: status page http://localhost:3000, admin http://localhost:3000/admin/login (admin@uptimehub.local / admin123)"
+
+demo-grafana: ## The demo plus Prometheus and Grafana (dashboard on http://localhost:3001)
+	METRICS_SERVICES=true docker compose --profile demo --profile monitoring up --build -d
+	@echo "Demo starting: Grafana http://localhost:3001, status page http://localhost:3000"
 
 demo-reset: ## Replace all data in the local stack with fresh sample data
 	docker compose --profile demo stop demo

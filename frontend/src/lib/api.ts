@@ -56,6 +56,8 @@ export const login = (email: string, password: string) =>
 
 // Admin — Services
 export const getAdminServices = () => adminApi.get('/api/admin/services');
+export const getAdminService = (id: string, hours: number) =>
+    adminApi.get(`/api/admin/services/${id}`, { params: { hours } });
 export const createService = (data: Record<string, unknown>) =>
     adminApi.post('/api/admin/services', data);
 export const updateService = (id: string, data: Record<string, unknown>) =>

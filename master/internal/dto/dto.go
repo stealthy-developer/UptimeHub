@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
 // ─── Agent DTOs ─────────────────────────────────────────────────────
@@ -169,6 +171,45 @@ type UpdateServiceRequest struct {
 	FailureThreshold *int       `json:"failure_threshold"`
 	IsPublic         *bool      `json:"is_public"`
 	GroupName        *string    `json:"group_name"`
+}
+
+// ServiceDetail is what the admin UI's page of one service shows
+type ServiceDetail struct {
+	Service   models.Service    `json:"service"`
+	LastCheck *CheckDetail      `json:"last_check"` // null until the first check
+	Failures  []CheckDetail     `json:"failures"`   // of the last 7 days, newest first
+	Uptime    ServiceUptime     `json:"uptime"`
+	Hours     int               `json:"hours"`        // time range of points
+	StepSecs  int               `json:"step_seconds"` // time one point covers
+	Points    []CheckPoint      `json:"points"`       // steps without checks are left out
+	Incidents []models.Incident `json:"incidents"`    // newest first
+}
+
+// CheckDetail is one check with the reason it failed
+type CheckDetail struct {
+	CheckedAt    time.Time `json:"checked_at"`
+	IsUp         bool      `json:"is_up"`
+	StatusCode   int       `json:"status_code"`
+	ResponseTime int       `json:"response_time_ms"`
+	Reason       string    `json:"reason"` // short, without addresses
+	Error        string    `json:"error"`  // as the agent reported it
+}
+
+// CheckPoint sums up the checks in one step of the response time chart
+type CheckPoint struct {
+	Start    time.Time `json:"start"`
+	AvgMs    *int      `json:"avg_ms"` // null when every check failed
+	MaxMs    *int      `json:"max_ms"`
+	Checks   int       `json:"checks"`
+	Failures int       `json:"failures"`
+}
+
+// ServiceUptime holds uptime percentages; null without data
+type ServiceUptime struct {
+	Day     *float64 `json:"day"`
+	Week    *float64 `json:"week"`
+	Month   *float64 `json:"month"`
+	Quarter *float64 `json:"quarter"`
 }
 
 type CreateChannelRequest struct {

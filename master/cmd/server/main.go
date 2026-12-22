@@ -49,6 +49,7 @@ func main() {
 
 	// Initialize services
 	notifierSvc := notifier.NewService(db)
+	notifierSvc.SetPublicURL(cfg.PublicURL)
 	monitorSvc := services.NewMonitorService(db, notifierSvc)
 	aggregatorSvc := services.NewAggregatorService(db, cfg.CheckRetentionDays)
 
@@ -71,6 +72,9 @@ func main() {
 	registry := metrics.NewRegistry()
 	httpMetrics := middleware.NewHTTPMetrics(registry)
 	handlers.RegisterAppMetrics(registry, db, version)
+	if cfg.MetricsServices {
+		handlers.RegisterServiceMetrics(registry, db)
+	}
 	healthHandler := handlers.NewHealthHandler(db, registry, cfg.MetricsToken)
 
 	// Setup router: request IDs, structured access logs, panic recovery
@@ -141,6 +145,7 @@ func main() {
 		// Services
 		admin.GET("/services", adminHandler.ListServices)
 		admin.POST("/services", adminHandler.CreateService)
+		admin.GET("/services/:id", adminHandler.GetService)
 		admin.PUT("/services/:id", adminHandler.UpdateService)
 		admin.DELETE("/services/:id", adminHandler.DeleteService)
 
