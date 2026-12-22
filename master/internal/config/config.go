@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -80,6 +81,28 @@ type Config struct {
 	// PublicURL is where people open UptimeHub, such as
 	// https://status.example.com. Alerts link to it; empty sends no links.
 	PublicURL string
+
+	// OIDC is single sign-on with a company login; off without an issuer
+	OIDC OIDC
+	// NoPasswords leaves single sign-on as the only way to sign in
+	NoPasswords bool
+}
+
+// OIDC is how to reach an OpenID Connect provider, and who may come in
+type OIDC struct {
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+	Name         string // on the sign-in button
+	Scopes       []string
+	GroupsClaim  string
+	AdminGroups  []string
+	ViewerGroups []string
+	// DefaultRole is admin or viewer for people in none of the groups; empty
+	// lets only those in who already have an account
+	DefaultRole string
+	// TrustEmail believes addresses the provider doesn't call verified
+	TrustEmail bool
 }
 
 // Load reads configuration from environment variables
@@ -119,6 +142,19 @@ func Load() *Config {
 		LogLevel:           getEnv("LOG_LEVEL", "info"),
 		MetricsToken:       getEnv("METRICS_TOKEN", ""),
 		PublicURL:          strings.TrimRight(strings.TrimSpace(getEnv("PUBLIC_URL", "")), "/"),
+	}
+	cfg.NoPasswords = !getEnvBool("PASSWORD_LOGIN", true)
+	cfg.OIDC = OIDC{
+		Issuer:       strings.TrimSpace(getEnv("OIDC_ISSUER", "")),
+		ClientID:     strings.TrimSpace(getEnv("OIDC_CLIENT_ID", "")),
+		ClientSecret: strings.TrimSpace(getEnv("OIDC_CLIENT_SECRET", "")),
+		Name:         getEnv("OIDC_NAME", "single sign-on"),
+		Scopes:       strings.Fields(getEnv("OIDC_SCOPES", "openid email profile")),
+		GroupsClaim:  getEnv("OIDC_GROUPS_CLAIM", "groups"),
+		AdminGroups:  splitList(getEnv("OIDC_ADMIN_GROUPS", "")),
+		ViewerGroups: splitList(getEnv("OIDC_VIEWER_GROUPS", "")),
+		DefaultRole:  strings.ToLower(strings.TrimSpace(getEnv("OIDC_DEFAULT_ROLE", ""))),
+		TrustEmail:   getEnvBool("OIDC_TRUST_EMAIL", false),
 	}
 	cfg.MetricsServices = getEnvBool("METRICS_SERVICES", cfg.MetricsToken != "")
 	defaultFormat := "json"
@@ -162,6 +198,9 @@ func (c *Config) Validate() error {
 	if c.DBDriver != Postgres && c.DBDriver != SQLite {
 		return fmt.Errorf("DB_DRIVER must be postgres, sqlite or auto, not %q", c.DBDriver)
 	}
+	if err := c.validateSSO(); err != nil {
+		return err
+	}
 	if c.DBDriver == SQLite && c.JWTSecret == "" {
 		return nil // one is made and kept in the database file
 	}
@@ -173,6 +212,26 @@ func (c *Config) Validate() error {
 	}
 	if len(c.JWTSecret) < 32 {
 		return fmt.Errorf("JWT_SECRET must be at least 32 characters when APP_ENV is not development")
+	}
+	return nil
+}
+
+// validateSSO finds settings that would only fail at the first sign-in
+func (c *Config) validateSSO() error {
+	if c.OIDC.Issuer == "" {
+		if c.NoPasswords {
+			return fmt.Errorf("PASSWORD_LOGIN=false needs single sign-on (OIDC_ISSUER), or nobody could sign in")
+		}
+		return nil
+	}
+	if c.OIDC.ClientID == "" {
+		return fmt.Errorf("OIDC_ISSUER needs OIDC_CLIENT_ID")
+	}
+	if c.PublicURL == "" {
+		return fmt.Errorf("OIDC_ISSUER needs PUBLIC_URL, the address that people open UptimeHub at")
+	}
+	if !slices.Contains([]string{"", "admin", "viewer"}, c.OIDC.DefaultRole) {
+		return fmt.Errorf("OIDC_DEFAULT_ROLE must be admin, viewer or empty, not %q", c.OIDC.DefaultRole)
 	}
 	return nil
 }

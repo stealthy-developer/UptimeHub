@@ -55,6 +55,9 @@ type Service struct {
 	GroupName    string `gorm:"size:255" json:"group_name"`
 	Source       string `gorm:"size:20;not null;default:'manual'" json:"source"` // manual, discovered
 	DiscoveryKey string `gorm:"size:512;index" json:"discovery_key,omitempty"`
+	// Annotated holds what the annotations in the cluster asked for the last
+	// time, see services.ApplyAnnotations
+	Annotated string `gorm:"type:text;not null;default:''" json:"-"`
 	// Version is what runs behind the service, such as its image. Empty when
 	// nobody can tell. ReleaseState holds the parts that are compared to notice
 	// restarts, see services.Release.
@@ -185,15 +188,48 @@ type MaintenanceWindow struct {
 
 // AdminUser represents an admin dashboard user
 type AdminUser struct {
-	ID           uuid.UUID      `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	Email        string         `gorm:"size:255;not null;uniqueIndex" json:"email"`
-	PasswordHash string         `gorm:"size:255;not null" json:"-"`
-	Name         string         `gorm:"size:255" json:"name"`
-	Role         string         `gorm:"size:20;default:'admin'" json:"role"`
-	TokenVersion int            `gorm:"not null;default:0" json:"-"` // bumped to sign out all sessions
-	CreatedAt    time.Time      `json:"created_at"`
-	UpdatedAt    time.Time      `json:"updated_at"`
-	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
+	ID           uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	Email        string    `gorm:"size:255;not null;uniqueIndex" json:"email"`
+	PasswordHash string    `gorm:"size:255;not null" json:"-"`
+	Name         string    `gorm:"size:255" json:"name"`
+	Role         string    `gorm:"size:20;default:'admin'" json:"role"`
+	TokenVersion int       `gorm:"not null;default:0" json:"-"` // bumped to sign out all sessions
+	// SSOSubject is who they are at the single sign-on provider: its address
+	// and their ID there. Empty for people who only have a password.
+	SSOSubject string         `gorm:"column:sso_subject;type:text;not null;default:''" json:"-"`
+	CreatedAt  time.Time      `json:"created_at"`
+	UpdatedAt  time.Time      `json:"updated_at"`
+	DeletedAt  gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+// APIKey lets a script or pipeline use the admin API. It never does more than
+// the person who made it may do, and is deleted together with them.
+type APIKey struct {
+	ID         uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	Name       string     `gorm:"size:255;not null" json:"name"`
+	Token      string     `gorm:"size:512;not null;uniqueIndex" json:"-"`  // SHA-256 digest, see security.HashToken
+	Hint       string     `gorm:"size:20;not null;default:''" json:"hint"` // its first characters, to tell keys apart
+	Role       string     `gorm:"size:20;not null" json:"role"`
+	UserID     uuid.UUID  `gorm:"type:uuid;not null;index" json:"user_id"`
+	ExpiresAt  *time.Time `json:"expires_at"` // null: never
+	LastUsedAt *time.Time `json:"last_used_at"`
+	CreatedAt  time.Time  `json:"created_at"`
+	User       *AdminUser `gorm:"foreignKey:UserID" json:"-"`
+}
+
+// SiteID is the ID of the only Site row
+const SiteID = 1
+
+// Site is how the status page looks. Empty fields keep UptimeHub's own look.
+type Site struct {
+	ID          int       `gorm:"primaryKey;autoIncrement:false" json:"-"`
+	Title       string    `gorm:"size:255;not null;default:''" json:"title"`
+	Description string    `gorm:"type:text;not null;default:''" json:"description"`
+	Homepage    string    `gorm:"type:text;not null;default:''" json:"homepage"`
+	Color       string    `gorm:"size:20;not null;default:''" json:"color"` // such as #2563eb
+	Logo        []byte    `gorm:"type:bytea" json:"-"`
+	LogoType    string    `gorm:"size:50;not null;default:''" json:"-"` // its MIME type
+	UpdatedAt   time.Time `json:"-"`
 }
 
 // NotificationChannel represents a destination for alerts (email, slack, etc.)

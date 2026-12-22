@@ -45,7 +45,10 @@ func main() {
 	auth := &authenticator{rep: rep, cfg: cfg}
 
 	// Initialize Kubernetes discovery (optional — may fail outside K8s)
-	disc, err := discovery.NewDiscovery(cfg.InCluster, cfg.KubeNamespace, cfg.WatchChanges)
+	disc, err := discovery.NewDiscovery(cfg.InCluster, cfg.KubeNamespace, discovery.Options{
+		WatchChanges: cfg.WatchChanges,
+		AllowPublic:  cfg.AllowPublic,
+	})
 	if err != nil {
 		log.Printf("⚠️  Kubernetes discovery unavailable: %v", err)
 		log.Println("   Agent will only monitor services configured in Master")
@@ -251,6 +254,10 @@ func syncDiscovery(ctx context.Context, disc *discovery.Discovery, rep *reporter
 			Namespace: d.Namespace,
 			Type:      d.Type,
 			URL:       d.URL,
+			Title:     d.Settings.Title,
+			Group:     d.Settings.Group,
+			Interval:  d.Settings.Interval,
+			Public:    d.Settings.Public,
 		}
 		if d.Release != nil {
 			release := reporter.ReleasePayload(*d.Release)

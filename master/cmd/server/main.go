@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/config"
 	"github.com/stealthy-developer/UptimeHub/master/internal/database"
@@ -21,6 +23,7 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
+	"github.com/stealthy-developer/UptimeHub/master/internal/sso"
 	"github.com/stealthy-developer/UptimeHub/master/internal/web"
 )
 
@@ -98,7 +101,12 @@ func main() {
 	// Initialize handlers
 	agentHandler := handlers.NewAgentHandler(db, monitorSvc, agentHealthSvc)
 	adminHandler := handlers.NewAdminHandler(db, cfg.JWTSecret)
-	publicHandler := handlers.NewPublicHandler(db)
+	publicHandler := handlers.NewPublicHandler(db, cfg.PublicURL)
+	siteHandler := handlers.NewSiteHandler(db)
+	ssoHandler := newSSOHandler(db, cfg)
+	if cfg.NoPasswords {
+		adminHandler.TurnPasswordsOff()
+	}
 
 	// Metrics
 	registry := metrics.NewRegistry()
@@ -135,7 +143,11 @@ func main() {
 		public.GET("/status/:id/history", publicHandler.ServiceHistory)
 		public.GET("/incidents", publicHandler.Incidents)
 		public.GET("/maintenance", publicHandler.Maintenance)
+		public.GET("/badges/:id/:kind", publicHandler.Badge)
+		public.GET("/site", siteHandler.Get)
+		public.GET("/site/logo", siteHandler.Logo)
 	}
+	r.GET("/feed.atom", publicHandler.Feed)
 
 	// ─── Agent API (agent token auth) ───────────────────────────────
 	// Registration endpoint (no auth — agents register to get a token)
@@ -153,18 +165,35 @@ func main() {
 	// ─── Admin API (JWT auth) ───────────────────────────────────────
 	r.POST("/api/admin/login", adminHandler.Login)
 
+	// Single sign-on. The browser goes through these before it has a session.
+	r.GET("/api/admin/sso", ssoHandler.Options)
+	r.GET("/api/admin/sso/start", ssoHandler.Start)
+	r.GET("/api/admin/sso/callback", ssoHandler.Callback)
+	r.POST("/api/admin/sso/finish", ssoHandler.Finish)
+
 	admin := r.Group("/api/admin")
 	admin.Use(middleware.JWTAuth(db, cfg.JWTSecret), middleware.AdminOnlyWrites())
+	people := middleware.PeopleOnly() // not for API keys
 	{
 		// Signed-in user (any role)
 		admin.GET("/me", adminHandler.Me)
-		admin.PUT("/me/password", adminHandler.ChangePassword)
+		admin.PUT("/me/password", people, adminHandler.ChangePassword)
 
 		// Users (admin role for changes)
-		admin.GET("/users", adminHandler.ListUsers)
-		admin.POST("/users", adminHandler.CreateUser)
-		admin.PUT("/users/:id", adminHandler.UpdateUser)
-		admin.DELETE("/users/:id", adminHandler.DeleteUser)
+		admin.GET("/users", people, adminHandler.ListUsers)
+		admin.POST("/users", people, adminHandler.CreateUser)
+		admin.PUT("/users/:id", people, adminHandler.UpdateUser)
+		admin.DELETE("/users/:id", people, adminHandler.DeleteUser)
+
+		// API keys
+		admin.GET("/api-keys", people, adminHandler.ListAPIKeys)
+		admin.POST("/api-keys", people, adminHandler.CreateAPIKey)
+		admin.DELETE("/api-keys/:id", people, adminHandler.DeleteAPIKey)
+
+		// How the status page looks
+		admin.PUT("/site", siteHandler.Update)
+		admin.PUT("/site/logo", siteHandler.SetLogo)
+		admin.DELETE("/site/logo", siteHandler.DeleteLogo)
 
 		// Agents
 		admin.GET("/agents", adminHandler.ListAgents)
@@ -261,4 +290,31 @@ func main() {
 		os.Exit(1)
 	}
 	log.Println("✅ Server stopped gracefully")
+}
+
+// newSSOHandler sets up signing in with a company login, if there is one
+func newSSOHandler(db *gorm.DB, cfg *config.Config) *handlers.SSOHandler {
+	var provider *sso.Provider
+	if cfg.OIDC.Issuer != "" {
+		provider = sso.NewProvider(sso.Config{
+			Issuer:       cfg.OIDC.Issuer,
+			ClientID:     cfg.OIDC.ClientID,
+			ClientSecret: cfg.OIDC.ClientSecret,
+			RedirectURL:  cfg.PublicURL + "/api/admin/sso/callback",
+			Scopes:       cfg.OIDC.Scopes,
+			GroupsClaim:  cfg.OIDC.GroupsClaim,
+		})
+		if strings.HasPrefix(cfg.OIDC.Issuer, "http://") {
+			log.Println("⚠️  OIDC_ISSUER is not an https address: only do this on a network you trust")
+		}
+	}
+	return handlers.NewSSOHandler(db, cfg.JWTSecret, provider, handlers.SSOSettings{
+		Name:         cfg.OIDC.Name,
+		AdminGroups:  cfg.OIDC.AdminGroups,
+		ViewerGroups: cfg.OIDC.ViewerGroups,
+		DefaultRole:  cfg.OIDC.DefaultRole,
+		TrustEmail:   cfg.OIDC.TrustEmail,
+		NoPasswords:  cfg.NoPasswords,
+		Secure:       strings.HasPrefix(cfg.PublicURL, "https://"),
+	})
 }

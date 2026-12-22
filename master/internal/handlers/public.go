@@ -18,11 +18,13 @@ import (
 // PublicHandler handles public status page API endpoints (no auth required)
 type PublicHandler struct {
 	db *gorm.DB
+	// publicURL is where people open UptimeHub; empty when it is not set
+	publicURL string
 }
 
 // NewPublicHandler creates a new PublicHandler
-func NewPublicHandler(db *gorm.DB) *PublicHandler {
-	return &PublicHandler{db: db}
+func NewPublicHandler(db *gorm.DB, publicURL string) *PublicHandler {
+	return &PublicHandler{db: db, publicURL: publicURL}
 }
 
 // Status handles GET /api/status — returns current status of all public services
@@ -81,6 +83,15 @@ func (h *PublicHandler) ServiceHistory(c *gin.Context) {
 // services are left out, and internal details (URLs, agent IDs, discovery
 // keys) are never returned.
 func (h *PublicHandler) Incidents(c *gin.Context) {
+	result, err := h.publicIncidents()
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load incidents"})
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func (h *PublicHandler) publicIncidents() ([]dto.PublicIncident, error) {
 	publicServices := h.db.Model(&models.Service{}).Select("id").Where("is_public = true")
 
 	var incidents []models.Incident
@@ -92,16 +103,14 @@ func (h *PublicHandler) Incidents(c *gin.Context) {
 		Order("started_at DESC").
 		Limit(50).
 		Find(&incidents).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load incidents"})
-		return
+		return nil, err
 	}
 
 	result := make([]dto.PublicIncident, 0, len(incidents))
 	for _, inc := range incidents {
 		result = append(result, toPublicIncident(inc))
 	}
-
-	c.JSON(http.StatusOK, result)
+	return result, nil
 }
 
 // toPublicIncident converts an incident to its public representation

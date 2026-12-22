@@ -26,7 +26,7 @@ func ValidRole(role string) bool {
 	return role == RoleAdmin || role == RoleViewer
 }
 
-// JWTAuth validates JWT tokens for admin endpoints. It loads the user on
+// JWTAuth validates JWT tokens and API keys for admin endpoints. It loads the user on
 // every request, so deleting a user, changing their role or changing their
 // password takes effect immediately (tokens carry the user's token version).
 func JWTAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
@@ -45,46 +45,14 @@ func JWTAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 			return
 		}
 
-		token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
-			if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
-				return nil, jwt.ErrSignatureInvalid
-			}
-			return []byte(jwtSecret), nil
-		}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
-
-		if err != nil || !token.Valid {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired token"})
-			c.Abort()
+		if strings.HasPrefix(tokenString, APIKeyPrefix) {
+			apiKeyAuth(c, db, tokenString)
 			return
 		}
 
-		claims, ok := token.Claims.(jwt.MapClaims)
-		if !ok {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token claims"})
-			c.Abort()
-			return
-		}
-
-		sub, _ := claims["sub"].(string)
-		userID, err := uuid.Parse(sub)
+		user, err := SessionUser(db, jwtSecret, tokenString)
 		if err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid token claims"})
-			c.Abort()
-			return
-		}
-
-		var user models.AdminUser
-		if err := db.First(&user, "id = ?", userID).Error; err != nil {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "User no longer exists"})
-			c.Abort()
-			return
-		}
-
-		// Tokens issued before token versions existed carry no "ver" and
-		// count as version 0, which is every user's starting version.
-		ver, _ := claims["ver"].(float64)
-		if int(ver) != user.TokenVersion {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Session expired, please sign in again"})
+			c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 			c.Abort()
 			return
 		}
@@ -92,7 +60,101 @@ func JWTAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 		c.Set("admin_id", user.ID)
 		c.Set("admin_email", user.Email)
 		c.Set("admin_role", user.Role)
-		c.Set("admin_user", &user)
+		c.Set("admin_user", user)
+		c.Next()
+	}
+}
+
+// sessionError is why a session is refused, as people see it
+type sessionError string
+
+func (e sessionError) Error() string { return string(e) }
+
+const (
+	errInvalidToken  sessionError = "Invalid or expired token"
+	errInvalidClaims sessionError = "Invalid token claims"
+	errUserGone      sessionError = "User no longer exists"
+	errSignedOut     sessionError = "Session expired, please sign in again"
+)
+
+// SessionUser returns the user a session token belongs to
+func SessionUser(db *gorm.DB, jwtSecret, tokenString string) (*models.AdminUser, error) {
+	token, err := jwt.Parse(tokenString, func(token *jwt.Token) (interface{}, error) {
+		if _, ok := token.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, jwt.ErrSignatureInvalid
+		}
+		return []byte(jwtSecret), nil
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
+	if err != nil || !token.Valid {
+		return nil, errInvalidToken
+	}
+	claims, ok := token.Claims.(jwt.MapClaims)
+	if !ok {
+		return nil, errInvalidClaims
+	}
+	sub, _ := claims["sub"].(string)
+	userID, err := uuid.Parse(sub)
+	if err != nil {
+		return nil, errInvalidClaims
+	}
+
+	var user models.AdminUser
+	if err := db.First(&user, "id = ?", userID).Error; err != nil {
+		return nil, errUserGone
+	}
+	// Tokens issued before token versions existed carry no "ver" and count
+	// as version 0, which is every user's starting version.
+	ver, _ := claims["ver"].(float64)
+	if int(ver) != user.TokenVersion {
+		return nil, errSignedOut
+	}
+	return &user, nil
+}
+
+// APIKeyPrefix starts every API key, which tells them from sessions and lets
+// secret scanners find leaked ones
+const APIKeyPrefix = "uhk_"
+
+// apiKeyUsedEvery is how precisely an API key's last use is kept
+const apiKeyUsedEvery = time.Minute
+
+// apiKeyAuth signs a request in with an API key. The person who made the key
+// is loaded every time too: the key can't do more than they can.
+func apiKeyAuth(c *gin.Context, db *gorm.DB, presented string) {
+	now := time.Now()
+	var key models.APIKey
+	err := db.Preload("User").Where("token = ?", security.HashToken(presented)).First(&key).Error
+	if err != nil || key.User == nil || (key.ExpiresAt != nil && !now.Before(*key.ExpiresAt)) {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired API key"})
+		c.Abort()
+		return
+	}
+	if key.LastUsedAt == nil || now.Sub(*key.LastUsedAt) >= apiKeyUsedEvery {
+		// Not worth failing the request for
+		_ = db.Model(&models.APIKey{}).Where("id = ?", key.ID).Update("last_used_at", now).Error
+	}
+
+	role := RoleViewer
+	if key.Role == RoleAdmin && key.User.Role == RoleAdmin {
+		role = RoleAdmin
+	}
+	c.Set("admin_id", key.User.ID)
+	c.Set("admin_email", key.User.Email)
+	c.Set("admin_role", role)
+	c.Set("admin_user", key.User)
+	c.Set("api_key", key.ID)
+	c.Next()
+}
+
+// PeopleOnly refuses API keys. It guards accounts, passwords and the keys
+// themselves, so that a leaked key can't be turned into lasting access.
+func PeopleOnly() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if _, isKey := c.Get("api_key"); isKey {
+			c.JSON(http.StatusForbidden, gin.H{"error": "API keys can't do this, sign in instead"})
+			c.Abort()
+			return
+		}
 		c.Next()
 	}
 }

@@ -239,6 +239,8 @@ func (h *AgentHandler) Discovery(c *gin.Context) {
 			checkType = "http" // agents before 0.1.1 don't send a type
 		}
 
+		asked := services.Annotations{Name: item.Title, Group: item.Group, Interval: item.Interval, Public: item.Public}
+
 		var svc models.Service
 		err := h.db.Where("agent_id = ? AND discovery_key = ?", agentID, item.Key).First(&svc).Error
 		switch {
@@ -255,19 +257,28 @@ func (h *AgentHandler) Discovery(c *gin.Context) {
 				Source:       "discovered",
 				DiscoveryKey: item.Key,
 				GroupName:    item.Namespace,
-				IsPublic:     false, // admin opts in to exposing on the status page
+				IsPublic:     false, // an admin or an annotation puts it on the status page
 			}
+			services.ApplyAnnotations(&svc, asked)
 			if err := h.db.Create(&svc).Error; err != nil {
 				log.Printf("Error creating discovered service %s: %v", item.Key, err)
 				continue
 			}
 			created++
 		case err == nil:
+			changed, err := services.UpdateAnnotated(h.db, &svc, asked)
+			if err != nil {
+				log.Printf("Error updating discovered service %s: %v", svc.ID, err)
+				continue
+			}
 			if svc.URL != item.URL || svc.Type != checkType {
 				if err := h.db.Model(&svc).Updates(map[string]interface{}{"url": item.URL, "type": checkType}).Error; err != nil {
 					log.Printf("Error updating discovered service %s: %v", svc.ID, err)
 					continue
 				}
+				changed = true
+			}
+			if changed {
 				updated++
 			}
 		default:

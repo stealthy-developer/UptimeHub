@@ -66,10 +66,18 @@ func (r *releases) behind(ctx context.Context, namespace string, selector map[st
 
 // behindRule returns the release behind the first path of an Ingress rule
 func (r *releases) behindRule(ctx context.Context, namespace string, rule networkingv1.IngressRule) *Release {
-	if r.client == nil || rule.HTTP == nil || len(rule.HTTP.Paths) == 0 || rule.HTTP.Paths[0].Backend.Service == nil {
+	if rule.HTTP == nil || len(rule.HTTP.Paths) == 0 || rule.HTTP.Paths[0].Backend.Service == nil {
 		return nil
 	}
-	svc, err := r.client.CoreV1().Services(namespace).Get(ctx, rule.HTTP.Paths[0].Backend.Service.Name, metav1.GetOptions{})
+	return r.behindService(ctx, namespace, rule.HTTP.Paths[0].Backend.Service.Name)
+}
+
+// behindService returns the release behind the Service called name
+func (r *releases) behindService(ctx context.Context, namespace, name string) *Release {
+	if r.client == nil {
+		return nil
+	}
+	svc, err := r.client.CoreV1().Services(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil {
 		return nil // such as an Ingress to a Service that doesn't exist
 	}
