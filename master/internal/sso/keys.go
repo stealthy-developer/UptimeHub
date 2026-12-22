@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"slices"
 )
 
 // jwk is a public key as the provider lists it (RFC 7517)
@@ -56,16 +57,15 @@ func (k jwk) public() (interface{}, error) {
 		if !ok {
 			return nil, errors.New("unknown curve")
 		}
-		x, err1 := number(k.X)
-		y, err2 := number(k.Y)
-		if err := errors.Join(err1, err2); err != nil {
-			return nil, err
+		x, err1 := base64.RawURLEncoding.DecodeString(k.X)
+		y, err2 := base64.RawURLEncoding.DecodeString(k.Y)
+		size := (curve.Params().BitSize + 7) / 8
+		if err1 != nil || err2 != nil || len(x) != size || len(y) != size {
+			return nil, errors.New("not a point")
 		}
-		key := &ecdsa.PublicKey{Curve: curve, X: x, Y: y}
-		if _, err := key.ECDH(); err != nil { // not a point on the curve
-			return nil, err
-		}
-		return key, nil
+		// 4 stands for both coordinates in full; it checks that the point is
+		// on the curve
+		return ecdsa.ParseUncompressedPublicKey(curve, slices.Concat([]byte{4}, x, y))
 	case "OKP":
 		x, err := base64.RawURLEncoding.DecodeString(k.X)
 		if err != nil || k.Crv != "Ed25519" || len(x) != ed25519.PublicKeySize {

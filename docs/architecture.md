@@ -196,6 +196,35 @@ Everything works with both, and the same tests run on both.
 The container image takes the file unless a `DB_*` setting is there. There is
 no tool to move data from one to the other yet.
 
+## Kubernetes annotations
+
+A Service, Ingress or Gateway API HTTPRoute with the label
+`monitoring.enabled=true` is found by the agent. These annotations go next to it:
+
+| Annotation | Meaning |
+|------------|---------|
+| `monitoring.path` | Path to check; `/health` otherwise |
+| `monitoring.port` | Port of a Service; its first one otherwise |
+| `monitoring.type` | `http`, or `tcp` to only open a connection (Services) |
+| `monitoring.scheme` | `http` for an HTTPRoute whose Gateway has no TLS |
+| `monitoring.name`, `monitoring.group` | What to call it and where to list it; `namespace/name` and the namespace otherwise |
+| `monitoring.interval` | Time between checks, such as `60`, `90s` or `5m` |
+| `monitoring.public` | `true` shows it on the status page. Only counts with `agent.allowPublic` (`ALLOW_PUBLIC`), because otherwise everyone who may annotate a Service could publish something there |
+
+An annotation counts when it is new or changes. What you change in the admin in
+between stays. A service that its annotation put on the status page leaves it
+again when the annotation goes.
+
+Hostnames with a `*` are skipped. A cluster without the Gateway API works as
+before.
+
+## API keys
+
+A key starts with `uhk_` and is stored as a hash. It has a role of its own but
+never does more than the person who made it, and is deleted with them. Keys can't
+touch users, passwords or other keys, so a leaked one can't be turned into
+lasting access.
+
 ## Docker containers
 
 With `DOCKER_HOST` set, the master lists the containers of that Docker server
@@ -231,6 +260,7 @@ changes in the admin stay.
 | Status, incidents | [`master/internal/services/monitor.go`](../master/internal/services/monitor.go) |
 | Outages and their alerts | [`master/internal/services/outage.go`](../master/internal/services/outage.go) |
 | Changes, certificates | [`changes.go`](../master/internal/services/changes.go), [`certificates.go`](../master/internal/services/certificates.go) |
+| Single sign-on | [`master/internal/sso`](../master/internal/sso), [`master/internal/handlers/sso.go`](../master/internal/handlers/sso.go) |
 | Offline agents | [`master/internal/services/agent_health.go`](../master/internal/services/agent_health.go) |
 | Uptime history | [`master/internal/services/aggregator.go`](../master/internal/services/aggregator.go) |
 | Alerts | [`master/internal/notifier`](../master/internal/notifier) |

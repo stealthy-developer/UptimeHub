@@ -14,6 +14,8 @@ import {
     Users,
     UserCog,
     Wrench,
+    KeyRound,
+    Palette,
     Menu,
     X,
 } from 'lucide-react';
@@ -25,6 +27,8 @@ const navItems = [
     { href: '/admin/maintenance', icon: Wrench, label: 'Maintenance' },
     { href: '/admin/agents', icon: Cpu, label: 'Agents' },
     { href: '/admin/settings/alerts', icon: Bell, label: 'Alerts' },
+    { href: '/admin/settings/status-page', icon: Palette, label: 'Status page', adminOnly: true },
+    { href: '/admin/settings/api-keys', icon: KeyRound, label: 'API keys', adminOnly: true },
     { href: '/admin/users', icon: Users, label: 'Users', adminOnly: true },
     { href: '/admin/account', icon: UserCog, label: 'Account' },
 ];

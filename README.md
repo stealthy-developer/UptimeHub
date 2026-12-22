@@ -46,7 +46,7 @@ How it compares with two popular open-source tools:
 
 | | UptimeHub | [Uptime Kuma](https://github.com/louislam/uptime-kuma) | [Gatus](https://github.com/TwiN/gatus) |
 |---|---|---|---|
-| Add a monitor | Web UI, one click for a Docker container, or a label on a container, Service or Ingress | Web UI, per URL | YAML, per endpoint ([gatus-sidecar](https://github.com/home-operations/gatus-sidecar), a separate project, can generate it from a cluster) |
+| Add a monitor | Web UI, one click for a Docker container, or a label on a container, Service, Ingress or HTTPRoute | Web UI, per URL | YAML, per endpoint ([gatus-sidecar](https://github.com/home-operations/gatus-sidecar), a separate project, can generate it from a cluster) |
 | Checks internal cluster services | Yes, from inside each cluster | Only if it can reach them | Only if it can reach them |
 | Lists running containers nobody watches | Yes | No | No |
 | Many clusters, one status page | Yes, one agent per cluster | No | [Experimental](https://github.com/TwiN/gatus#remote-instances-experimental), one Gatus per cluster |
@@ -60,10 +60,11 @@ should follow what you deploy.
 
 ## Features
 
-- **Public status page:** live status per service, 90-day uptime bars, open and past incidents, scheduled maintenance
+- **Public status page:** live status per service, 90-day uptime bars, open and past incidents, scheduled maintenance, with your own name, logo and color
+- **Badges and a feed:** show the status in a README, and let people follow incidents in a feed reader
 - **Built-in checks:** the server checks websites, APIs and TCP ports itself, no agent needed
 - **Docker:** watches containers on its server by label, and lists the running ones that nobody is watching
-- **Kubernetes auto-discovery:** Services (checked over cluster DNS) and Ingresses (checked on their hostnames) with a label
+- **Kubernetes auto-discovery:** Services (checked over cluster DNS), Ingresses and Gateway API HTTPRoutes (checked on their hostnames) with a label; annotations set the name, group and interval
 - **Multi-cluster:** one master, any number of agents enrolled with group tokens
 - **Automatic incidents:** opened after a set number of failed checks in a row, resolved on recovery
 - **One alert per outage:** services that fail together are one message, not twenty, and one more when they are back
@@ -77,9 +78,15 @@ should follow what you deploy.
 - **Maintenance windows:** no incidents or alerts while planned work is going on
 - **HTTP and TCP checks** with per-service interval, timeout, retries and failure threshold
 - **Admin dashboard** that works on a phone, with users and two roles (admin, viewer)
+- **Single sign-on** with a company login: Keycloak, Authentik, Okta, Entra ID, Google or any other OpenID Connect provider ([how](docs/single-sign-on.md))
+- **API keys** for scripts and pipelines, read-only or not, with an end date
 - **Ready to operate:** Helm charts, health probes, JSON logs, versioned database migrations, an [OpenAPI spec](docs/openapi.yaml)
 
 <img src="docs/images/admin-outage.png" alt="Two services that failed together, with the new version that was started 4 minutes before" width="800">
+
+Give the status page your own name, logo and color:
+
+<img src="docs/images/status-page-branded.png" alt="The status page with the name, logo and color of a made-up shop" width="800">
 
 ## Quick start
 
@@ -211,6 +218,9 @@ runs UptimeHub with a database server.
        monitoring.path: "/healthz"   # default: /health
        monitoring.port: "8080"       # default: the first service port
        monitoring.type: "http"       # or "tcp", which only opens a connection
+       monitoring.name: "Checkout"   # default: namespace/name
+       monitoring.group: "Shop"      # default: the namespace
+       monitoring.interval: "60s"    # default: 30 seconds
    ```
 
    Or from the command line:
@@ -222,6 +232,10 @@ runs UptimeHub with a database server.
    Services on the default port of a common database, cache or queue
    (PostgreSQL, MySQL, Redis, MongoDB, RabbitMQ, Kafka and others) get a TCP check
    without the annotation.
+
+   Ingresses and Gateway API HTTPRoutes take the same label, and are checked at
+   their hostnames. All annotations are listed in
+   [docs/architecture.md](docs/architecture.md#kubernetes-annotations).
 
    The service shows up in **Admin → Services** within a minute. Discovered
    services start private; click the eye icon to show one on the status page.
@@ -261,7 +275,7 @@ The admin pages on a phone:
 
 <img src="docs/images/admin-phone.png" alt="Dashboard, services and incidents in the admin on a phone" width="900">
 
-More: [alert channels and the fire drill](docs/images/admin-alerts.png), [the whole status page](docs/images/status-page-full.png).
+More: [alert channels and the fire drill](docs/images/admin-alerts.png), [API keys](docs/images/admin-api-keys.png), [the look of the status page](docs/images/admin-status-page.png), [the whole status page](docs/images/status-page-full.png).
 All screenshots are taken from the real app running on the demo data, by the
 [Screenshots workflow](.github/workflows/screenshots.yml).
 
@@ -322,6 +336,8 @@ lists all of them; the main ones:
 | `PUBLIC_URL` | empty | Where people open UptimeHub, such as `https://status.example.com`; alerts link to the service's page |
 | `ALERT_GROUPING` | `true` | One alert for services of an agent that fail together; `false` sends one for each |
 | `CERT_WARN_DAYS` | `14` | Days before a TLS certificate runs out to warn for the first time; `0` turns the warnings off |
+| `OIDC_ISSUER`, `OIDC_*` | empty | [Single sign-on](docs/single-sign-on.md) with a company login |
+| `PASSWORD_LOGIN` | `true` | `false` leaves single sign-on as the only way in |
 | `METRICS_TOKEN` | empty | When set, `/metrics` needs `Authorization: Bearer <token>` |
 | `METRICS_SERVICES` | on with `METRICS_TOKEN` | Adds every service by name to `/metrics`, see [docs/prometheus-grafana.md](docs/prometheus-grafana.md) |
 
@@ -329,22 +345,22 @@ Agent settings (master URL, enrollment token, intervals, which namespace to
 watch) are Helm values: see
 [deploy/helm/uptimehub-agent/values.yaml](deploy/helm/uptimehub-agent/values.yaml).
 
-The HTTP API (public status endpoints, the agent API and the admin API) is
-described in [docs/openapi.yaml](docs/openapi.yaml).
+Everything the admin does, a script can do too. Make a key under **Admin → API
+keys**, for example to add a service from a pipeline:
+
+```bash
+curl https://status.example.com/api/admin/services \
+  -H "Authorization: Bearer $UPTIMEHUB_KEY" -H "Content-Type: application/json" \
+  -d '{"name": "Shop", "type": "http", "url": "https://shop.example.com", "agent_id": "..."}'
+```
+
+`GET /api/admin/agents` lists the agents; the one with `built_in` is the server
+itself. The whole HTTP API is described in [docs/openapi.yaml](docs/openapi.yaml).
 
 ## Roadmap
 
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
-
-**v0.6: for teams**
-
-- [ ] API keys, so scripts and pipelines can use the API
-- [ ] More discovery annotations (name, group, interval, public, ignore) and Gateway API routes
-- [ ] Status page branding, subscriptions and badges
-- [ ] Single sign-on
-
-**After that**
 
 - [ ] A copy of the status page that stays up when the server doesn't
 - [ ] A tool to move from the data file to PostgreSQL

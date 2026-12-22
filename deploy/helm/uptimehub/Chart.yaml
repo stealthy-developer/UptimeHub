@@ -2,8 +2,8 @@ apiVersion: v2
 name: uptimehub
 description: UptimeHub full stack — master API, status page and admin UI, optional bundled PostgreSQL and an optional in-cluster agent
 type: application
-version: 0.5.0
-appVersion: "0.5.0"
+version: 0.6.0
+appVersion: "0.6.0"
 home: https://github.com/stealthy-developer/UptimeHub
 sources:
   - https://github.com/stealthy-developer/UptimeHub

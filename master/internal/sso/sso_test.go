@@ -17,6 +17,7 @@ import (
 const redirect = "https://status.example.com/api/admin/sso/callback"
 
 func client(p *ssotest.Provider) *sso.Provider {
+	p.RedirectURL = redirect
 	return sso.NewProvider(sso.Config{
 		Issuer: p.URL, ClientID: ssotest.ClientID, ClientSecret: ssotest.ClientSecret,
 		RedirectURL: redirect, Scopes: []string{"openid", "email"}, GroupsClaim: "groups",

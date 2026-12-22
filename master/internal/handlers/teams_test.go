@@ -286,9 +286,10 @@ func newCompany(t *testing.T, dbName string, settings handlers.SSOSettings) *com
 	server := httptest.NewServer(a.router)
 	t.Cleanup(server.Close)
 	settings.Name = "Acme"
+	p.RedirectURL = server.URL + "/api/admin/sso/callback"
 	h := handlers.NewSSOHandler(a.db, testSecret, sso.NewProvider(sso.Config{
 		Issuer: p.URL, ClientID: ssotest.ClientID, ClientSecret: ssotest.ClientSecret,
-		RedirectURL: server.URL + "/api/admin/sso/callback", Scopes: []string{"openid"}, GroupsClaim: "groups",
+		RedirectURL: p.RedirectURL, Scopes: []string{"openid"}, GroupsClaim: "groups",
 	}), settings)
 	a.router.GET("/api/admin/sso", h.Options)
 	a.router.GET("/api/admin/sso/start", h.Start)

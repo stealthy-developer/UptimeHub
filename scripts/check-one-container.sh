@@ -11,7 +11,7 @@ image=ghcr.io/stealthy-developer/uptimehub-master:one-container
 export UPTIMEHUB_VERSION=one-container UPTIMEHUB_PORT=18083
 compose() { docker compose -p uh-watch -f deploy/docker/compose.containers.yaml "$@"; }
 cleanup() {
-  docker rm -f uh-one uh-one-blog uh-one-db uh-one-inbox > /dev/null 2>&1 || true
+  docker rm -f uh-one uh-one-login uh-one-blog uh-one-db uh-one-inbox > /dev/null 2>&1 || true
   docker volume rm uh-one-data > /dev/null 2>&1 || true
   compose down -v > /dev/null 2>&1 || true
 }
@@ -86,6 +86,37 @@ docker run -d --name uh-one -v uh-one-data:/data -e SQLITE_PATH=/data/backup.db 
 wait_for "$base" || fail "the backup does not start"
 [ "$(api "$base/api/admin/services" | jq -r '.[].name')" = Itself ] || fail "the backup is not complete"
 docker rm -f uh-one > /dev/null
+
+echo "── Single sign-on with a real provider (Dex)"
+# Both on the host's network, so that they and curl use the same addresses
+login=http://localhost:18085 base=http://localhost:18084
+cat > /tmp/uh-dex.yaml << YAML
+issuer: $login
+storage: { type: memory }
+web: { http: 0.0.0.0:18085 }
+oauth2: { skipApprovalScreen: true }
+staticClients:
+  - { id: uptimehub, secret: a-secret, name: UptimeHub, redirectURIs: ["$base/api/admin/sso/callback"] }
+connectors:
+  - { type: mockCallback, id: mock, name: Example }  # signs in kilgore@kilgore.trout, in the group "authors"
+YAML
+chmod a+r /tmp/uh-dex.yaml
+docker run -d --name uh-one-login --network host -v /tmp/uh-dex.yaml:/etc/dex/config.yaml:ro ghcr.io/dexidp/dex:v2.42.0 dex serve /etc/dex/config.yaml > /dev/null
+docker run -d --name uh-one --network host -e APP_PORT=18084 -e PUBLIC_URL=$base -e OIDC_ISSUER=$login -e OIDC_CLIENT_ID=uptimehub \
+  -e OIDC_CLIENT_SECRET=a-secret -e OIDC_NAME=Example -e OIDC_SCOPES="openid email profile groups" -e OIDC_ADMIN_GROUPS=authors -e PASSWORD_LOGIN=false "$image" > /dev/null
+wait_for "$base" || fail "it did not become ready with single sign-on"
+for i in $(seq 1 60); do curl -fsS $login/.well-known/openid-configuration > /dev/null 2>&1 && break; sleep 0.5; done
+rm -f /tmp/uh-cookies
+end=$(curl -sS -L -b /tmp/uh-cookies -c /tmp/uh-cookies -o /dev/null -w '%{url_effective}' "$base/api/admin/sso/start")
+[ "$end" = "$base/admin/login?sso=done" ] || { docker logs uh-one-login 2>&1 | tail -20; fail "single sign-on ended at $end"; }
+session=$(curl -fsS -b /tmp/uh-cookies -c /tmp/uh-cookies -X POST "$base/api/admin/sso/finish")
+jq -e '.email == "kilgore@kilgore.trout" and .role == "admin"' <<< "$session" > /dev/null || fail "the wrong person is signed in"
+token=$(jq -r .token <<< "$session")
+key=$(api "$base/api/admin/api-keys" -d '{"name":"pipeline","role":"viewer","expires_in_days":1}' | jq -r .token)
+curl -fsS -o /dev/null -H "Authorization: Bearer $key" "$base/api/admin/services" || fail "the API key does not work"
+code=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/admin/login" -H 'Content-Type: application/json' -d '{"email":"admin@uptimehub.local","password":"x"}')
+[ "$code" = 403 ] || fail "passwords still work ($code)"
+docker rm -f uh-one uh-one-login > /dev/null
 
 echo "── The server's containers"
 docker run -d --name uh-one-blog --label uptimehub.enable=true --label uptimehub.name=Blog nginx:alpine > /dev/null

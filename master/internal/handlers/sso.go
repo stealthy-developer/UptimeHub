@@ -160,6 +160,7 @@ func (h *SSOHandler) setCookie(c *gin.Context, name, value string, lasts time.Du
 	if lasts < 0 {
 		age = -1
 	}
+	//nolint:gosec // Secure is set whenever PUBLIC_URL is https; with http the browser would drop the cookie
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name: name, Value: value, Path: ssoPath, MaxAge: age,
 		HttpOnly: true, Secure: h.settings.Secure, SameSite: http.SameSiteLaxMode,

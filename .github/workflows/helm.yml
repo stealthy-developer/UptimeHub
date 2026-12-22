@@ -65,11 +65,22 @@ jobs:
         run: |
           render() { helm template t "$@" | yq 'select(.kind == "ClusterRole") | .rules[].resources[]'; }
           agent="--set agent.enabled=true --set agent.enrollmentToken=x"
-          test "$(render deploy/helm/uptimehub $agent | tr '\n' ' ')" = "services ingresses "
+          test "$(render deploy/helm/uptimehub $agent | tr '\n' ' ')" = "services ingresses httproutes "
           render deploy/helm/uptimehub $agent --set agent.watchChanges=true | grep -qx deployments
           agent="--set master.url=https://x.example.com --set master.enrollmentToken=x"
-          test "$(render deploy/helm/uptimehub-agent $agent | tr '\n' ' ')" = "services ingresses "
+          test "$(render deploy/helm/uptimehub-agent $agent | tr '\n' ' ')" = "services ingresses httproutes "
           render deploy/helm/uptimehub-agent $agent --set agent.watchChanges=true | grep -qx deployments
+      - name: Single sign-on
+        run: |
+          oidc="--set master.publicUrl=https://status.example.com --set master.oidc.issuer=https://login.example.com --set master.oidc.clientId=uptimehub --set master.oidc.clientSecret=very-secret"
+          helm template t deploy/helm/uptimehub $oidc --set 'master.oidc.adminGroups={ops,sre}' --set master.passwordLogin=false > /tmp/sso.yaml
+          env() { yq "select(.kind == \"Deployment\") | .spec.template.spec.containers[0].env[] | select(.name == \"$1\") | .value" /tmp/sso.yaml; }
+          test "$(env OIDC_ISSUER)" = https://login.example.com
+          test "$(env OIDC_ADMIN_GROUPS)" = ops,sre
+          test "$(env PASSWORD_LOGIN)" = false
+          test -z "$(env OIDC_VIEWER_GROUPS)"
+          if grep -q very-secret /tmp/sso.yaml; then echo "::error::the client secret is readable outside the Secret"; exit 1; fi
+          if helm template t deploy/helm/uptimehub | grep -q OIDC_; then echo "::error::single sign-on is on by default"; exit 1; fi
       - name: Upgrade from 0.1.1 with --reuse-values
         # Helm then renders with the old values, which lack newer keys and
         # still ask for the separate frontend

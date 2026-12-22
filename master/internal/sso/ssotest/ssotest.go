@@ -32,6 +32,8 @@ type Provider struct {
 	Kid      string
 	Listed   *rsa.PublicKey // what the provider says its key is
 	Refuse   bool           // the person presses Cancel
+	// RedirectURL is the only address it sends people back to
+	RedirectURL string
 
 	attempts map[string]url.Values // code -> how the sign-in was started
 }
@@ -59,7 +61,8 @@ func New(t *testing.T) *Provider {
 	})
 	mux.HandleFunc("/authorize", func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		if q.Get("tenant") != "1" || q.Get("client_id") != ClientID || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" {
+		if q.Get("tenant") != "1" || q.Get("client_id") != ClientID || q.Get("response_type") != "code" || q.Get("code_challenge_method") != "S256" ||
+			q.Get("redirect_uri") != p.RedirectURL {
 			http.Error(w, "bad request", http.StatusBadRequest)
 			return
 		}
@@ -71,7 +74,7 @@ func New(t *testing.T) *Provider {
 			p.attempts[code] = q
 			back.Set("code", code)
 		}
-		http.Redirect(w, r, q.Get("redirect_uri")+"?"+back.Encode(), http.StatusFound)
+		http.Redirect(w, r, p.RedirectURL+"?"+back.Encode(), http.StatusFound)
 	})
 	mux.HandleFunc("/token", p.token)
 	mux.HandleFunc("/userinfo", func(w http.ResponseWriter, r *http.Request) {

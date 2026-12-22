@@ -139,7 +139,26 @@ export interface AdminUser {
     email: string;
     name: string;
     role: AdminRole;
+    sso: boolean; // signs in with single sign-on
+    has_password: boolean;
     created_at: string;
+}
+
+export interface SignInOptions {
+    sso: string; // what to call it on the button; empty without single sign-on
+    password: boolean;
+}
+
+export interface ApiKey {
+    id: string;
+    name: string;
+    hint: string; // the key's first characters
+    role: AdminRole;
+    created_by: string;
+    expires_at: string | null;
+    last_used_at: string | null;
+    created_at: string;
+    token?: string; // the key itself, only returned when it is made
 }
 
 export type ChannelType = 'email' | 'slack' | 'discord' | 'telegram' | 'teams' | 'ntfy' | 'webhook';

@@ -3,10 +3,14 @@
 import { useQuery } from '@tanstack/react-query';
 import { getStatus, getPublicIncidents, getMaintenance } from '@/lib/api';
 import type { ServiceStatus, Incident, MaintenanceWindow } from '@/types';
-import { Activity, AlertTriangle, CheckCircle2, XCircle, Clock, Wrench } from 'lucide-react';
+import Logo from '@/components/Logo';
+import { overall, siteName } from '@/lib/site';
+import { useSite } from '@/lib/useSite';
+import { AlertTriangle, CheckCircle2, XCircle, Clock, Rss, Wrench } from 'lucide-react';
 
 export default function StatusPage() {
-    const { data: services, isLoading: servicesLoading } = useQuery<ServiceStatus[]>({
+    const site = useSite('Status');
+    const { data: services, isLoading: servicesLoading, isError, dataUpdatedAt } = useQuery<ServiceStatus[]>({
         queryKey: ['status'],
         queryFn: () => getStatus().then((r) => r.data),
     });
@@ -36,24 +40,16 @@ export default function StatusPage() {
     );
 
     // Overall status
-    const overallStatus = services?.every((s) => s.status === 'up')
-        ? 'operational'
-        : services?.some((s) => s.status === 'down')
-            ? 'outage'
-            : services?.some((s) => s.status === 'degraded')
-                ? 'degraded'
-                : 'unknown';
+    const overallStatus = services ? overall(services.map((s) => s.status)) : 'unknown';
 
     return (
         <div className="min-h-screen">
             {/* Header */}
             <header className="border-b border-slate-800">
                 <div className="max-w-4xl mx-auto px-6 py-6 flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                        <div className="w-10 h-10 bg-gradient-to-br from-brand-500 to-brand-700 rounded-xl flex items-center justify-center">
-                            <Activity className="w-5 h-5 text-white" />
-                        </div>
-                        <h1 className="text-xl font-bold text-white">UptimeHub</h1>
+                    <div className="flex items-center gap-3 min-w-0">
+                        {site?.homepage ? <a href={site.homepage}><Logo site={site} /></a> : <Logo site={site} />}
+                        <h1 className="text-xl font-bold text-white truncate">{siteName(site)}</h1>
                     </div>
                     <a
                         href="/admin/login"
@@ -65,8 +61,10 @@ export default function StatusPage() {
             </header>
 
             <main className="max-w-4xl mx-auto px-6 py-10 space-y-10 animate-fade-in">
+                {site?.description && <p className="text-slate-300 text-center whitespace-pre-line">{site.description}</p>}
+
                 {/* Overall Status Banner */}
-                <div className="glass-card p-8 text-center">
+                <div className="glass-card p-8 text-center" style={site?.color ? { borderTop: `3px solid ${site.color}` } : undefined}>
                     {servicesLoading ? (
                         <div className="flex items-center justify-center gap-3">
                             <div className="w-5 h-5 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
@@ -90,9 +88,11 @@ export default function StatusPage() {
                                 {overallStatus === 'outage' && 'Service Outage Detected'}
                                 {overallStatus === 'degraded' && 'Partial Service Degradation'}
                                 {overallStatus === 'unknown' && 'Status Unknown'}
+                                {overallStatus === 'empty' && 'No services here yet'}
                             </h2>
                             <p className="text-slate-400 mt-1 text-sm">
-                                Last updated: {new Date().toLocaleTimeString()}
+                                {dataUpdatedAt > 0 && `Last updated: ${new Date(dataUpdatedAt).toLocaleTimeString()}`}
+                                {isError && ' (can’t reach the server right now)'}
                             </p>
                         </>
                     )}
@@ -231,6 +231,11 @@ export default function StatusPage() {
 
                 {/* Footer */}
                 <footer className="text-center py-8 border-t border-slate-800">
+                    <p className="mb-3">
+                        <a href={`${process.env.NEXT_PUBLIC_API_URL || ''}/feed.atom`} className="text-sm text-slate-400 hover:text-white inline-flex items-center gap-1.5">
+                            <Rss className="w-4 h-4" /> Follow incidents by feed
+                        </a>
+                    </p>
                     <p className="text-sm text-slate-500">
                         Powered by <span className="text-brand-400 font-semibold">UptimeHub</span>
                     </p>

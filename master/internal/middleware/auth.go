@@ -26,9 +26,10 @@ func ValidRole(role string) bool {
 	return role == RoleAdmin || role == RoleViewer
 }
 
-// JWTAuth validates JWT tokens and API keys for admin endpoints. It loads the user on
-// every request, so deleting a user, changing their role or changing their
-// password takes effect immediately (tokens carry the user's token version).
+// JWTAuth validates JWT tokens and API keys for admin endpoints. It loads the
+// user on every request, so deleting a user, changing their role or changing
+// their password takes effect immediately (tokens carry the user's token
+// version).
 func JWTAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		authHeader := c.GetHeader("Authorization")
@@ -71,7 +72,7 @@ type sessionError string
 func (e sessionError) Error() string { return string(e) }
 
 const (
-	errInvalidToken  sessionError = "Invalid or expired token"
+	errBadSession    sessionError = "Invalid or expired token"
 	errInvalidClaims sessionError = "Invalid token claims"
 	errUserGone      sessionError = "User no longer exists"
 	errSignedOut     sessionError = "Session expired, please sign in again"
@@ -86,7 +87,7 @@ func SessionUser(db *gorm.DB, jwtSecret, tokenString string) (*models.AdminUser,
 		return []byte(jwtSecret), nil
 	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
 	if err != nil || !token.Valid {
-		return nil, errInvalidToken
+		return nil, errBadSession
 	}
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok {

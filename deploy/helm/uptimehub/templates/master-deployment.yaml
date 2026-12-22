@@ -135,6 +135,30 @@ spec:
                   key: METRICS_TOKEN
                   optional: true
             {{- end }}
+            {{- with .Values.master.oidc }}
+            {{- if .issuer }}
+            - name: OIDC_ISSUER
+              value: {{ .issuer | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ required "master.oidc.issuer needs master.oidc.clientId" .clientId | quote }}
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "uptimehub.master.secretName" $ }}
+                  key: OIDC_CLIENT_SECRET
+                  optional: true
+            {{- range $name, $value := dict "OIDC_NAME" .name "OIDC_SCOPES" .scopes "OIDC_GROUPS_CLAIM" .groupsClaim "OIDC_ADMIN_GROUPS" (join "," .adminGroups) "OIDC_VIEWER_GROUPS" (join "," .viewerGroups) "OIDC_DEFAULT_ROLE" .defaultRole "OIDC_TRUST_EMAIL" (ternary "true" "" (eq true .trustEmail)) }}
+            {{- if $value }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if eq (toString .Values.master.passwordLogin) "false" }}
+            - name: PASSWORD_LOGIN
+              value: "false"
+            {{- end }}
             {{- with .Values.master.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

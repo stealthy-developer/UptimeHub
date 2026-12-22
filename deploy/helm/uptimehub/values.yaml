@@ -52,6 +52,25 @@ master:
   adminPassword: ""
   existingSecret: ""
 
+  # Single sign-on with any OpenID Connect provider. Register UptimeHub there
+  # with the redirect address <publicUrl>/api/admin/sso/callback. See
+  # docs/single-sign-on.md in the repository.
+  oidc:
+    issuer: ""          # such as https://login.example.com/realms/company; empty = off
+    clientId: ""
+    # Set it here, or as the key OIDC_CLIENT_SECRET in master.existingSecret
+    clientSecret: ""
+    name: ""            # on the sign-in button, such as Google
+    scopes: ""          # empty = "openid email profile"
+    groupsClaim: ""     # empty = groups
+    adminGroups: []
+    viewerGroups: []
+    # admin or viewer for people in none of the groups; empty lets only those
+    # in who already have an account
+    defaultRole: ""
+    trustEmail: false   # believe email addresses the provider doesn't call verified
+  passwordLogin: true   # false leaves single sign-on as the only way in
+
   extraEnv: []
   resources:
     requests: { cpu: 50m, memory: 64Mi }
@@ -200,6 +219,9 @@ agent:
   # outage. The agent's role may then also list Deployments, StatefulSets and
   # DaemonSets. Only their images and a hash of the rest reach the master.
   watchChanges: false
+  # Lets the annotation monitoring.public put a service on the status page.
+  # Everyone who may annotate a Service in this cluster can then do that.
+  allowPublic: false
   defaultInterval: 30
   defaultTimeout: 10
   heartbeatInterval: 60

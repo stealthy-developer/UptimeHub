@@ -16,7 +16,7 @@ To monitor more clusters, install the separate `uptimehub-agent` chart in each o
 From the published chart (each release is pushed to GitHub Container Registry):
 
 ```bash
-helm install uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version 0.5.0 \
+helm install uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version 0.6.0 \
   -n uptimehub --create-namespace \
   --set ingress.enabled=true --set ingress.host=status.example.com
 ```
@@ -46,7 +46,7 @@ helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
 
 | Value | Default | Notes |
 |-------|---------|-------|
-| `imageTag` | `""` (the chart's appVersion) | Tag for both images, such as `0.5.0`; `latest` follows `main` |
+| `imageTag` | `""` (the chart's appVersion) | Tag for both images, such as `0.6.0`; `latest` follows `main` |
 | `master.existingSecret` | `""` | Secret with `JWT_SECRET` and optionally `ADMIN_PASSWORD` |
 | `master.env` | `production` | `development` relaxes the JWT secret check |
 | `sqlite.enabled` | `false` | Keep the data in one file on a volume, without PostgreSQL; for new, small installs |
@@ -59,6 +59,9 @@ helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
 | `master.alertGrouping` | `true` | One alert for services of an agent that fail together |
 | `master.certWarnDays` | `14` | Days before a TLS certificate runs out to warn first; `0` never warns |
 | `agent.watchChanges` | `false` | Alerts name new versions and restarts just before an outage. The agent may then also list Deployments, StatefulSets and DaemonSets |
+| `agent.allowPublic` | `false` | Lets the annotation `monitoring.public` put a service on the status page |
+| `master.oidc.issuer` | `""` | [Single sign-on](https://github.com/stealthy-developer/UptimeHub/blob/main/docs/single-sign-on.md) with a company login |
+| `master.passwordLogin` | `true` | `false` leaves single sign-on as the only way in |
 | `master.publicUrl` | the Ingress host | Alerts link to the service's page there |
 | `metrics.serviceMonitor.enabled` | `false` | Lets the Prometheus Operator scrape UptimeHub |
 | `metrics.prometheusRule.enabled` | `false` | Alert rules for the Prometheus Operator |

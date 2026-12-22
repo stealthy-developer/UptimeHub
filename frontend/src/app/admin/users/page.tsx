@@ -132,6 +132,7 @@ export default function UsersPage() {
                                         <td className="py-4 px-3 sm:px-6">
                                             <p className="font-medium text-white">{user.name || user.email}{isMe && <span className="text-xs text-slate-500 ml-2">(you)</span>}</p>
                                             <p className="text-xs text-slate-500 break-all">{user.email}</p>
+                                            {user.sso && <p className="text-xs text-brand-400 mt-0.5">Single sign-on</p>}
                                         </td>
                                         <td className="py-4 px-3 sm:px-6">
                                             <select
