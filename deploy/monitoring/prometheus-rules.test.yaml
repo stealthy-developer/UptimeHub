@@ -66,13 +66,13 @@ tests:
               description: "Forgotten has had no check result for 15 minutes. Check that it has an agent in the UptimeHub admin."
 
   - name: A certificate that wasn't renewed
-    interval: 1h
+    interval: 1m
     input_series:
       # Ten days left, sixty days left
       - series: 'uptimehub_service_certificate_expiry_timestamp_seconds{service_id="1",service_name="Shop",agent="eu"}'
-        values: '864000x5'
+        values: '864000x130'
       - series: 'uptimehub_service_certificate_expiry_timestamp_seconds{service_id="2",service_name="Blog",agent="eu"}'
-        values: '5184000x5'
+        values: '5184000x130'
     alert_rule_test:
       - eval_time: 2h
         alertname: UptimeHubCertificateExpiring
