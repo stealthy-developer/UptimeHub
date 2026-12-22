@@ -78,7 +78,7 @@ export default function ApiKeysPage() {
                         <label className="block text-sm font-medium text-slate-300">
                             It may
                             <select name="role" className="input-field appearance-none mt-1" defaultValue="viewer">
-                                <option value="viewer">Only read</option>
+                                <option value="viewer">Read-only</option>
                                 <option value="admin">Read and change</option>
                             </select>
                         </label>

@@ -345,8 +345,8 @@ Agent settings (master URL, enrollment token, intervals, which namespace to
 watch) are Helm values: see
 [deploy/helm/uptimehub-agent/values.yaml](deploy/helm/uptimehub-agent/values.yaml).
 
-Everything the admin does, a script can do too. Make a key under **Admin → API
-keys**, for example to add a service from a pipeline:
+Scripts can do what the admin does, except for accounts and the keys themselves. Make
+a key under **Admin → API keys**, for example to add a service from a pipeline:
 
 ```bash
 curl https://status.example.com/api/admin/services \
