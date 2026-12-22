@@ -36,6 +36,7 @@ const (
 
 // alertSender is a notifier.Service
 type alertSender interface {
+	// Notify with a nil alert only tells programs, which get every incident
 	Notify(alert *models.Incident, about []*models.Incident)
 	NotifyOnce(alert *models.Incident)
 }
@@ -157,6 +158,7 @@ func (o *OutageAlerts) process(ctx context.Context, now time.Time) (time.Duratio
 		if err != nil {
 			return 0, err
 		}
+		all = newest(all)
 		still := unresolved(all)
 		since, told := *incidents[0].ResolvedAt, *incidents[0].AlertedAt
 		for _, i := range incidents {
@@ -225,6 +227,22 @@ func (o *OutageAlerts) incidents(query *gorm.DB) ([]*models.Incident, error) {
 	return out, nil
 }
 
+// newest leaves out incidents of services that failed again later in the same
+// outage
+func newest(incidents []*models.Incident) []*models.Incident {
+	last := map[uuid.UUID]uuid.UUID{}
+	for _, i := range incidents { // oldest first
+		last[*i.ServiceID] = i.ID
+	}
+	var out []*models.Incident
+	for _, i := range incidents {
+		if last[*i.ServiceID] == i.ID {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
 func unresolved(incidents []*models.Incident) []*models.Incident {
 	var out []*models.Incident
 	for _, i := range incidents {
@@ -255,13 +273,32 @@ func (o *OutageAlerts) tellDown(incidents []*models.Incident, now time.Time) err
 	if err := o.mark(incidents, "alerted_at", now); err != nil {
 		return err
 	}
+	// People still think that a service is down when it was back for a moment
+	// and nobody told them
+	thinkDown := map[uuid.UUID]bool{}
+	for _, i := range all {
+		if i.AlertedAt != nil && i.RecoveryAlertedAt == nil {
+			thinkDown[*i.ServiceID] = true
+		}
+	}
+	var news []*models.Incident
+	for _, i := range newest(incidents) {
+		if !thinkDown[*i.ServiceID] {
+			news = append(news, i)
+		}
+	}
+	all = newest(all)
+	if len(news) == 0 {
+		o.send.Notify(nil, incidents)
+		return nil
+	}
 	if len(all) == 1 {
-		alert := *incidents[0]
+		alert := *news[0]
 		alert.Status, alert.ResolvedAt = "investigating", nil
 		o.send.Notify(&alert, []*models.Incident{&alert})
 		return nil
 	}
-	alert := downAlert(incidents, all)
+	alert := downAlert(news, all)
 	if where, err := o.wholeAgent(incidents[0].Service.AgentID, all); err != nil {
 		return err
 	} else if where != "" {
@@ -275,11 +312,25 @@ func (o *OutageAlerts) tellBack(incidents, all, still []*models.Incident, now ti
 	if err := o.mark(incidents, "recovery_alerted_at", now); err != nil {
 		return err
 	}
-	if len(all) == 1 {
-		o.send.Notify(incidents[0], incidents)
-		return nil
+	// Those that failed again are not back
+	latest := map[uuid.UUID]bool{}
+	for _, i := range all {
+		latest[i.ID] = true
 	}
-	o.send.Notify(backAlert(incidents, all, still), incidents)
+	var news []*models.Incident
+	for _, i := range incidents {
+		if latest[i.ID] {
+			news = append(news, i)
+		}
+	}
+	switch {
+	case len(news) == 0:
+		o.send.Notify(nil, incidents)
+	case len(all) == 1:
+		o.send.Notify(news[0], incidents)
+	default:
+		o.send.Notify(backAlert(news, all, still), incidents)
+	}
 	return nil
 }
 

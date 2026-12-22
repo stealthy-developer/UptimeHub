@@ -33,17 +33,23 @@ func (s *Service) SetPublicURL(url string) { s.publicURL = url }
 // Notify sends an alert to all enabled channels and records in the alert log
 // how that went. about are the incidents the alert tells people about: often
 // only the alert itself, or several that are one outage. Webhooks get each of
-// those in a message of its own, because programs read them.
+// those in a message of its own, because programs read them. A nil alert is
+// news for programs only.
 func (s *Service) Notify(alert *models.Incident, about []*models.Incident) {
 	channels := s.enabledChannels()
 	if len(channels) == 0 {
 		return
 	}
 
-	log.Printf("📢 Sending alerts for %q (%s) to %d channels", alert.Title, alert.Status, len(channels))
+	if alert != nil {
+		log.Printf("📢 Sending alerts for %q (%s) to %d channels", alert.Title, alert.Status, len(channels))
+	}
 
 	for _, channel := range channels {
 		if channel.Type != "webhook" {
+			if alert == nil {
+				continue
+			}
 			go s.sendToChannel(channel, alert, about)
 			continue
 		}

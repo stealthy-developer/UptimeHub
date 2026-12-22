@@ -15,11 +15,16 @@ import (
 
 // sent keeps alerts instead of sending them
 type sent struct {
-	alerts []models.Incident
-	about  []int
+	alerts   []models.Incident
+	about    []int
+	programs int // incidents that programs were told about
 }
 
 func (s *sent) Notify(alert *models.Incident, about []*models.Incident) {
+	s.programs += len(about)
+	if alert == nil {
+		return
+	}
 	s.alerts, s.about = append(s.alerts, *alert), append(s.about, len(about))
 }
 func (s *sent) NotifyOnce(alert *models.Incident) { s.Notify(alert, nil) }
@@ -166,6 +171,26 @@ func TestServicesFailTogether(t *testing.T) {
 	o.check(true, svcs[2], svcs[3])
 	o.want(o.after(4*time.Minute), "All 4 services are back [resolved]")
 	o.want(o.after(time.Hour), "")
+}
+
+// One service goes back and forth while the others stay down
+func TestAFlappingServiceInAnOutage(t *testing.T) {
+	o := newOutageTest(t, "uptimehub_services_outage_flapping", true)
+	svcs := o.services(o.agent("eu"), "shop", "blog", "mail")
+	o.check(false, svcs...)
+	o.want(o.after(0), "3 services are down [investigating]")
+	o.check(true, svcs[0])
+	o.want(o.after(10*time.Second), "")
+	o.check(false, svcs[0])
+	// People were not told that it was back, so there is no news for them
+	o.want(o.after(20*time.Second), "")
+	o.want(o.after(5*time.Minute), "")
+	o.check(true, svcs...)
+	o.want(o.after(10*time.Minute), "All 3 services are back [resolved]")
+	// Down and back, for 3 services and once more for shop
+	if o.sent.programs != 8 {
+		t.Errorf("programs got %d messages, want 8", o.sent.programs)
+	}
 }
 
 func countOutages(o *outageTest) int64 {
