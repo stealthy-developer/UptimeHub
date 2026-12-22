@@ -261,7 +261,7 @@ The admin pages on a phone:
 
 <img src="docs/images/admin-phone.png" alt="Dashboard, services and incidents in the admin on a phone" width="900">
 
-More: [alert channels](docs/images/admin-alerts.png), [the whole status page](docs/images/status-page-full.png).
+More: [alert channels and the fire drill](docs/images/admin-alerts.png), [the whole status page](docs/images/status-page-full.png).
 All screenshots are taken from the real app running on the demo data, by the
 [Screenshots workflow](.github/workflows/screenshots.yml).
 

@@ -463,7 +463,7 @@ func (d *demo) seedIncidents() error {
 			severity: "major", started: 6*24*time.Hour + 3*time.Hour - 20*time.Second, duration: 5 * time.Minute, status: "resolved",
 			updates: []update{
 				{6*24*time.Hour + 3*time.Hour - 20*time.Second, "investigating", "Service Session Cache was detected as down. Investigating the issue."},
-				{6*24*time.Hour + 2*time.Hour + 55*time.Minute, "resolved", "Service Session Cache has recovered and is operational."},
+				{6*24*time.Hour + 2*time.Hour + 55*time.Minute - 20*time.Second, "resolved", "Service Session Cache has recovered and is operational."},
 			},
 		},
 		{
