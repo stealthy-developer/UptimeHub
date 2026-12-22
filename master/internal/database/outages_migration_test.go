@@ -39,9 +39,9 @@ func TestMigrationKeepsToldIncidentsQuiet(t *testing.T) {
 				`INSERT INTO services (id, name, url, status, is_public) VALUES
 					('00000000-0000-0000-0000-000000000001', 'shop', 'http://shop', 'down', false)`,
 				`INSERT INTO incidents (id, service_id, title, status, severity, started_at, resolved_at, is_manual) VALUES
-					('00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000001', 'open', 'investigating', 'major', '2026-12-22 10:00:00.000000000+00:00', NULL, false),
-					('00000000-0000-0000-0000-000000000012', '00000000-0000-0000-0000-000000000001', 'over', 'resolved', 'major', '2026-12-21 10:00:00.000000000+00:00', '2026-12-21 11:00:00.000000000+00:00', false),
-					('00000000-0000-0000-0000-000000000013', NULL, 'by hand', 'investigating', 'minor', '2026-12-20 10:00:00.000000000+00:00', NULL, true)`,
+					('00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000001', 'open', 'investigating', 'major', '2026-12-22 10:00:00.000000+00:00', NULL, false),
+					('00000000-0000-0000-0000-000000000012', '00000000-0000-0000-0000-000000000001', 'over', 'resolved', 'major', '2026-12-21 10:00:00.000000+00:00', '2026-12-21 11:00:00.000000+00:00', false),
+					('00000000-0000-0000-0000-000000000013', NULL, 'by hand', 'investigating', 'minor', '2026-12-20 10:00:00.000000+00:00', NULL, true)`,
 			} {
 				if err := db.Exec(stmt).Error; err != nil {
 					t.Fatal(err)

@@ -88,6 +88,7 @@ Every per-service metric has the labels `service_id`, `service_name`,
 | `uptimehub_service_status{status}` | 1 for the current status (`up`, `degraded`, `down`, `unknown`), 0 for the others |
 | `uptimehub_service_response_time_seconds` | How long the latest check took |
 | `uptimehub_service_last_check_timestamp_seconds` | When the latest check ran |
+| `uptimehub_service_certificate_expiry_timestamp_seconds` | When the TLS certificate runs out. Only for https addresses |
 | `uptimehub_service_in_maintenance` | 1 during a maintenance window |
 | `uptimehub_service_uptime_ratio{window}` | Average daily uptime over `7d`, `30d` or `90d`, from 0 to 1, as on the status page |
 | `uptimehub_agent_up{agent, agent_group}` | 0 when an agent stopped reporting |
@@ -109,6 +110,7 @@ and silences.
 | `UptimeHubServiceDown` | A service is down and not in maintenance |
 | `UptimeHubAgentOffline` | An agent stopped reporting for a minute after UptimeHub marked it offline |
 | `UptimeHubServiceNotChecked` | Nobody has checked a service for 15 minutes, for example because it has no agent |
+| `UptimeHubCertificateExpiring` | A TLS certificate runs out in less than 14 days |
 | `UptimeHubDown` | UptimeHub itself doesn't answer |
 
 `UptimeHubDown` is worth having even if you use UptimeHub's own alerts: it is

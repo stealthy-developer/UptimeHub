@@ -37,6 +37,15 @@ groups:
           summary: "Nobody checks {{ $labels.service_name }}"
           description: "{{ $labels.service_name }} has had no check result for 15 minutes. Check that it has an agent in the UptimeHub admin."
 
+      - alert: UptimeHubCertificateExpiring
+        expr: uptimehub_service_certificate_expiry_timestamp_seconds - time() < 14 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The TLS certificate of {{ $labels.service_name }} runs out in {{ $value | humanizeDuration }}"
+          description: "Certificates usually renew themselves well before this. Check what renews this one."
+
       - alert: UptimeHubDown
         expr: absent(uptimehub_build_info)
         for: 5m

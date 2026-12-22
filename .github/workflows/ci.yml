@@ -202,6 +202,13 @@ jobs:
       - uses: actions/checkout@v4
       - run: ./scripts/check-one-container.sh
 
+  cluster:
+    name: Kubernetes cluster (install + upgrade)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/check-cluster.sh 0.3.0
+
   footprint:
     name: Memory and size with 100 services (${{ matrix.data }})
     runs-on: ubuntu-latest
@@ -216,7 +223,7 @@ jobs:
   docker:
     name: Docker image (${{ matrix.component }})
     runs-on: ubuntu-latest
-    needs: [go, frontend, monitoring, upgrade, one-container]
+    needs: [go, frontend, monitoring, upgrade, one-container, cluster]
     permissions:
       contents: read
       packages: write

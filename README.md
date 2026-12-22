@@ -66,6 +66,10 @@ should follow what you deploy.
 - **Kubernetes auto-discovery:** Services (checked over cluster DNS) and Ingresses (checked on their hostnames) with a label
 - **Multi-cluster:** one master, any number of agents enrolled with group tokens
 - **Automatic incidents:** opened after a set number of failed checks in a row, resolved on recovery
+- **One alert per outage:** services that fail together are one message, not twenty, and one more when they are back
+- **What changed just before:** the alert names the new version, restart or certificate that came minutes earlier, for Docker containers and, [when you turn it on](docs/architecture.md#what-changed-before-an-outage), in Kubernetes
+- **Certificate warnings** 14, 7, 3 and 1 days before a TLS certificate runs out
+- **Fire drill:** play an outage and see which alerts arrive, and how fast
 - **The reason it's down:** "Connection refused", "HTTP 503" or "TLS certificate expired" in the alert and the incident, with the full error, recent failures and response times on each service's page
 - **Alerts:** email, Slack, Discord, Telegram, Microsoft Teams, ntfy (push on your phone) and webhooks, with a test button for each channel
 - **Prometheus and Grafana:** metrics for every service, a ready-made dashboard and alert rules, so Alertmanager can reach PagerDuty, Opsgenie and the rest ([how](docs/prometheus-grafana.md))
@@ -74,6 +78,8 @@ should follow what you deploy.
 - **HTTP and TCP checks** with per-service interval, timeout, retries and failure threshold
 - **Admin dashboard** that works on a phone, with users and two roles (admin, viewer)
 - **Ready to operate:** Helm charts, health probes, JSON logs, versioned database migrations, an [OpenAPI spec](docs/openapi.yaml)
+
+<img src="docs/images/admin-outage.png" alt="Two services that failed together, with the new version that was started 4 minutes before" width="800">
 
 ## Quick start
 
@@ -314,6 +320,8 @@ lists all of them; the main ones:
 | `BUILTIN_CHECKS` | `true` | Let the master check services itself |
 | `AGENT_OFFLINE_AFTER` | `180` | Seconds without a heartbeat before an agent is marked offline |
 | `PUBLIC_URL` | empty | Where people open UptimeHub, such as `https://status.example.com`; alerts link to the service's page |
+| `ALERT_GROUPING` | `true` | One alert for services of an agent that fail together; `false` sends one for each |
+| `CERT_WARN_DAYS` | `14` | Days before a TLS certificate runs out to warn for the first time; `0` turns the warnings off |
 | `METRICS_TOKEN` | empty | When set, `/metrics` needs `Authorization: Bearer <token>` |
 | `METRICS_SERVICES` | on with `METRICS_TOKEN` | Adds every service by name to `/metrics`, see [docs/prometheus-grafana.md](docs/prometheus-grafana.md) |
 
@@ -329,21 +337,17 @@ described in [docs/openapi.yaml](docs/openapi.yaml).
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
 
-**v0.5: smarter about outages**
-
-- [ ] What changed just before: a new version, a restart, a certificate
-- [ ] One alert when many services fail for the same reason
-- [ ] Fire drill: play an outage and see which alerts arrive, and how fast
-- [ ] A copy of the status page that stays up when the server doesn't
-- [ ] TLS certificate expiry warnings
-- [ ] A tool to move from the data file to PostgreSQL
-
 **v0.6: for teams**
 
 - [ ] API keys, so scripts and pipelines can use the API
 - [ ] More discovery annotations (name, group, interval, public, ignore) and Gateway API routes
 - [ ] Status page branding, subscriptions and badges
 - [ ] Single sign-on
+
+**After that**
+
+- [ ] A copy of the status page that stays up when the server doesn't
+- [ ] A tool to move from the data file to PostgreSQL
 
 ## Contributing
 
