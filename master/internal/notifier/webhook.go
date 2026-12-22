@@ -15,14 +15,18 @@ import (
 // incident and the service's name and status, without internal details such
 // as agent IDs or discovery keys.
 type WebhookPayload struct {
-	ID          string          `json:"id"`
-	Title       string          `json:"title"`
-	Description string          `json:"description"`
-	Status      string          `json:"status"`
-	Severity    string          `json:"severity"`
-	StartedAt   time.Time       `json:"started_at"`
-	ResolvedAt  *time.Time      `json:"resolved_at"`
-	Service     *WebhookService `json:"service,omitempty"`
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+	Status      string `json:"status"`
+	Severity    string `json:"severity"`
+	// Cause says why the service was seen as down; empty if unknown
+	Cause string `json:"cause,omitempty"`
+	// URL is the service's page in the admin UI, when PUBLIC_URL is set
+	URL        string          `json:"url,omitempty"`
+	StartedAt  time.Time       `json:"started_at"`
+	ResolvedAt *time.Time      `json:"resolved_at"`
+	Service    *WebhookService `json:"service,omitempty"`
 }
 
 type WebhookService struct {
@@ -39,6 +43,7 @@ func newWebhookPayload(incident *models.Incident) WebhookPayload {
 		Description: incident.Description,
 		Status:      incident.Status,
 		Severity:    incident.Severity,
+		Cause:       incident.Cause,
 		StartedAt:   incident.StartedAt,
 		ResolvedAt:  incident.ResolvedAt,
 	}
@@ -69,7 +74,9 @@ func (s *Service) sendWebhook(channel models.NotificationChannel, incident *mode
 	}
 
 	// Send the incident as JSON payload
-	payloadBytes, err := json.Marshal(newWebhookPayload(incident))
+	payload := newWebhookPayload(incident)
+	payload.URL = s.serviceLink(incident)
+	payloadBytes, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}

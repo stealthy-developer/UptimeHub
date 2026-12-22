@@ -55,7 +55,7 @@ func (s *Service) sendSlack(channel models.NotificationChannel, incident *models
 			{
 				Color:  color,
 				Title:  incident.Title,
-				Text:   incident.Description,
+				Text:   s.alertText(incident),
 				Footer: "UptimeHub",
 				Ts:     time.Now().Unix(),
 			},

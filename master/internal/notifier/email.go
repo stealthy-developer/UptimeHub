@@ -39,7 +39,7 @@ func (s *Service) sendEmail(channel models.NotificationChannel, incident *models
 	}
 
 	body := fmt.Sprintf("Incident: %s\nStatus: %s\nSeverity: %s\nStarted At: %s\n\n%s",
-		incident.Title, incident.Status, incident.Severity, incident.StartedAt.Format(time.RFC1123), incident.Description)
+		incident.Title, incident.Status, incident.Severity, incident.StartedAt.Format(time.RFC1123), s.alertText(incident))
 
 	msg := []byte("From: " + cfg.From + "\r\n" +
 		"To: " + strings.Join(cfg.To, ", ") + "\r\n" +

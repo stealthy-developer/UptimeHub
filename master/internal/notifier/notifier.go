@@ -15,12 +15,18 @@ import (
 // Service manages notification channels and sends alerts
 type Service struct {
 	db *gorm.DB
+	// publicURL is where people open UptimeHub; empty sends no links
+	publicURL string
 }
 
 // NewService creates a new notification service
 func NewService(db *gorm.DB) *Service {
 	return &Service{db: db}
 }
+
+// SetPublicURL makes alerts link to the service's page in the admin UI at
+// url. Call it before the first alert is sent.
+func (s *Service) SetPublicURL(url string) { s.publicURL = url }
 
 // Notify sends alerts for a given incident to all enabled channels and
 // records each attempt in the alert log

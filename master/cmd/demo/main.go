@@ -246,7 +246,7 @@ func (d *demo) seedAgents() error {
 			Token:         randomTokenHash(),
 			Status:        status,
 			LastHeartbeat: &heartbeat,
-			Metadata:      models.JSON{"version": "0.1.0", "cluster": a.Cluster},
+			Metadata:      models.JSON{"version": "0.2.0", "cluster": a.Cluster},
 			CreatedAt:     d.now.AddDate(0, -4, 2),
 		}
 		if err := d.db.Create(&agent).Error; err != nil {
@@ -287,9 +287,10 @@ func (d *demo) seedServices() error {
 }
 
 // seedHistory writes 89 days of daily uptime aggregations, hourly
-// aggregations for the last day, and raw check results for today. The
-// master's aggregator recomputes today's numbers from those check results,
-// so they stay consistent while the demo runs.
+// aggregations for the last day, and raw check results since the start of
+// yesterday, so the service pages have a full day of response times. The
+// master's aggregator recomputes both days from those check results, so they
+// stay consistent while the demo runs.
 func (d *demo) seedHistory() error {
 	today := time.Date(d.now.Year(), d.now.Month(), d.now.Day(), 0, 0, 0, 0, time.UTC)
 
@@ -325,17 +326,21 @@ func (d *demo) seedHistory() error {
 			return fmt.Errorf("history for %s: %w", s.Name, err)
 		}
 
-		// The staging agent went silent hours ago, so it has no checks today
+		// The staging agent went silent hours ago, so it has no recent checks
 		if s.Agent == "staging" {
 			continue
 		}
-		todayPct := 100.0
-		if bad, ok := s.BadDays[0]; ok {
-			todayPct = bad
-		}
 		var results []models.CheckResult
-		for t := today; t.Before(d.now); t = t.Add(checkEvery) {
-			results = append(results, d.checkResult(s, id, agentID, t, todayPct))
+		for t := today.AddDate(0, 0, -1); t.Before(d.now); t = t.Add(checkEvery) {
+			daysAgo := 0
+			if t.Before(today) {
+				daysAgo = 1
+			}
+			pct := 100.0
+			if bad, ok := s.BadDays[daysAgo]; ok {
+				pct = bad
+			}
+			results = append(results, d.checkResult(s, id, agentID, t, pct))
 		}
 		if err := d.db.CreateInBatches(results, 500).Error; err != nil {
 			return fmt.Errorf("check results for %s: %w", s.Name, err)
@@ -366,9 +371,9 @@ func (d *demo) checkResult(s demoService, id, agentID uuid.UUID, at time.Time, d
 	case s.Type == "http":
 		r.StatusCode = 503
 		r.ResponseTime = d.jitter(s.Latency * 3)
-		r.ErrorMessage = "unexpected status code 503"
+		r.ErrorMessage = "unhealthy status code: 503"
 	default:
-		r.ErrorMessage = "dial tcp: i/o timeout"
+		r.ErrorMessage = "TCP connection failed: dial tcp: i/o timeout"
 		r.ResponseTime = 10000
 	}
 	return r
@@ -393,6 +398,7 @@ func (d *demo) seedIncidents() error {
 		title    string
 		desc     string
 		severity string
+		cause    string
 		manual   bool
 		started  time.Duration // ago
 		duration time.Duration // 0 = still open
@@ -409,7 +415,7 @@ func (d *demo) seedIncidents() error {
 			},
 		},
 		{
-			service: "Checkout API", title: "Checkout API is experiencing issues",
+			service: "Checkout API", title: "Checkout API is experiencing issues", cause: "Connection refused",
 			severity: "major", started: 6*24*time.Hour + 3*time.Hour, duration: 31 * time.Minute, status: "resolved",
 			updates: []update{
 				{6*24*time.Hour + 3*time.Hour, "investigating", "Service Checkout API was detected as down. Investigating the issue."},
@@ -417,7 +423,7 @@ func (d *demo) seedIncidents() error {
 			},
 		},
 		{
-			service: "Product Search", title: "Product Search is experiencing issues",
+			service: "Product Search", title: "Product Search is experiencing issues", cause: "HTTP 503 Service Unavailable",
 			severity: "major", started: 23*24*time.Hour + 9*time.Hour, duration: 48 * time.Minute, status: "resolved",
 			updates: []update{
 				{23*24*time.Hour + 9*time.Hour, "investigating", "Service Product Search was detected as down. Investigating the issue."},
@@ -445,7 +451,7 @@ func (d *demo) seedIncidents() error {
 		}
 		row := models.Incident{
 			ID: uuid.New(), ServiceID: &serviceID, Title: inc.title, Description: desc,
-			Status: inc.status, Severity: inc.severity, StartedAt: started, IsManual: inc.manual,
+			Status: inc.status, Severity: inc.severity, Cause: inc.cause, StartedAt: started, IsManual: inc.manual,
 			CreatedAt: started,
 		}
 		if inc.duration > 0 {

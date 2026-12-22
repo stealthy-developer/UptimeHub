@@ -170,22 +170,39 @@ func (p periodStats) uptimePct() float64 {
 	return math.Round(pct*100) / 100
 }
 
-func (s *AggregatorService) aggregateService(svc models.Service, periodType string, start, end time.Time) error {
-	// The running period only counts up to now
-	countUntil := end
+// loadPeriodStats adds up a service's checks between two moments
+func loadPeriodStats(db *gorm.DB, svc models.Service, start, end time.Time) (periodStats, error) {
+	// A running period only counts up to now
 	if now := time.Now().UTC(); now.Before(end) {
-		countUntil = now
+		end = now
 	}
 	reach := checkReach(svc.CheckInterval)
 
 	var stats periodStats
-	if err := s.db.Raw(periodStatsSQL, map[string]interface{}{
+	err := db.Raw(periodStatsSQL, map[string]interface{}{
 		"service": svc.ID,
 		"start":   start,
-		"end":     countUntil,
+		"end":     end,
 		"from":    start.Add(-reach), // the check before the period covers its first moments
 		"reach":   reach.Seconds(),
-	}).Scan(&stats).Error; err != nil {
+	}).Scan(&stats).Error
+	return stats, err
+}
+
+// UptimeSince returns a service's uptime percentage from start until now,
+// worked out from its check results, or nil when it wasn't checked
+func UptimeSince(db *gorm.DB, svc models.Service, start time.Time) (*float64, error) {
+	stats, err := loadPeriodStats(db, svc, start, time.Now().UTC())
+	if err != nil || stats.Total == 0 {
+		return nil, err
+	}
+	pct := stats.uptimePct()
+	return &pct, nil
+}
+
+func (s *AggregatorService) aggregateService(svc models.Service, periodType string, start, end time.Time) error {
+	stats, err := loadPeriodStats(s.db, svc, start, end)
+	if err != nil {
 		return err
 	}
 	if stats.Total == 0 {
