@@ -46,52 +46,55 @@ func (c Config) Validate() error {
 	if c.URL != "" && !isWebAddress(c.URL) {
 		return fmt.Errorf("STATUS_COPY_URL must start with https:// or http://, not %q", c.URL)
 	}
-	_, err := c.target()
+	_, _, err := c.target()
 	return err
 }
 
 // target is somewhere to put the page
 type target interface {
 	put(ctx context.Context, page []byte) error
-	String() string // for people who can sign in
 }
 
-func (c Config) target() (target, error) {
+// target returns where to put the page, and the name of that place for people
+// who can sign in
+func (c Config) target() (to target, place string, err error) {
 	if filepath.IsAbs(c.To) {
-		return folder{file: withPage(c.To)}, nil
+		file := withPage(c.To)
+		return folder{file: file}, file, nil
 	}
 	rest, ok := strings.CutPrefix(c.To, "s3://")
 	if !ok {
-		return nil, fmt.Errorf("STATUS_COPY_TO must be s3://bucket or the full path of a folder, not %q", c.To)
+		return nil, "", fmt.Errorf("STATUS_COPY_TO must be s3://bucket or the full path of a folder, not %q", c.To)
 	}
 	bucket, key, _ := strings.Cut(rest, "/")
 	if bucket == "" || strings.ContainsAny(bucket, "?#@: ") {
-		return nil, fmt.Errorf("STATUS_COPY_TO has no valid bucket name: %q", c.To)
+		return nil, "", fmt.Errorf("STATUS_COPY_TO has no valid bucket name: %q", c.To)
 	}
 	if c.KeyID == "" || c.SecretKey == "" {
-		return nil, errors.New("STATUS_COPY_TO needs STATUS_COPY_ACCESS_KEY_ID and STATUS_COPY_SECRET_ACCESS_KEY")
+		return nil, "", errors.New("STATUS_COPY_TO needs STATUS_COPY_ACCESS_KEY_ID and STATUS_COPY_SECRET_ACCESS_KEY")
 	}
 	region := c.Region
 	if region == "" {
-		region = "us-east-1" // Cloudflare R2, Google and MinIO take it too
+		region = "us-east-1" // Cloudflare R2 and Google take it too
 	}
 	endpoint := strings.TrimRight(c.Endpoint, "/")
 	if endpoint == "" {
 		endpoint = "https://s3." + region + ".amazonaws.com"
 	}
 	if !isWebAddress(endpoint) {
-		return nil, fmt.Errorf("STATUS_COPY_ENDPOINT must start with https:// or http://, not %q", c.Endpoint)
+		return nil, "", fmt.Errorf("STATUS_COPY_ENDPOINT must start with https:// or http://, not %q", c.Endpoint)
 	}
 	base, _ := url.Parse(endpoint)
 	if base.User != nil || base.RawQuery != "" || base.Fragment != "" {
-		return nil, errors.New("STATUS_COPY_ENDPOINT must be only the address of the storage service")
+		return nil, "", errors.New("STATUS_COPY_ENDPOINT must be only the address of the storage service")
 	}
+	key = strings.TrimPrefix(withPage("/"+key), "/")
 	return &bucketTarget{
 		endpoint: base,
 		bucket:   bucket,
-		key:      strings.TrimPrefix(withPage("/"+key), "/"),
+		key:      key,
 		signer:   signer{keyID: c.KeyID, secret: c.SecretKey, region: region},
-	}, nil
+	}, "s3://" + bucket + "/" + key + " at " + base.Host, nil
 }
 
 // withPage adds the page's name to a folder

@@ -63,8 +63,7 @@ func TestConfig(t *testing.T) {
 			if err := tt.cfg.Validate(); err != nil {
 				got = err.Error()
 			} else {
-				to, _ := tt.cfg.target()
-				got = to.String()
+				_, got, _ = tt.cfg.target()
 			}
 			if !strings.Contains(got, tt.want) {
 				t.Errorf("got %q, want %q", got, tt.want)
@@ -86,7 +85,7 @@ func TestPutInBucket(t *testing.T) {
 		answer(w)
 	}))
 	defer server.Close()
-	to, err := Config{To: "s3://my-bucket/our status", Endpoint: server.URL + "/storage", Region: "auto", KeyID: "KEYID", SecretKey: "very-secret"}.target()
+	to, _, err := Config{To: "s3://my-bucket/our status", Endpoint: server.URL + "/storage", Region: "auto", KeyID: "KEYID", SecretKey: "very-secret"}.target()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +125,7 @@ func TestPutInBucket(t *testing.T) {
 
 func TestPutInFolder(t *testing.T) {
 	dir := t.TempDir()
-	to, err := Config{To: dir}.target()
+	to, _, err := Config{To: dir}.target()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +140,7 @@ func TestPutInFolder(t *testing.T) {
 	if files, _ := os.ReadDir(dir); len(files) != 1 {
 		t.Errorf("there are %d files", len(files))
 	}
-	gone, _ := Config{To: filepath.Join(dir, "gone")}.target()
+	gone, _, _ := Config{To: filepath.Join(dir, "gone")}.target()
 	if err := gone.put(t.Context(), nil); err == nil || !strings.Contains(err.Error(), "is not there") {
 		t.Errorf("a missing folder: %v", err)
 	}
@@ -283,7 +282,6 @@ type fakeTarget struct {
 	page []byte
 }
 
-func (f *fakeTarget) String() string { return "somewhere" }
 func (f *fakeTarget) put(_ context.Context, page []byte) error {
 	if f.err == nil {
 		f.page = page

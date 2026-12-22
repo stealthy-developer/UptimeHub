@@ -22,6 +22,7 @@
         var page = document.getElementById('page');
         var old = age() > Number(page.dataset.oldAfter);
         page.classList.toggle('old', old);
+        page.classList.add('sure'); // where scripts don't run, readers judge the time themselves
         document.getElementById('old').hidden = !old;
         document.getElementById('age').textContent = '(' + ago(age()) + ')';
         page.querySelectorAll('time').forEach(function (t) {

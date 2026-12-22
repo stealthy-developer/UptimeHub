@@ -28,7 +28,7 @@
 <h2 class="now {{.Class}}">{{.Headline}}</h2>
 <h2 class="then">Current status unknown</h2>
 <p class="small">Last updated: {{when .CopiedAt}} <span id="age"></span></p>
-<noscript><p class="small">If that is more than {{.OldAfterText}} ago, the server that keeps this page up to date may be down.</p></noscript>
+<p class="small unsure">If that is more than {{.OldAfterText}} ago, the server that keeps this page up to date may be down.</p>
 </section>
 {{if .Open}}
 <section>

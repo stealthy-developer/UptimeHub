@@ -223,6 +223,7 @@ async function captureCopy() {
     let { context, copy } = await open();
     await copy.goto(COPY_URL);
     await copy.getByText('less than 2 minutes ago').waitFor();
+    if (await copy.getByText('If that is more than').isVisible()) throw new Error('The copy leaves it to people to judge its age');
     await copy.getByText('Partial Service Degradation').waitFor();
     if (await copy.locator('time', { hasText: 'UTC' }).count()) throw new Error('The copy shows UTC');
     await isOld(copy, false, 'when it is new');

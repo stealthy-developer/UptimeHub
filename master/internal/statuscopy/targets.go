@@ -23,8 +23,6 @@ import (
 // folder that something else sends on
 type folder struct{ file string }
 
-func (f folder) String() string { return f.file }
-
 func (f folder) put(_ context.Context, page []byte) error {
 	// Written next to it first, so that nobody ever gets half a page
 	next := filepath.Join(filepath.Dir(f.file), "."+filepath.Base(f.file)+".new")
@@ -44,10 +42,6 @@ type bucketTarget struct {
 	bucket   string
 	key      string
 	signer   signer
-}
-
-func (b *bucketTarget) String() string {
-	return "s3://" + b.bucket + "/" + b.key + " at " + b.endpoint.Host
 }
 
 // storage has no redirects: a storage service that sends one means another

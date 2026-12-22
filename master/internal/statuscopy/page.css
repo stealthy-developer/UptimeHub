@@ -25,7 +25,7 @@ main .small{font-size:12px;color:#94a3b8;font-variant-numeric:tabular-nums}
 .top h2.down::before{background:#f87171}
 .top h2.degraded::before{background:#fbbf24}
 main .top p{font-size:14px}
-.then,.old .now{display:none}
+.then,.old .now,.sure .unsure{display:none}
 .old .then{display:block}
 #old{border:1px solid #b45309;background:#2b1d0e;border-radius:16px;padding:16px 20px;color:#fde68a}
 #old[hidden]{display:none}

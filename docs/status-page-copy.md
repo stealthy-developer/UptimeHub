@@ -59,10 +59,10 @@ wrong, and has a button to copy right away.
 | Cloudflare R2 | `https://<account>.r2.cloudflarestorage.com` | leave empty |
 | Backblaze B2 | `https://s3.<region>.backblazeb2.com` | the one in the endpoint |
 | Google Cloud Storage, with an HMAC key | `https://storage.googleapis.com` | leave empty |
-| MinIO and others | its address | leave empty, or what it is set to |
+| SeaweedFS, Garage, MinIO and others | its address | leave empty, or what it is set to |
 
-UptimeHub's own tests run against MinIO. The others follow the same protocol and
-their own documentation.
+UptimeHub's own tests run against SeaweedFS. The other lines come from the providers'
+documentation. If yours needs something else, please open an issue.
 
 ### Let people read it
 

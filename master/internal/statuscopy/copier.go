@@ -43,6 +43,7 @@ type State struct {
 // Copier makes a new copy again and again
 type Copier struct {
 	target   target
+	place    string // what the target is called
 	url      string
 	interval time.Duration
 	load     func(context.Context) (Page, error)
@@ -60,19 +61,19 @@ type Copier struct {
 // is called when copying has failed for a while, and with an empty problem
 // when it works again.
 func New(cfg Config, load func(context.Context) (Page, error), tell func(problem string, since time.Time)) (*Copier, error) {
-	to, err := cfg.target()
+	to, place, err := cfg.target()
 	if err != nil {
 		return nil, err
 	}
 	return &Copier{
-		target: to, url: cfg.URL, interval: cfg.Interval, load: load, tell: tell,
-		state: State{Target: to.String(), URL: cfg.URL, IntervalSeconds: int(cfg.Interval / time.Second)},
+		target: to, place: place, url: cfg.URL, interval: cfg.Interval, load: load, tell: tell,
+		state: State{Target: place, URL: cfg.URL, IntervalSeconds: int(cfg.Interval / time.Second)},
 	}, nil
 }
 
 // Start copies now and then at every interval, until ctx is cancelled
 func (c *Copier) Start(ctx context.Context) {
-	log.Printf("📄 Copying the status page to %s %s", c.target, every(c.interval))
+	log.Printf("📄 Copying the status page to %s %s", c.place, every(c.interval))
 	go func() {
 		ticker := time.NewTicker(c.interval)
 		defer ticker.Stop()
@@ -164,7 +165,7 @@ func (c *Copier) note(now time.Time, size int, err error) {
 	case err != nil && after.Problem != before.Problem:
 		log.Printf("⚠️  Copying the status page failed: %v", err)
 	case err == nil && (before.Problem != "" || before.CopiedAt == nil):
-		log.Printf("📄 The status page is copied to %s (%d KB)", c.target, (size+1023)/1024)
+		log.Printf("📄 The status page is copied to %s (%d KB)", c.place, (size+1023)/1024)
 	}
 	switch {
 	case err != nil && !c.told && now.Sub(*after.ProblemSince) >= tellAfter:

@@ -88,13 +88,17 @@ wait_for "$base" || fail "the backup does not start"
 docker rm -f uh-one > /dev/null
 
 echo "── A copy of the status page that outlives the server"
-# MinIO stands in for the storage service: it checks signatures like the others
+# SeaweedFS stands in for the storage service: it checks signatures like the others
 storage=http://localhost:18086 base=http://localhost:18084
-docker run -d --name uh-one-storage --network host -e MINIO_ROOT_USER=uptimehub -e MINIO_ROOT_PASSWORD=a-long-secret \
-  minio/minio:RELEASE.2025-09-07T16-13-09Z server /data --address :18086 > /dev/null
-mc() { docker exec uh-one-storage mc "$@" > /dev/null; }
-for i in $(seq 1 60); do mc alias set here $storage uptimehub a-long-secret 2> /dev/null && break; sleep 0.5; done
-mc mb here/status
+storage_for() { # what people without a key may do
+  echo '{"identities": [{"name": "uptimehub", "credentials": [{"accessKey": "uptimehub", "secretKey": "a-long-secret"}], "actions": ["Admin", "Read", "Write", "List"]}, {"name": "anonymous", "actions": ['"$1"']}]}' > /tmp/uh-storage.json
+}
+storage_for ''
+chmod a+r /tmp/uh-storage.json
+docker run -d --name uh-one-storage -p 18086:8333 -v /tmp/uh-storage.json:/etc/uh-storage.json:ro chrislusf/seaweedfs:4.58 \
+  server -dir=/data -s3 -s3.config=/etc/uh-storage.json > /dev/null
+new_bucket() { curl -fsS -o /dev/null -X PUT --aws-sigv4 aws:amz:us-east-1:s3 --user uptimehub:a-long-secret "$storage/status"; }
+for i in $(seq 1 60); do new_bucket 2> /dev/null && break; [ "$i" -lt 60 ] || fail "the storage service did not start" uh-one-storage; sleep 1; done
 with_copy() { # secret key
   docker run -d --name uh-one --network host -v uh-one-data:/data -e SQLITE_PATH=/data/copy.db -e APP_PORT=18084 -e ADMIN_PASSWORD=correct-horse-1 \
     -e STATUS_COPY_TO=s3://status -e STATUS_COPY_ENDPOINT=$storage -e STATUS_COPY_ACCESS_KEY_ID=uptimehub -e STATUS_COPY_SECRET_ACCESS_KEY="$1" \
@@ -112,7 +116,9 @@ done
 state=$(copy_state)
 echo "$state"
 jq -e '.problem == "" and .bytes > 1000 and (.address_problem | contains("open to everybody"))' <<< "$state" > /dev/null || fail "it doesn't notice that nobody can read the copy"
-mc anonymous set download here/status
+storage_for '"Read:status"'
+docker restart uh-one-storage > /dev/null
+for i in $(seq 1 60); do curl -fsS -o /dev/null "$storage/status/index.html" 2> /dev/null && break; sleep 1; done
 state=$(copy_state)
 jq -e '.problem == "" and .address_problem == ""' <<< "$state" > /dev/null || fail "the copy is wrong: $state"
 [ "$(curl -fsS "$base/api/site" | jq -r .copy_url)" = "$storage/status/index.html" ] || fail "the status page doesn't link to the copy"
