@@ -127,8 +127,8 @@ opened then.
 | `services`, `agents`, `agent_groups` | What is monitored, and by whom | Until deleted |
 | `maintenance_windows`, `notification_channels`, `alert_logs`, `admin_users` | Admin data | Until deleted |
 
-A service checked every 30 seconds takes about 5 MB this way, instead of about
-50 MB when every check is kept for 90 days.
+A service checked every 30 seconds takes about 5 MB this way, instead of 50 to
+70 MB when every check is kept for 90 days.
 
 Prometheus can read the current figures from `/metrics`; PostgreSQL stays the
 only store. [Prometheus and Grafana](prometheus-grafana.md) explains how to

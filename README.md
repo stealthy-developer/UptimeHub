@@ -35,7 +35,9 @@ UptimeHub runs a small agent **inside** each cluster instead:
 - **Many clusters, one status page.** Every cluster's agent reports to one master,
   so your users see one page and your team gets one set of alerts.
 - **Light.** The status page, the admin, the API and the checks are one small Go
-  program. Old results are summed up, so the database stays small.
+  program. With 100 services it uses about 11 MB of memory, plus 36 MB for
+  PostgreSQL ([measured](scripts/check-footprint.sh) on every change). Old results
+  are summed up, so 90 days of a service take about 5 MB.
 - **Self-hosted and open source.** Your data stays in your PostgreSQL. MIT licensed.
 
 How it compares with two popular open-source tools:

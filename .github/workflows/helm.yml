@@ -51,8 +51,8 @@ jobs:
         run: |
           helm template t deploy/helm/uptimehub --set ingress.enabled=true --set ingress.host=status.example.com > /tmp/default.yaml
           test "$(yq ea '[select(.kind == "Deployment")] | length' /tmp/default.yaml)" = 1
-          yq -e 'select(.kind == "Ingress") | .spec.rules[0].http.paths[0] | .path == "/" and .backend.service.name == "t-uptimehub-master"' /tmp/default.yaml
-          yq -e 'select(.kind == "Service" and .metadata.name == "t-uptimehub-frontend") | .spec.selector."app.kubernetes.io/component" == "master"' /tmp/default.yaml
+          test "$(yq 'select(.kind == "Ingress") | .spec.rules[0].http.paths[] | .path + " " + .backend.service.name' /tmp/default.yaml)" = "/ t-uptimehub-master"
+          test "$(yq 'select(.kind == "Service" and .metadata.name == "t-uptimehub-frontend") | .spec.selector."app.kubernetes.io/component"' /tmp/default.yaml)" = master
       - name: Upgrade from 0.1.1 with --reuse-values
         # Helm then renders with the old values, which lack newer keys and
         # still ask for the separate frontend
@@ -61,8 +61,8 @@ jobs:
           grep -q uptimehub-frontend /tmp/released/uptimehub/values.yaml
           cp -r deploy/helm/uptimehub /tmp/upgraded && cp /tmp/released/uptimehub/values.yaml /tmp/upgraded/values.yaml
           helm template t /tmp/upgraded --set ingress.enabled=true --set ingress.host=status.example.com > /tmp/upgraded.yaml
-          ! grep -q uptimehub-frontend: /tmp/upgraded.yaml
-          yq -e 'select(.kind == "Service" and .metadata.name == "t-uptimehub-frontend") | .spec.selector."app.kubernetes.io/component" == "master"' /tmp/upgraded.yaml
+          if grep uptimehub-frontend: /tmp/upgraded.yaml; then echo "::error::still runs the frontend image"; exit 1; fi
+          test "$(yq 'select(.kind == "Service" and .metadata.name == "t-uptimehub-frontend") | .spec.selector."app.kubernetes.io/component"' /tmp/upgraded.yaml)" = master
       - name: Validate manifests against Kubernetes schemas
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform

@@ -9,9 +9,9 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [0.3.0] - 2026-12-22
 
-The light release. UptimeHub now runs as two containers instead of four, and
-needs about a tenth of the storage. It is also easier to use without
-Kubernetes.
+The light release. UptimeHub now runs as two containers instead of four, with
+half the memory (about 47 MB in all for 100 services, PostgreSQL included) and
+less than a tenth of the storage. It is also easier to use without Kubernetes.
 
 ### Upgrade notes
 
