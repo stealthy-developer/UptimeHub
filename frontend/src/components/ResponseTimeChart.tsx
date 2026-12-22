@@ -1,11 +1,10 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CheckPoint } from '@/types';
 import { axisTicks, formatMs, lineSegments } from '@/lib/chart';
 
-const WIDTH = 900;
-const HEIGHT = 260;
+const HEIGHT = 250;
 const LEFT = 56;
 const RIGHT = 12;
 const TOP = 12;
@@ -24,6 +23,17 @@ export default function ResponseTimeChart({ points, hours, stepSeconds }: Props)
     const svg = useRef<SVGSVGElement>(null);
     const [active, setActive] = useState<number | null>(null);
 
+    // Draw at the size on screen, so text stays readable on phones and
+    // doesn't grow on wide windows
+    const [width, setWidth] = useState(900);
+    useEffect(() => {
+        const el = svg.current;
+        if (!el) return;
+        const observer = new ResizeObserver(([entry]) => setWidth(Math.max(280, Math.round(entry.contentRect.width))));
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, []);
+
     // End at the newest point's step, so the chart doesn't move on every render
     const newest = points.length ? new Date(points[points.length - 1].start).getTime() : 0;
     const end = newest + stepSeconds * 1000;
@@ -31,7 +41,7 @@ export default function ResponseTimeChart({ points, hours, stepSeconds }: Props)
 
     const ticks = axisTicks(Math.max(0, ...points.map((p) => p.avg_ms ?? 0)));
     const top = ticks[ticks.length - 1];
-    const x = (t: number) => LEFT + ((t - start) / (end - start)) * (WIDTH - LEFT - RIGHT);
+    const x = (t: number) => LEFT + ((t - start) / (end - start)) * (width - LEFT - RIGHT);
     const y = (ms: number) => PLOT_BOTTOM - (ms / top) * (PLOT_BOTTOM - TOP);
     const at = (p: CheckPoint) => x(new Date(p.start).getTime() + stepSeconds * 500);
     const stepWidth = Math.max(3, x(start + stepSeconds * 1000) - LEFT - 2);
@@ -41,12 +51,13 @@ export default function ResponseTimeChart({ points, hours, stepSeconds }: Props)
             ? { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }
             : { hour: '2-digit', minute: '2-digit' });
     const dayLabel = (t: number) => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    const timeTicks = [0, 1, 2, 3, 4].map((i) => start + ((end - start) * i) / 4);
+    const tickCount = width < 520 ? 2 : 4;
+    const timeTicks = Array.from({ length: tickCount + 1 }, (_, i) => start + ((end - start) * i) / tickCount);
 
     const pick = (clientX: number) => {
         const box = svg.current?.getBoundingClientRect();
         if (!box || !points.length) return;
-        const px = ((clientX - box.left) / box.width) * WIDTH;
+        const px = ((clientX - box.left) / box.width) * width;
         let best = 0;
         points.forEach((p, i) => {
             if (Math.abs(at(p) - px) < Math.abs(at(points[best]) - px)) best = i;
@@ -64,7 +75,7 @@ export default function ResponseTimeChart({ points, hours, stepSeconds }: Props)
     const failures = points.reduce((n, p) => n + p.failures, 0);
     const checks = points.reduce((n, p) => n + p.checks, 0);
     const current = active === null ? null : points[active];
-    const currentLeft = current ? (at(current) / WIDTH) * 100 : 0;
+    const currentLeft = current ? (at(current) / width) * 100 : 0;
 
     return (
         <div>
@@ -79,8 +90,9 @@ export default function ResponseTimeChart({ points, hours, stepSeconds }: Props)
             <div className="relative">
                 <svg
                     ref={svg}
-                    viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-                    className="w-full h-auto min-h-[180px] outline-none focus-visible:ring-1 focus-visible:ring-brand-500 rounded-lg"
+                    viewBox={`0 0 ${width} ${HEIGHT}`}
+                    height={HEIGHT}
+                    className="block w-full outline-none focus-visible:ring-1 focus-visible:ring-brand-500 rounded-lg"
                     role="img"
                     aria-label={`Response time over the last ${hours} hours. ${failures} of ${checks} checks failed. The table below has every value.`}
                     tabIndex={0}
@@ -92,7 +104,7 @@ export default function ResponseTimeChart({ points, hours, stepSeconds }: Props)
                 >
                     {ticks.map((t) => (
                         <g key={t}>
-                            <line x1={LEFT} x2={WIDTH - RIGHT} y1={y(t)} y2={y(t)} className="stroke-slate-700/60" strokeWidth={1} />
+                            <line x1={LEFT} x2={width - RIGHT} y1={y(t)} y2={y(t)} className="stroke-slate-700/60" strokeWidth={1} />
                             <text x={LEFT - 8} y={y(t) + 4} textAnchor="end" className="fill-slate-400 text-[12px]">{formatMs(t)}</text>
                         </g>
                     ))}

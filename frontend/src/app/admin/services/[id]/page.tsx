@@ -19,7 +19,7 @@ const ranges = [
 
 const statusText: Record<string, string> = {
     up: 'Answering normally.',
-    degraded: 'The latest checks failed, but not enough of them in a row to count as down.',
+    degraded: 'Failing, but not yet often enough in a row to count as down.',
     down: 'Not answering.',
     unknown: 'Nobody is checking this service right now.',
 };
@@ -83,7 +83,7 @@ export default function ServicePage() {
             {/* What is going on */}
             <div className={`glass-card p-5 ${failing ? '!border-red-500/40' : ''}`}>
                 <p className="text-lg font-semibold text-white">
-                    {failing ? last.reason : statusText[service.status] ?? statusText.unknown}
+                    {failing ? last.reason : last?.is_up && service.status !== 'unknown' ? statusText.up : statusText[service.status] ?? statusText.unknown}
                 </p>
                 {failing && <p className="text-sm text-slate-400 mt-1">{statusText[service.status]}</p>}
                 {failing && last.error && (
@@ -139,7 +139,7 @@ export default function ServicePage() {
                 {/* Failed checks */}
                 <div className="glass-card p-5">
                     <h2 className="text-lg font-semibold text-white">Failed checks</h2>
-                    <p className="text-xs text-slate-400 mb-3">The newest {data.failures.length || ''} from the last 7 days</p>
+                    <p className="text-xs text-slate-400 mb-3">From the last 7 days, newest first</p>
                     {data.failures.length > 0 ? (
                         <ul className="divide-y divide-slate-700/40 max-h-96 overflow-auto">
                             {data.failures.map((f) => (

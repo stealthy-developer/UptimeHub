@@ -342,6 +342,12 @@ func (d *demo) seedHistory() error {
 			}
 			results = append(results, d.checkResult(s, id, agentID, t, pct))
 		}
+		if s.Status == "degraded" {
+			// Failing right now, but not yet often enough to be down
+			for i := len(results) - 2; i < len(results); i++ {
+				results[i] = d.checkResult(s, id, agentID, results[i].CheckedAt, 0)
+			}
+		}
 		if err := d.db.CreateInBatches(results, 500).Error; err != nil {
 			return fmt.Errorf("check results for %s: %w", s.Name, err)
 		}

@@ -92,7 +92,7 @@ async function main() {
     if (GRAFANA_URL) {
         // Fixed times: the history ends when the workflow made it
         const now = Date.now();
-        await page.setViewportSize({ width: 1600, height: 1180 });
+        await page.setViewportSize({ width: 1600, height: 1440 });
         await page.goto(`${GRAFANA_URL}/d/uptimehub?kiosk&from=${now - 24 * 3600_000}&to=${now - 60_000}`);
         await page.getByText('Orders Database').first().waitFor({ timeout: 60_000 });
         await page.waitForLoadState('networkidle');
