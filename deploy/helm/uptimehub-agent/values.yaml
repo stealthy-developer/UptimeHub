@@ -20,7 +20,9 @@ master:
 
 # ─── Agent identity ─────────────────────────────────────────────────
 agent:
-  # Agent name as shown in the admin dashboard; defaults to the release name
+  # Agent name as shown in the admin dashboard; defaults to the release name.
+  # Agents with the same name in different clusters are kept apart (the later
+  # one gets a suffix), but a name per cluster is easier to recognize.
   name: ""
   # Namespace to discover services in; empty = all namespaces
   watchNamespace: ""

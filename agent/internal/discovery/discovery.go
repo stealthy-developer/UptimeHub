@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -19,14 +20,41 @@ const (
 	AnnotationMonitoringPath = "monitoring.path"
 	// AnnotationMonitoringPort is the annotation for the health check port
 	AnnotationMonitoringPort = "monitoring.port"
+	// AnnotationMonitoringType is the annotation for the check type of a
+	// Service: "http" or "tcp"
+	AnnotationMonitoringType = "monitoring.type"
 )
+
+// Check types
+const (
+	TypeHTTP = "http"
+	TypeTCP  = "tcp"
+)
+
+// tcpPorts are the default ports of common databases, caches and queues.
+// They don't speak HTTP, so Services on these ports get a TCP check unless
+// an annotation says otherwise.
+var tcpPorts = map[string]bool{
+	"1433":  true, // SQL Server
+	"1521":  true, // Oracle
+	"3306":  true, // MySQL, MariaDB
+	"4222":  true, // NATS
+	"5432":  true, // PostgreSQL
+	"5672":  true, // RabbitMQ (AMQP)
+	"6379":  true, // Redis, Valkey
+	"9042":  true, // Cassandra
+	"9092":  true, // Kafka
+	"11211": true, // Memcached
+	"27017": true, // MongoDB
+}
 
 // DiscoveredService represents a K8s service discovered for monitoring
 type DiscoveredService struct {
 	Key       string // stable identity across syncs, e.g. "svc/default/my-api"
 	Name      string
 	Namespace string
-	URL       string
+	Type      string // TypeHTTP or TypeTCP
+	URL       string // host:port for TCP checks
 	Path      string
 	Port      string
 }
@@ -108,14 +136,21 @@ func (d *Discovery) Discover(ctx context.Context) ([]DiscoveredService, bool, er
 			port = fmt.Sprintf("%d", svc.Spec.Ports[0].Port)
 		}
 
-		// Construct the internal cluster URL
-		url := fmt.Sprintf("http://%s.%s.svc.cluster.local:%s%s",
-			svc.Name, svc.Namespace, port, path)
+		checkType := serviceCheckType(svc.Annotations, port)
+
+		// Construct the internal cluster address
+		url := fmt.Sprintf("%s.%s.svc.cluster.local:%s", svc.Name, svc.Namespace, port)
+		if checkType == TypeHTTP {
+			url = "http://" + url + path
+		} else {
+			path = ""
+		}
 
 		discovered = append(discovered, DiscoveredService{
 			Key:       fmt.Sprintf("svc/%s/%s", svc.Namespace, svc.Name),
 			Name:      svc.Name,
 			Namespace: svc.Namespace,
+			Type:      checkType,
 			URL:       url,
 			Path:      path,
 			Port:      port,
@@ -148,6 +183,7 @@ func (d *Discovery) Discover(ctx context.Context) ([]DiscoveredService, bool, er
 						Key:       fmt.Sprintf("ing/%s/%s/%s", ing.Namespace, ing.Name, rule.Host),
 						Name:      ing.Name,
 						Namespace: ing.Namespace,
+						Type:      TypeHTTP,
 						URL:       url,
 						Path:      path,
 					})
@@ -164,6 +200,32 @@ func (d *Discovery) Discover(ctx context.Context) ([]DiscoveredService, bool, er
 		len(discovered), len(svcList.Items), len(discovered)-len(svcList.Items))
 
 	return discovered, complete, nil
+}
+
+// serviceCheckType decides how to check a Service: as its annotations say, or
+// by TCP on the well-known ports of software that doesn't speak HTTP
+func serviceCheckType(annotations map[string]string, port string) string {
+	switch t := strings.ToLower(annotations[AnnotationMonitoringType]); t {
+	case TypeHTTP, TypeTCP:
+		return t
+	}
+	// A health path only makes sense over HTTP
+	if _, ok := annotations[AnnotationMonitoringPath]; !ok && tcpPorts[port] {
+		return TypeTCP
+	}
+	return TypeHTTP
+}
+
+// ClusterID returns an ID that stays the same for the life of the cluster and
+// differs between clusters: the UID of the built-in "kubernetes" Service in
+// the default namespace. Reading it needs no permission beyond the one to
+// read Services that discovery already has.
+func (d *Discovery) ClusterID(ctx context.Context) (string, error) {
+	svc, err := d.client.CoreV1().Services(metav1.NamespaceDefault).Get(ctx, "kubernetes", metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("failed to read the cluster's ID: %w", err)
+	}
+	return string(svc.UID), nil
 }
 
 // GetServices returns the last discovered services

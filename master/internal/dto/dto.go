@@ -9,8 +9,10 @@ import (
 // ─── Agent DTOs ─────────────────────────────────────────────────────
 
 type AgentRegisterRequest struct {
-	Name     string                 `json:"name" binding:"required"`
-	Metadata map[string]interface{} `json:"metadata"`
+	Name string `json:"name" binding:"required"`
+	// ClusterID tells clusters apart when their agents use the same name
+	ClusterID string                 `json:"cluster_id" binding:"max=64"`
+	Metadata  map[string]interface{} `json:"metadata"`
 }
 
 type AgentRegisterResponse struct {
@@ -67,6 +69,7 @@ type DiscoveredServiceItem struct {
 	Key       string `json:"key" binding:"required"` // stable identity, e.g. "svc/default/my-api"
 	Name      string `json:"name" binding:"required"`
 	Namespace string `json:"namespace"`
+	Type      string `json:"type" binding:"omitempty,oneof=http tcp"` // empty means http
 	URL       string `json:"url" binding:"required"`
 }
 
@@ -155,15 +158,24 @@ type CreateServiceRequest struct {
 }
 
 type UpdateServiceRequest struct {
-	Name             *string `json:"name"`
-	Type             *string `json:"type" binding:"omitempty,oneof=http tcp"`
-	URL              *string `json:"url"`
-	CheckInterval    *int    `json:"check_interval"`
-	Timeout          *int    `json:"timeout"`
-	Retries          *int    `json:"retries"`
-	FailureThreshold *int    `json:"failure_threshold"`
-	IsPublic         *bool   `json:"is_public"`
-	GroupName        *string `json:"group_name"`
+	// AgentID moves a manual service to another agent
+	AgentID          *uuid.UUID `json:"agent_id"`
+	Name             *string    `json:"name"`
+	Type             *string    `json:"type" binding:"omitempty,oneof=http tcp"`
+	URL              *string    `json:"url"`
+	CheckInterval    *int       `json:"check_interval"`
+	Timeout          *int       `json:"timeout"`
+	Retries          *int       `json:"retries"`
+	FailureThreshold *int       `json:"failure_threshold"`
+	IsPublic         *bool      `json:"is_public"`
+	GroupName        *string    `json:"group_name"`
+}
+
+type CreateChannelRequest struct {
+	Name    string                 `json:"name"`
+	Type    string                 `json:"type"`
+	Config  map[string]interface{} `json:"config"`
+	Enabled *bool                  `json:"enabled"` // defaults to true
 }
 
 type CreateIncidentRequest struct {
@@ -195,7 +207,7 @@ type PublicServiceStatus struct {
 	Type      string            `json:"type"`
 	Status    string            `json:"status"`
 	GroupName string            `json:"group_name"`
-	UptimePct float64           `json:"uptime_pct"`
+	UptimePct *float64          `json:"uptime_pct"` // null until there is data
 	History   []UptimeDayStatus `json:"history,omitempty"`
 }
 

@@ -28,7 +28,11 @@ export default function LoginPage() {
             router.push('/admin');
         } catch (err) {
             const status = (err as { response?: { status?: number } })?.response?.status;
-            setError(status === 429 ? apiErrorMessage(err) : 'Invalid email or password');
+            setError(
+                status === 401
+                    ? 'Invalid email or password'
+                    : apiErrorMessage(err, "Couldn't sign in: the UptimeHub server didn't answer as expected. Check that it is running.")
+            );
         } finally {
             setLoading(false);
         }

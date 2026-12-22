@@ -85,6 +85,9 @@ export default function ServicesPage() {
             data.url = formData.get('url');
         }
         if (editing) {
+            // Empty while a service whose agent group was deleted has no new agent
+            const agentId = formData.get('agent_id');
+            if (agentId) data.agent_id = agentId;
             updateMutation.mutate({ id: editing.id, data });
         } else {
             createMutation.mutate({ ...data, agent_id: formData.get('agent_id') });
@@ -160,11 +163,18 @@ export default function ServicesPage() {
                                 required
                             />
                         </div>
-                        {!editing && (
+                        {!discovered && (
                             <div>
                                 <label className="block text-sm font-medium text-slate-300 mb-1">Agent</label>
-                                <select name="agent_id" className="input-field appearance-none" required>
-                                    <option value="">Select an Agent</option>
+                                <select
+                                    // Agents may load after the form opens
+                                    key={agents ? 'loaded' : 'loading'}
+                                    name="agent_id"
+                                    className="input-field appearance-none"
+                                    defaultValue={editing?.agent_id ?? ''}
+                                    required={!editing}
+                                >
+                                    {!editing?.agent_id && <option value="">Select an Agent</option>}
                                     {agents?.map((agent) => (
                                         <option key={agent.id} value={agent.id}>
                                             {agent.name} ({agent.group?.name || 'Unknown Group'})
@@ -237,6 +247,9 @@ export default function ServicesPage() {
                                             <span className="font-medium text-white">{svc.name}</span>
                                             {svc.source === 'discovered' && (
                                                 <span className="text-[10px] uppercase tracking-wide text-slate-500 border border-slate-700 rounded px-1.5 py-0.5">discovered</span>
+                                            )}
+                                            {!svc.agent_id && (
+                                                <span className="text-[10px] uppercase tracking-wide text-amber-400 border border-amber-500/30 rounded px-1.5 py-0.5" title="No agent checks this service. Edit it to pick one.">no agent</span>
                                             )}
                                         </div>
                                     </td>

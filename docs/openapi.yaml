@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 0.1.0
+  version: 0.1.1
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -167,7 +167,9 @@ paths:
       summary: Register an agent with a group enrollment token
       description: |
         Send the agent group's enrollment token as the bearer token. Registering
-        again with the same name in the same group rotates the agent's token.
+        again with the same name in the same group and cluster rotates the
+        agent's token. The same name from another `cluster_id` is a different
+        agent; it is stored with a suffix.
       operationId: registerAgent
       security:
         - enrollmentToken: []
@@ -489,10 +491,14 @@ paths:
               schema: { $ref: "#/components/schemas/AgentGroup" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/Conflict" }
   /api/admin/agent-groups/{id}:
     delete:
       tags: [admin]
       summary: Delete an agent group and its agents
+      description: |
+        Discovered services of those agents are deleted too. Services added by
+        hand are kept as `unknown` without an agent.
       operationId: deleteAgentGroup
       security: [{ bearerAuth: [] }]
       parameters:
@@ -826,7 +832,7 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
     Conflict:
-      description: Conflicts with existing data (duplicate email, last admin)
+      description: Conflicts with existing data (duplicate email or group name, last admin)
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -891,7 +897,7 @@ components:
         type: { type: string }
         status: { $ref: "#/components/schemas/ServiceStatus" }
         group_name: { type: string }
-        uptime_pct: { type: number, description: Average daily uptime over 90 days }
+        uptime_pct: { type: [number, "null"], description: Average daily uptime over 90 days; null until there is data }
         history:
           type: array
           items: { $ref: "#/components/schemas/UptimeDayStatus" }
@@ -1028,11 +1034,12 @@ components:
         timeout: { type: integer, default: 10 }
         retries: { type: integer, default: 3 }
         failure_threshold: { type: integer, default: 3 }
-        is_public: { type: boolean }
+        is_public: { type: boolean, default: false }
         group_name: { type: string }
     UpdateServiceRequest:
       type: object
       properties:
+        agent_id: { type: string, format: uuid, description: Moves a manual service to another agent }
         name: { type: string }
         type: { $ref: "#/components/schemas/ServiceType" }
         url: { type: string }
@@ -1056,6 +1063,7 @@ components:
         id: { type: string, format: uuid }
         agent_group_id: { type: [string, "null"], format: uuid }
         name: { type: string }
+        cluster_id: { type: string, description: Empty when unknown }
         status:
           type: string
           enum: [pending, active, inactive, offline]
@@ -1072,6 +1080,7 @@ components:
       required: [name]
       properties:
         name: { type: string }
+        cluster_id: { type: string, maxLength: 64, description: Identifies the agent's cluster; leave out if unknown }
         metadata:
           type: object
           additionalProperties: true
@@ -1133,7 +1142,8 @@ components:
               key: { type: string, example: svc/default/my-api }
               name: { type: string }
               namespace: { type: string }
-              url: { type: string }
+              type: { type: string, enum: [http, tcp], default: http }
+              url: { type: string, description: "URL for http, host:port for tcp" }
 
     NotificationChannel:
       type: object

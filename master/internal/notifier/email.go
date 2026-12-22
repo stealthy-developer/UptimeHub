@@ -1,6 +1,7 @@
 package notifier
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"net"
@@ -63,7 +64,9 @@ const smtpTimeout = 30 * time.Second
 // sendMail works like smtp.SendMail (STARTTLS when the server offers it, then
 // optional auth) but with a dial timeout and a deadline on the connection.
 func sendMail(addr, host string, auth smtp.Auth, from string, to []string, msg []byte, timeout time.Duration) error {
-	conn, err := net.DialTimeout("tcp", addr, timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return fmt.Errorf("connect to SMTP server: %w", err)
 	}

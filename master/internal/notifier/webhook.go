@@ -2,6 +2,7 @@ package notifier
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -73,7 +74,9 @@ func (s *Service) sendWebhook(channel models.NotificationChannel, incident *mode
 		return err
 	}
 
-	req, err := http.NewRequest("POST", cfg.URL, bytes.NewBuffer(payloadBytes))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewReader(payloadBytes))
 	if err != nil {
 		return err
 	}
@@ -86,8 +89,7 @@ func (s *Service) sendWebhook(channel models.NotificationChannel, incident *mode
 		req.Header.Set(k, v)
 	}
 
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Do(req)
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
 	}

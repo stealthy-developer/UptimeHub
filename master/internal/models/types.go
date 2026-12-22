@@ -34,7 +34,7 @@ func (j *JSON) Scan(value interface{}) error {
 type UUIDArray []uuid.UUID
 
 func (a UUIDArray) Value() (driver.Value, error) {
-	if a == nil || len(a) == 0 {
+	if len(a) == 0 {
 		return "{}", nil
 	}
 	result := "{"

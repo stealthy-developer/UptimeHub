@@ -6,6 +6,12 @@ const config: Config = {
         "./src/components/**/*.{js,ts,jsx,tsx,mdx}",
         "./src/app/**/*.{js,ts,jsx,tsx,mdx}",
     ],
+    // Built from a status at runtime (`status-dot-${status}`), so Tailwind
+    // can't find them in the source
+    safelist: ["up", "down", "degraded", "unknown", "partial"].flatMap((status) => [
+        `status-${status}`,
+        `status-dot-${status}`,
+    ]),
     darkMode: "class",
     theme: {
         extend: {

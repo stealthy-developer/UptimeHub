@@ -1,6 +1,5 @@
 # golangci-lint v2 configuration, shared by the master and agent modules.
-# CI runs it with only-new-issues, so existing code is not blocked; fix old
-# findings over time with `make lint`.
+# Run it with `make lint`; CI checks the whole code base.
 version: "2"
 
 linters:
@@ -23,6 +22,11 @@ linters:
     rules:
       - path: _test\.go
         linters: [gosec, noctx, bodyclose, errcheck]
+
+issues:
+  # Show every finding, not just the first few of each kind
+  max-issues-per-linter: 0
+  max-same-issues: 0
 
 formatters:
   enable:

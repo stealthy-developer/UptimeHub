@@ -19,6 +19,7 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/ratelimit"
 	"github.com/stealthy-developer/UptimeHub/master/internal/security"
+	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
 // AdminHandler handles admin-related API endpoints
@@ -138,13 +139,23 @@ func (h *AdminHandler) CreateAgentGroup(c *gin.Context) {
 		return
 	}
 
+	var existing int64
+	if err := h.db.Model(&models.AgentGroup{}).Where("name = ?", req.Name).Count(&existing).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to create agent group"})
+		return
+	}
+	if existing > 0 {
+		c.JSON(http.StatusConflict, dto.ErrorResponse{Error: "An agent group with this name already exists"})
+		return
+	}
+
 	group := models.AgentGroup{
 		Name:  req.Name,
 		Token: security.HashToken(token), // only the digest is stored
 	}
 
 	if err := h.db.Create(&group).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to create agent group (name might already exist)"})
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to create agent group"})
 		return
 	}
 
@@ -156,7 +167,10 @@ func (h *AdminHandler) CreateAgentGroup(c *gin.Context) {
 	})
 }
 
-// DeleteAgentGroup handles DELETE /api/admin/agent-groups/:id
+// DeleteAgentGroup handles DELETE /api/admin/agent-groups/:id. It deletes the
+// group's agents too. Their discovered services go with them; services added
+// by hand are kept without an agent, as "unknown", until an admin moves them
+// to another one.
 func (h *AdminHandler) DeleteAgentGroup(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -164,10 +178,22 @@ func (h *AdminHandler) DeleteAgentGroup(c *gin.Context) {
 		return
 	}
 
-	// Delete associated agents first
-	h.db.Where("agent_group_id = ?", id).Delete(&models.Agent{})
-	// Delete group
-	if err := h.db.Delete(&models.AgentGroup{}, id).Error; err != nil {
+	err = h.db.Transaction(func(tx *gorm.DB) error {
+		var agentIDs []uuid.UUID
+		if err := tx.Model(&models.Agent{}).Where("agent_group_id = ?", id).Pluck("id", &agentIDs).Error; err != nil {
+			return err
+		}
+		if len(agentIDs) > 0 {
+			if err := services.ReleaseAgentServices(tx, agentIDs); err != nil {
+				return err
+			}
+			if err := tx.Where("id IN ?", agentIDs).Delete(&models.Agent{}).Error; err != nil {
+				return err
+			}
+		}
+		return tx.Delete(&models.AgentGroup{}, id).Error
+	})
+	if err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to delete agent group"})
 		return
 	}
@@ -188,9 +214,9 @@ func (h *AdminHandler) ListAgents(c *gin.Context) {
 
 // ListServices handles GET /api/admin/services
 func (h *AdminHandler) ListServices(c *gin.Context) {
-	var services []models.Service
-	h.db.Preload("Agent").Order("group_name, name").Find(&services)
-	c.JSON(http.StatusOK, services)
+	var svcs []models.Service
+	h.db.Preload("Agent").Order("group_name, name").Find(&svcs)
+	c.JSON(http.StatusOK, svcs)
 }
 
 // CreateService handles POST /api/admin/services
@@ -262,6 +288,18 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 	}
 
 	updates := make(map[string]interface{})
+	if req.AgentID != nil && (service.AgentID == nil || *service.AgentID != *req.AgentID) {
+		if service.Source == "discovered" {
+			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Discovered services belong to the agent that found them"})
+			return
+		}
+		if err := h.db.First(&models.Agent{}, "id = ?", *req.AgentID).Error; err != nil {
+			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Agent not found"})
+			return
+		}
+		updates["agent_id"] = *req.AgentID
+		updates["status"] = "unknown" // until the new agent has checked it
+	}
 	if req.Name != nil {
 		updates["name"] = *req.Name
 	}

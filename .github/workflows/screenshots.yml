@@ -54,9 +54,9 @@ jobs:
       DB_NAME: postgres
       DB_SSLMODE: disable
       LOG_FORMAT: text
-      # The frontend forwards the browser's Origin header to the master,
-      # so the master must allow the address the browser uses
-      CORS_ORIGINS: http://127.0.0.1:3000
+      # CORS_ORIGINS is left at its default (http://localhost:3000) on purpose:
+      # signing in at http://127.0.0.1:3000 below shows that the portal works
+      # at an address the master doesn't know
     steps:
       - uses: actions/checkout@v4
         with:
