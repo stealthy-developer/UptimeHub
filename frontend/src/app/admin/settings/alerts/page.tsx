@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getNotificationChannels, createNotificationChannel, updateNotificationChannel, deleteNotificationChannel, testNotificationChannel, apiErrorMessage } from '@/lib/api';
+import FireDrill from '@/components/FireDrill';
 import { channelConfig, channelKinds, channelTarget, channelTypes } from '@/lib/channels';
 import type { ChannelType, NotificationChannel } from '@/types';
 import { useState } from 'react';
@@ -265,6 +266,8 @@ export default function AlertsPage() {
                     </div>
                 )}
             </div>
+
+            <FireDrill channels={channels?.filter((c) => c.enabled).length ?? 0} />
         </div>
     );
 }

@@ -26,7 +26,13 @@ func TestMigrationKeepsToldIncidentsQuiet(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := migrate(db, all[:6], "CREATE TABLE schema_migrations (version integer PRIMARY KEY, name text NOT NULL)"); err != nil {
+			var before []migrations.Migration
+			for _, m := range all {
+				if m.Version < 7 {
+					before = append(before, m)
+				}
+			}
+			if err := migrate(db, before, "CREATE TABLE schema_migrations (version integer PRIMARY KEY, name text NOT NULL)"); err != nil {
 				t.Fatal(err)
 			}
 			for _, stmt := range []string{

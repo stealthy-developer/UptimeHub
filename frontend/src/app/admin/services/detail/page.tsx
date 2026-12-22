@@ -4,9 +4,10 @@ import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Lock } from 'lucide-react';
 import { apiErrorMessage, getAdminService } from '@/lib/api';
 import { formatMs } from '@/lib/chart';
+import { certificateText, changeBefore, changeText } from '@/lib/outages';
 import type { CheckDetail, ServiceDetail } from '@/types';
 import ResponseTimeChart from '@/components/ResponseTimeChart';
 
@@ -72,6 +73,7 @@ function ServiceView() {
     const { service, last_check: last, uptime } = data;
     const lastFailure: CheckDetail | undefined = data.failures[0];
     const failing = last !== null && !last.is_up;
+    const certificate = service.cert_expires_at ? certificateText(service.cert_expires_at) : null;
 
     return (
         <div className="space-y-6 animate-fade-in">
@@ -89,6 +91,15 @@ function ServiceView() {
                     <span className="uppercase text-xs">{service.type}</span> {service.url}
                     {service.agent && <span className="break-normal"> · checked by {service.agent.built_in ? 'this server' : service.agent.name} every {service.check_interval} s</span>}
                 </p>
+                {service.version && <p className="text-sm text-slate-400 mt-1 break-all">Runs {service.version}</p>}
+                {certificate && (
+                    <p
+                        className={`inline-flex items-center gap-1.5 text-sm mt-1 ${certificate.soon ? 'text-amber-400' : 'text-slate-400'}`}
+                        title={new Date(service.cert_expires_at!).toLocaleString()}
+                    >
+                        <Lock className="w-3.5 h-3.5" /> {certificate.text}
+                    </p>
+                )}
             </div>
 
             {/* What is going on */}
@@ -184,6 +195,9 @@ function ServiceView() {
                                         Started {formatTime(i.started_at)}
                                         {i.resolved_at && `, resolved ${formatTime(i.resolved_at)}`}
                                     </p>
+                                    {i.changes?.map((c) => (
+                                        <p key={c.id} className="text-xs text-amber-300 mt-0.5 break-words">{changeBefore(c, i.started_at)}</p>
+                                    ))}
                                 </li>
                             ))}
                         </ul>
@@ -192,6 +206,21 @@ function ServiceView() {
                     )}
                 </div>
             </div>
+
+            {/* Changes */}
+            {data.changes.length > 0 && (
+                <div className="glass-card p-5">
+                    <h2 className="text-lg font-semibold text-white mb-3">What changed</h2>
+                    <ul className="divide-y divide-slate-700/40">
+                        {data.changes.map((c) => (
+                            <li key={c.id} className="py-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+                                <span className="text-sm text-white break-all">{changeText(c)}</span>
+                                <span className="text-xs text-slate-400 whitespace-nowrap">{formatTime(c.happened_at)}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
         </div>
     );
 }

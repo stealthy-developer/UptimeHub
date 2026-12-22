@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 0.4.0
+  version: 0.5.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -840,6 +840,36 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/admin/alerts/drill:
+    post:
+      tags: [alerts]
+      summary: Fire drill
+      operationId: fireDrill
+      security: [{ bearerAuth: [] }]
+      description: >-
+        Plays an outage of a service. Every enabled channel gets an alert that
+        it is down and one that it is back, both marked as a fire drill.
+        Nothing is stored and the status page doesn't change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service_id]
+              properties:
+                service_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: How each channel did
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DrillResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -984,12 +1014,32 @@ components:
         started_at: { type: string, format: date-time }
         resolved_at: { type: [string, "null"], format: date-time }
         is_manual: { type: boolean }
+        outage_id:
+          type: [string, "null"]
+          format: uuid
+          description: The same for incidents of services that failed together; null for incidents opened by hand
+        changes:
+          type: array
+          description: What happened to the service in the 30 minutes before, newest first
+          items: { $ref: "#/components/schemas/Change" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         updates:
           type: array
           items: { $ref: "#/components/schemas/IncidentUpdate" }
         service: { $ref: "#/components/schemas/Service" }
+    Change:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        service_id: { type: string, format: uuid }
+        kind:
+          type: string
+          enum: [version, restart, certificate, settings]
+        summary: { type: string, examples: ["New version: shop:1.4 → shop:1.5"] }
+        times: { type: integer, description: How often it happened within the hour }
+        happened_at: { type: string, format: date-time, description: The last time }
+        created_at: { type: string, format: date-time }
     PublicIncident:
       type: object
       properties:
@@ -1081,6 +1131,8 @@ components:
           type: string
           enum: [manual, discovered]
         discovery_key: { type: string }
+        version: { type: string, description: "What runs behind it, such as its image; missing when unknown" }
+        cert_expires_at: { type: string, format: date-time, description: When its TLS certificate runs out; only for https }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         agent: { $ref: "#/components/schemas/Agent" }
@@ -1122,6 +1174,10 @@ components:
           type: array
           description: The newest 10
           items: { $ref: "#/components/schemas/Incident" }
+        changes:
+          type: array
+          description: The newest 10
+          items: { $ref: "#/components/schemas/Change" }
     CheckDetail:
       type: object
       properties:
@@ -1210,6 +1266,7 @@ components:
         is_up: { type: boolean }
         error_message: { type: string }
         checked_at: { type: string, format: date-time }
+        cert_expires_at: { type: string, format: date-time, description: When the TLS certificate of an https address runs out }
     AgentStatusRequest:
       type: object
       required: [results]
@@ -1254,6 +1311,13 @@ components:
               namespace: { type: string }
               type: { type: string, enum: [http, tcp], default: http }
               url: { type: string, description: "URL for http, host:port for tcp, the container's name for container" }
+              release:
+                type: object
+                description: What runs behind it, when the agent may look (WATCH_CHANGES). A difference is recorded as a change
+                properties:
+                  version: { type: string, description: The images }
+                  setup: { type: string, description: A hash of the rest of the pod template }
+                  started: { type: string, description: When it was last restarted by hand }
 
     NotificationChannel:
       type: object
@@ -1288,3 +1352,19 @@ components:
           type: object
           additionalProperties: true
         enabled: { type: boolean }
+    DrillResponse:
+      type: object
+      properties:
+        service: { type: string }
+        channels:
+          type: array
+          items:
+            type: object
+            properties:
+              channel: { type: string }
+              type: { type: string }
+              sent: { type: boolean }
+              ms: { type: integer, description: Milliseconds until the other side had accepted the alert }
+              error: { type: string }
+        noticed_from: { type: integer, description: Seconds until a real outage is noticed, at best }
+        noticed_to: { type: integer, description: The same at worst }

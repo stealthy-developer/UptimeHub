@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getAdminIncidents, createIncident, updateIncident } from '@/lib/api';
+import { byOutage, changeBefore } from '@/lib/outages';
 import type { Incident } from '@/types';
 import { useState } from 'react';
 import Link from 'next/link';
@@ -61,6 +62,107 @@ export default function IncidentsPage() {
         monitoring: 'status-partial',
         resolved: 'status-up',
     };
+
+    const card = (incident: Incident) => (
+        <div key={incident.id} className="glass-card p-4 sm:p-6">
+            <div className="flex flex-col-reverse sm:flex-row items-start justify-between gap-3 mb-3">
+                <div>
+                    <h3 className="text-lg font-semibold text-white">{incident.title}</h3>
+                    <p className="text-sm text-slate-400 mt-1">{incident.description}</p>
+                    {incident.cause && (
+                        <p className="text-sm text-slate-300 mt-1">Reason: {incident.cause}</p>
+                    )}
+                    {incident.changes?.map((change) => (
+                        <p key={change.id} className="text-sm text-amber-300 mt-1 break-words">{changeBefore(change, incident.started_at)}</p>
+                    ))}
+                    {incident.service_id && incident.service && (
+                        <Link
+                            href={`/admin/services/detail?id=${incident.service_id}`}
+                            className="inline-block text-sm text-brand-400 hover:text-brand-300 hover:underline underline-offset-4 mt-1"
+                        >
+                            Checks and response times
+                        </Link>
+                    )}
+                </div>
+                <div className="flex items-center gap-2">
+                    <span className={`status-badge ${statusColors[incident.status] || 'status-unknown'}`}>
+                        {incident.status}
+                    </span>
+                    <span className={`status-badge ${incident.severity === 'critical' ? 'status-down' : incident.severity === 'major' ? 'status-degraded' : 'status-partial'}`}>
+                        {incident.severity}
+                    </span>
+                </div>
+            </div>
+
+            <div className="text-xs text-slate-500 font-mono mb-3">
+                Started: {new Date(incident.started_at).toLocaleString()}
+                {incident.resolved_at && ` — Resolved: ${new Date(incident.resolved_at).toLocaleString()}`}
+            </div>
+
+            {/* Timeline */}
+            {incident.updates && incident.updates.length > 0 && (
+                <div className="border-t border-slate-700/50 pt-3 mt-3 space-y-2">
+                    {incident.updates.map((update) => (
+                        <div key={update.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+                            <span className={`status-badge text-xs ${statusColors[update.status] || 'status-unknown'}`}>
+                                {update.status}
+                            </span>
+                            <span className="text-slate-300 basis-full order-last sm:order-none sm:basis-0 sm:flex-1">{update.message}</span>
+                            <span className="text-slate-500 text-xs font-mono whitespace-nowrap">
+                                {new Date(update.created_at).toLocaleTimeString()}
+                            </span>
+                        </div>
+                    ))}
+                </div>
+            )}
+
+            {/* Update form */}
+            {incident.status !== 'resolved' && (
+                <div className="border-t border-slate-700/50 pt-3 mt-3">
+                    {updatingId === incident.id ? (
+                        <div className="space-y-3">
+                            <select
+                                value={updateStatus}
+                                onChange={(e) => setUpdateStatus(e.target.value)}
+                                className="input-field"
+                            >
+                                <option value="">Select status...</option>
+                                <option value="investigating">Investigating</option>
+                                <option value="identified">Identified</option>
+                                <option value="monitoring">Monitoring</option>
+                                <option value="resolved">Resolved</option>
+                            </select>
+                            <textarea
+                                value={updateMessage}
+                                onChange={(e) => setUpdateMessage(e.target.value)}
+                                className="input-field min-h-[60px]"
+                                placeholder="Update message..."
+                            />
+                            <div className="flex gap-2">
+                                <button
+                                    onClick={() => handleUpdate(incident.id)}
+                                    className="btn-primary text-sm"
+                                    disabled={!updateStatus || !updateMessage || updateMutation.isPending}
+                                >
+                                    Post Update
+                                </button>
+                                <button onClick={() => setUpdatingId(null)} className="btn-secondary text-sm">
+                                    Cancel
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        <button
+                            onClick={() => setUpdatingId(incident.id)}
+                            className="btn-secondary text-sm"
+                        >
+                            Post Update
+                        </button>
+                    )}
+                </div>
+            )}
+        </div>
+    );
 
     return (
         <div className="space-y-6 animate-fade-in">
@@ -127,102 +229,18 @@ export default function IncidentsPage() {
                 <div className="glass-card p-8 text-center text-slate-400">Loading incidents...</div>
             ) : incidents && incidents.length > 0 ? (
                 <div className="space-y-4">
-                    {incidents.map((incident) => (
-                        <div key={incident.id} className="glass-card p-4 sm:p-6">
-                            <div className="flex flex-col-reverse sm:flex-row items-start justify-between gap-3 mb-3">
-                                <div>
-                                    <h3 className="text-lg font-semibold text-white">{incident.title}</h3>
-                                    <p className="text-sm text-slate-400 mt-1">{incident.description}</p>
-                                    {incident.cause && (
-                                        <p className="text-sm text-slate-300 mt-1">Reason: {incident.cause}</p>
-                                    )}
-                                    {incident.service_id && incident.service && (
-                                        <Link
-                                            href={`/admin/services/detail?id=${incident.service_id}`}
-                                            className="inline-block text-sm text-brand-400 hover:text-brand-300 hover:underline underline-offset-4 mt-1"
-                                        >
-                                            Checks and response times
-                                        </Link>
-                                    )}
-                                </div>
-                                <div className="flex items-center gap-2">
-                                    <span className={`status-badge ${statusColors[incident.status] || 'status-unknown'}`}>
-                                        {incident.status}
-                                    </span>
-                                    <span className={`status-badge ${incident.severity === 'critical' ? 'status-down' : incident.severity === 'major' ? 'status-degraded' : 'status-partial'}`}>
-                                        {incident.severity}
-                                    </span>
-                                </div>
+                    {byOutage(incidents).map(({ id, incidents: together }) => together.length === 1 ? card(together[0]) : (
+                        <section key={id} className="rounded-2xl border border-slate-700/60 p-3 sm:p-4 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                                <h2 className="font-semibold text-white">{together.length} services failed together</h2>
+                                <span className="text-sm text-slate-400">
+                                    {together.every((i) => i.status === 'resolved')
+                                        ? 'all back'
+                                        : `${together.filter((i) => i.status !== 'resolved').length} still down`}
+                                </span>
                             </div>
-
-                            <div className="text-xs text-slate-500 font-mono mb-3">
-                                Started: {new Date(incident.started_at).toLocaleString()}
-                                {incident.resolved_at && ` — Resolved: ${new Date(incident.resolved_at).toLocaleString()}`}
-                            </div>
-
-                            {/* Timeline */}
-                            {incident.updates && incident.updates.length > 0 && (
-                                <div className="border-t border-slate-700/50 pt-3 mt-3 space-y-2">
-                                    {incident.updates.map((update) => (
-                                        <div key={update.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
-                                            <span className={`status-badge text-xs ${statusColors[update.status] || 'status-unknown'}`}>
-                                                {update.status}
-                                            </span>
-                                            <span className="text-slate-300 basis-full order-last sm:order-none sm:basis-0 sm:flex-1">{update.message}</span>
-                                            <span className="text-slate-500 text-xs font-mono whitespace-nowrap">
-                                                {new Date(update.created_at).toLocaleTimeString()}
-                                            </span>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-
-                            {/* Update form */}
-                            {incident.status !== 'resolved' && (
-                                <div className="border-t border-slate-700/50 pt-3 mt-3">
-                                    {updatingId === incident.id ? (
-                                        <div className="space-y-3">
-                                            <select
-                                                value={updateStatus}
-                                                onChange={(e) => setUpdateStatus(e.target.value)}
-                                                className="input-field"
-                                            >
-                                                <option value="">Select status...</option>
-                                                <option value="investigating">Investigating</option>
-                                                <option value="identified">Identified</option>
-                                                <option value="monitoring">Monitoring</option>
-                                                <option value="resolved">Resolved</option>
-                                            </select>
-                                            <textarea
-                                                value={updateMessage}
-                                                onChange={(e) => setUpdateMessage(e.target.value)}
-                                                className="input-field min-h-[60px]"
-                                                placeholder="Update message..."
-                                            />
-                                            <div className="flex gap-2">
-                                                <button
-                                                    onClick={() => handleUpdate(incident.id)}
-                                                    className="btn-primary text-sm"
-                                                    disabled={!updateStatus || !updateMessage || updateMutation.isPending}
-                                                >
-                                                    Post Update
-                                                </button>
-                                                <button onClick={() => setUpdatingId(null)} className="btn-secondary text-sm">
-                                                    Cancel
-                                                </button>
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <button
-                                            onClick={() => setUpdatingId(incident.id)}
-                                            className="btn-secondary text-sm"
-                                        >
-                                            Post Update
-                                        </button>
-                                    )}
-                                </div>
-                            )}
-                        </div>
+                            {together.map(card)}
+                        </section>
                     ))}
                 </div>
             ) : (

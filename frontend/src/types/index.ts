@@ -30,6 +30,18 @@ export interface Incident {
     updated_at: string;
     updates?: IncidentUpdate[];
     service?: ServiceBasic;
+    outage_id?: string | null; // the same for services that failed together; admin API only
+    changes?: Change[]; // what happened to the service just before; admin API only
+}
+
+// Something that happened to a service and may explain an outage
+export interface Change {
+    id: string;
+    service_id: string;
+    kind: 'version' | 'restart' | 'certificate' | 'settings';
+    summary: string; // such as "New version: shop:1.4 → shop:1.5"
+    times: number;
+    happened_at: string;
 }
 
 export interface IncidentUpdate {
@@ -92,6 +104,8 @@ export interface Service {
     is_public: boolean;
     group_name: string;
     discovery_key?: string; // starts with docker/ for a container
+    version?: string; // what runs behind it, such as its image
+    cert_expires_at?: string; // for https addresses
     created_at: string;
     updated_at: string;
     agent?: Agent;
@@ -168,4 +182,22 @@ export interface ServiceDetail {
     step_seconds: number;
     points: CheckPoint[];
     incidents: Incident[];
+    changes: Change[]; // newest first
+}
+
+// ─── Fire drill ─────────────────────────────────────────────────────
+
+export interface DrillResult {
+    channel: string;
+    type: ChannelType;
+    sent: boolean;
+    ms: number;
+    error?: string;
+}
+
+export interface DrillResponse {
+    service: string;
+    channels: DrillResult[];
+    noticed_from: number; // seconds until a real outage is noticed, at best
+    noticed_to: number; // and at worst
 }
