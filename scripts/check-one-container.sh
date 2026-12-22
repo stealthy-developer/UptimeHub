@@ -1,0 +1,110 @@
+#!/usr/bin/env bash
+# Checks the smallest install the way its user would: one container without
+# any settings, which keeps its data, its sessions and its password over a
+# restart, can be backed up, and finds the server's containers. Needs Docker.
+#
+#   ./scripts/check-one-container.sh
+set -euo pipefail
+cd "$(dirname "$0")/.."
+fail() { echo "::error::$1"; docker logs --tail 40 "${2:-uh-one}" 2>&1 || true; exit 1; }
+image=ghcr.io/stealthy-developer/uptimehub-master:one-container
+export UPTIMEHUB_VERSION=one-container UPTIMEHUB_PORT=18083
+compose() { docker compose -p uh-watch -f deploy/docker/compose.containers.yaml "$@"; }
+cleanup() {
+  docker rm -f uh-one uh-one-blog uh-one-db uh-one-cache > /dev/null 2>&1 || true
+  docker volume rm uh-one-data > /dev/null 2>&1 || true
+  compose down -v > /dev/null 2>&1 || true
+}
+trap cleanup EXIT
+cleanup
+docker build -q -t "$image" -f master/Dockerfile . > /dev/null
+
+wait_for() { # URL
+  for i in $(seq 1 60); do curl -fsS "$1/readyz" > /dev/null 2>&1 && return; sleep 0.5; done
+  return 1
+}
+password() { sed -nE 's/.*[Gg]enerated admin password[^:]*: *([0-9a-f]{16,}).*/\1/p' | tail -1; }
+sign_in() { # URL, password
+  curl -fsS "$1/api/admin/login" -H 'Content-Type: application/json' -d "{\"email\":\"admin@uptimehub.local\",\"password\":\"$2\"}" | jq -r .token
+}
+api() { curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' "$@"; }
+builtin_agent() {
+  for i in $(seq 1 30); do
+    agent=$(api "$base/api/admin/agents" | jq -r '.[] | select(.built_in) | .id')
+    [ -n "$agent" ] && return
+    sleep 1
+  done
+  return 1
+}
+service_is() { # name, status
+  for i in $(seq 1 90); do
+    [ "$(api "$base/api/admin/services" | jq -r --arg n "$1" '.[] | select(.name == $n) | .status')" = "$2" ] && return
+    sleep 1
+  done
+  return 1
+}
+
+echo "── One container, no settings"
+start=$(date +%s%N)
+docker run -d --name uh-one -v uh-one-data:/data -p 18082:8080 "$image" > /dev/null
+base=http://localhost:18082
+wait_for "$base" || fail "it did not become ready"
+echo "ready after $((($(date +%s%N) - start) / 1000000)) ms"
+curl -fsS "$base/" | grep -q '<title>UptimeHub' || fail "there is no status page"
+pw=$(docker logs uh-one 2>&1 | password)
+[ -n "$pw" ] || fail "the log has no admin password"
+token=$(sign_in "$base" "$pw")
+builtin_agent || fail "there is no built-in agent"
+api "$base/api/admin/services" -o /dev/null -d "{\"name\":\"Itself\",\"type\":\"http\",\"url\":\"http://localhost:8080/livez\",\"agent_id\":\"$agent\",\"check_interval\":5,\"is_public\":true}"
+service_is Itself up || fail "the new service did not come up"
+for i in $(seq 1 40); do
+  [ "$(docker inspect -f '{{.State.Health.Status}}' uh-one)" = healthy ] && break
+  sleep 1
+done
+[ "$(docker inspect -f '{{.State.Health.Status}}' uh-one)" = healthy ] || fail "Docker does not see it as healthy"
+
+echo "── Backup while it runs"
+docker exec uh-one /server backup /data/backup.db
+docker exec uh-one /server backup /data/backup.db 2> /dev/null && fail "a second backup replaced the first"
+docker exec uh-one /server version > /dev/null
+
+echo "── A new container with the same volume"
+docker stop uh-one > /dev/null
+[ "$(docker inspect -f '{{.State.ExitCode}}' uh-one)" = 0 ] || fail "it did not stop cleanly"
+docker rm uh-one > /dev/null
+docker run -d --name uh-one -v uh-one-data:/data -p 18082:8080 "$image" > /dev/null
+wait_for "$base" || fail "it did not become ready again"
+[ "$(api "$base/api/admin/services" | jq -r '.[].name')" = Itself ] || fail "the data or the session is gone"
+sign_in "$base" "$pw" > /dev/null || fail "the password is gone"
+
+echo "── The backup works as a database"
+docker rm -f uh-one > /dev/null
+docker run -d --name uh-one -v uh-one-data:/data -e SQLITE_PATH=/data/backup.db -p 18082:8080 "$image" > /dev/null
+wait_for "$base" || fail "the backup does not start"
+[ "$(api "$base/api/admin/services" | jq -r '.[].name')" = Itself ] || fail "the backup is not complete"
+docker rm -f uh-one > /dev/null
+
+echo "── The server's containers"
+docker run -d --name uh-one-blog --label uptimehub.enable=true --label uptimehub.name=Blog nginx:alpine > /dev/null
+docker run -d --name uh-one-db nginx:alpine > /dev/null
+compose up -d --pull missing 2> /dev/null
+base=http://localhost:18083
+wait_for "$base" || fail "the Compose setup did not become ready" uh-watch-uptimehub-1
+token=$(sign_in "$base" "$(compose logs uptimehub | password)")
+builtin_agent || fail "there is no built-in agent" uh-watch-uptimehub-1
+service_is Blog up || fail "the labelled container was not found" uh-watch-uptimehub-1
+unwatched=$(api "$base/api/admin/containers" | jq -r '.unwatched[].name' | sort | tr '\n' ' ')
+echo "nobody is watching: $unwatched"
+[ "$unwatched" = "uh-one-db " ] || fail "expected only uh-one-db" uh-watch-uptimehub-1
+api "$base/api/admin/services" -o /dev/null -d "{\"name\":\"Database\",\"type\":\"container\",\"url\":\"uh-one-db\",\"agent_id\":\"$agent\",\"check_interval\":5}"
+service_is Database up || fail "the container check failed" uh-watch-uptimehub-1
+docker kill uh-one-db > /dev/null
+service_is Database down || fail "the stopped container is not down" uh-watch-uptimehub-1
+api "$base/api/admin/incidents" | jq -e '.[0].cause == "Container stopped (exit code 137)"' > /dev/null || fail "the incident does not say why" uh-watch-uptimehub-1
+docker start uh-one-db > /dev/null
+service_is Database up || fail "the container is not up again" uh-watch-uptimehub-1
+
+echo "── UptimeHub can only read"
+code=$(docker run --rm --network uh-watch_docker curlimages/curl -s -o /dev/null -w '%{http_code}' -X POST http://docker-reader:2375/containers/uh-one-db/stop)
+[ "$code" = 403 ] || fail "the proxy let a change through ($code)" uh-watch-docker-reader-1
+echo "all good"

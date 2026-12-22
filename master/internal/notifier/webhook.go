@@ -1,11 +1,7 @@
 package notifier
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
@@ -76,35 +72,10 @@ func (s *Service) sendWebhook(channel models.NotificationChannel, incident *mode
 	// Send the incident as JSON payload
 	payload := newWebhookPayload(incident)
 	payload.URL = s.serviceLink(incident)
-	payloadBytes, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewReader(payloadBytes))
-	if err != nil {
-		return err
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "UptimeHub-Notifier")
-	req.Header.Set("X-UptimeHub-Event", incident.Status)
-
+	headers := map[string]string{"X-UptimeHub-Event": incident.Status}
 	for k, v := range cfg.Headers {
-		req.Header.Set(k, v)
+		headers[k] = v
 	}
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("webhook failed with status: %d", resp.StatusCode)
-	}
-
-	return nil
+	return postJSON("the webhook", cfg.URL, payload, headers)
 }

@@ -39,17 +39,20 @@ type BuiltinChecks struct {
 	health  *AgentHealthService
 	check   scheduler.CheckFunc
 	sync    time.Duration
+	docker  *Docker // nil without DOCKER_HOST
 	wg      sync.WaitGroup
 }
 
-// NewBuiltinChecks creates the built-in checks; Start runs them
-func NewBuiltinChecks(db *gorm.DB, monitor *MonitorService, health *AgentHealthService) *BuiltinChecks {
+// NewBuiltinChecks creates the built-in checks; Start runs them. docker may
+// be nil.
+func NewBuiltinChecks(db *gorm.DB, monitor *MonitorService, health *AgentHealthService, docker *Docker) *BuiltinChecks {
 	return &BuiltinChecks{
 		db:      db,
 		monitor: monitor,
 		health:  health,
-		check:   checker.NewChecker(10 * time.Second).Check,
+		check:   docker.Check(checker.NewChecker(10 * time.Second).Check),
 		sync:    builtinSync,
+		docker:  docker,
 	}
 }
 
@@ -71,11 +74,17 @@ func (b *BuiltinChecks) Start(ctx context.Context) {
 		b.store(b.agentID(), results)
 	}()
 	log.Println("🔎 Built-in checks started")
+	if b.docker != nil {
+		b.docker.Start(ctx, b.agentID)
+	}
 }
 
 // Wait blocks until the checks have stopped
 func (b *BuiltinChecks) Wait() {
 	b.wg.Wait()
+	if b.docker != nil {
+		b.docker.Wait()
+	}
 }
 
 func (b *BuiltinChecks) run(ctx context.Context, sched *scheduler.Scheduler, results *scheduler.Buffer) {

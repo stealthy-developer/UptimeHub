@@ -124,16 +124,28 @@ func (s *Service) sendToChannel(channel models.NotificationChannel, incident *mo
 
 // deliver sends one alert to one channel
 func (s *Service) deliver(channel models.NotificationChannel, incident *models.Incident) error {
-	switch channel.Type {
-	case "email":
-		return s.sendEmail(channel, incident)
-	case "slack":
-		return s.sendSlack(channel, incident)
-	case "webhook":
-		return s.sendWebhook(channel, incident)
-	default:
+	send, ok := senders[channel.Type]
+	if !ok {
 		return fmt.Errorf("unknown channel type: %s", channel.Type)
 	}
+	return send(s, channel, incident)
+}
+
+// senders holds every type of channel
+var senders = map[string]func(*Service, models.NotificationChannel, *models.Incident) error{
+	"email":    (*Service).sendEmail,
+	"slack":    (*Service).sendSlack,
+	"discord":  (*Service).sendDiscord,
+	"telegram": (*Service).sendTelegram,
+	"teams":    (*Service).sendTeams,
+	"ntfy":     (*Service).sendNtfy,
+	"webhook":  (*Service).sendWebhook,
+}
+
+// KnownType reports whether there is such a type of channel
+func KnownType(channelType string) bool {
+	_, ok := senders[channelType]
+	return ok
 }
 
 // TestChannel sends one test alert to a channel and returns the result. Test

@@ -29,6 +29,8 @@ func TestFailureReason(t *testing.T) {
 		{"unreachable", 0, "TCP connection failed: dial tcp 10.0.0.9:80: connect: no route to host", "Host unreachable"},
 		{"closed", 0, `request failed: Get "http://` + host + `/": EOF`, "Connection closed without an answer"},
 		{"host name is not the reason", 0, `request failed: Get "http://geofence-timeout.shop/": something new`, "Check failed"},
+		{"container", 0, "Container stopped (exit code 137)", "Container stopped (exit code 137)"},
+		{"docker away", 0, `Docker did not answer: docker is not reachable: Get "http://docker/containers/x/json": dial unix /var/run/docker.sock: connect: permission denied`, "Docker did not answer"},
 		{"no text", 0, "", "Check failed"},
 	}
 	for _, tt := range tests {

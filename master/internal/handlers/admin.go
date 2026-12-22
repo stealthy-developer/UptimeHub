@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -231,6 +232,10 @@ func (h *AdminHandler) CreateService(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid URL/Address format for select type", Message: err.Error()})
 		return
 	}
+	if req.Type == services.ContainerCheck && !h.isBuiltinAgent(req.AgentID) {
+		c.JSON(http.StatusBadRequest, errContainerAgent)
+		return
+	}
 
 	service := models.Service{
 		Name:             req.Name,
@@ -285,6 +290,18 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid URL for selected type", Message: err.Error()})
 			return
 		}
+	}
+
+	kind, agentID := service.Type, service.AgentID
+	if req.Type != nil {
+		kind = *req.Type
+	}
+	if req.AgentID != nil {
+		agentID = req.AgentID
+	}
+	if kind == services.ContainerCheck && !h.isBuiltinAgent(agentID) {
+		c.JSON(http.StatusBadRequest, errContainerAgent)
+		return
 	}
 
 	updates := make(map[string]interface{})
@@ -536,7 +553,28 @@ func defaultInt(val, def int) int {
 	return val
 }
 
+var errContainerAgent = dto.ErrorResponse{Error: "Only this server can check containers", Message: "Agents check over the network. Choose the built-in agent for a container."}
+
+// isBuiltinAgent reports whether id is the master's own agent
+func (h *AdminHandler) isBuiltinAgent(id *uuid.UUID) bool {
+	if id == nil {
+		return false
+	}
+	var n int64
+	err := h.db.Model(&models.Agent{}).Where("id = ? AND built_in", *id).Count(&n).Error
+	return err == nil && n > 0
+}
+
+// containerName is what Docker allows as a name
+var containerName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]+$`)
+
 func validateServiceURL(serviceType, u string) error {
+	if serviceType == services.ContainerCheck {
+		if !containerName.MatchString(u) {
+			return errors.New("enter the container's name, such as postgres")
+		}
+		return nil
+	}
 	if serviceType == "tcp" {
 		host, port, err := net.SplitHostPort(u)
 		if err != nil {

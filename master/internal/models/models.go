@@ -152,7 +152,7 @@ type AdminUser struct {
 type NotificationChannel struct {
 	ID        uuid.UUID      `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
 	Name      string         `gorm:"size:255;not null" json:"name"`
-	Type      string         `gorm:"size:50;not null" json:"type"` // email, slack, webhook
+	Type      string         `gorm:"size:50;not null" json:"type"` // see notifier.KnownType
 	Config    JSON           `gorm:"type:jsonb;default:'{}'" json:"config"`
 	Enabled   bool           `gorm:"not null" json:"enabled"` // no gorm default, see Service.IsPublic
 	CreatedAt time.Time      `json:"created_at"`

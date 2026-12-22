@@ -148,7 +148,7 @@ type UpdateUserRequest struct {
 
 type CreateServiceRequest struct {
 	Name             string     `json:"name" binding:"required"`
-	Type             string     `json:"type" binding:"required,oneof=http tcp"`
+	Type             string     `json:"type" binding:"required,oneof=http tcp container"`
 	URL              string     `json:"url" binding:"required"` // Custom validation in handler
 	AgentID          *uuid.UUID `json:"agent_id"`
 	CheckInterval    int        `json:"check_interval"`
@@ -163,7 +163,7 @@ type UpdateServiceRequest struct {
 	// AgentID moves a manual service to another agent
 	AgentID          *uuid.UUID `json:"agent_id"`
 	Name             *string    `json:"name"`
-	Type             *string    `json:"type" binding:"omitempty,oneof=http tcp"`
+	Type             *string    `json:"type" binding:"omitempty,oneof=http tcp container"`
 	URL              *string    `json:"url"`
 	CheckInterval    *int       `json:"check_interval"`
 	Timeout          *int       `json:"timeout"`

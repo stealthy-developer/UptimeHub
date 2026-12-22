@@ -78,7 +78,13 @@ func main() {
 	// Start background workers
 	aggregatorSvc.Start(ctx)
 	agentHealthSvc.Start(ctx)
-	builtinChecks := services.NewBuiltinChecks(db, monitorSvc, agentHealthSvc)
+	var dockerSvc *services.Docker
+	if cfg.BuiltinChecks && cfg.DockerHost != "" {
+		if dockerSvc, err = services.NewDocker(db, cfg.DockerHost); err != nil {
+			log.Fatalf("❌ Invalid configuration: %v", err)
+		}
+	}
+	builtinChecks := services.NewBuiltinChecks(db, monitorSvc, agentHealthSvc, dockerSvc)
 	if cfg.BuiltinChecks {
 		builtinChecks.Start(ctx)
 	} else if err := builtinChecks.Disable(); err != nil {
@@ -170,6 +176,9 @@ func main() {
 		admin.GET("/services/:id", adminHandler.GetService)
 		admin.PUT("/services/:id", adminHandler.UpdateService)
 		admin.DELETE("/services/:id", adminHandler.DeleteService)
+
+		// Docker containers
+		admin.GET("/containers", handlers.UnwatchedContainers(dockerSvc))
 
 		// Incidents
 		admin.GET("/incidents", adminHandler.ListIncidents)

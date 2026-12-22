@@ -13,11 +13,16 @@ import (
 const secretMask = "********"
 
 // secretChannelFields lists, per channel type, config keys whose values are
-// secrets. Webhook and Slack URLs carry their credentials in the path.
+// secrets. Webhook addresses carry their credentials in the path, and whoever
+// knows an ntfy topic can read and write it.
 var secretChannelFields = map[string][]string{
-	"email":   {"password"},
-	"slack":   {"webhook_url"},
-	"webhook": {"url"},
+	"email":    {"password"},
+	"slack":    {"webhook_url"},
+	"discord":  {"webhook_url"},
+	"telegram": {"bot_token"},
+	"teams":    {"webhook_url"},
+	"ntfy":     {"topic", "token"},
+	"webhook":  {"url"},
 }
 
 // secretChannelMaps lists config keys holding maps whose values are all secret

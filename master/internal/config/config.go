@@ -42,6 +42,10 @@ type Config struct {
 	// before it is summed up. CheckRetentionDays or more never sums up.
 	RawCheckDays int
 
+	// DockerHost is the Docker server whose containers are watched, such as
+	// unix:///var/run/docker.sock. Empty leaves Docker alone.
+	DockerHost string
+
 	// BuiltinChecks lets the master check services itself, for the ones
 	// assigned to the "Built-in" agent
 	BuiltinChecks bool
@@ -99,6 +103,7 @@ func Load() *Config {
 		CheckRetentionDays: getEnvInt("CHECK_RETENTION_DAYS", 90),
 		RawCheckDays:       getEnvInt("RAW_CHECK_DAYS", 7),
 		BuiltinChecks:      getEnvBool("BUILTIN_CHECKS", true),
+		DockerHost:         strings.TrimSpace(getEnv("DOCKER_HOST", "")),
 		AgentOfflineAfter:  time.Duration(getEnvInt("AGENT_OFFLINE_AFTER", 180)) * time.Second,
 		TrustedProxies:     splitList(getEnv("TRUSTED_PROXIES", "")),
 		LogLevel:           getEnv("LOG_LEVEL", "info"),

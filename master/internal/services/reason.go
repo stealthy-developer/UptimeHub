@@ -43,6 +43,13 @@ func FailureReason(check models.CheckResult) string {
 	if check.StatusCode >= 100 {
 		return strings.TrimSpace(fmt.Sprintf("HTTP %d %s", check.StatusCode, http.StatusText(check.StatusCode)))
 	}
+	// Container checks already say it in a few words
+	if strings.HasPrefix(check.ErrorMessage, "Container ") {
+		return check.ErrorMessage
+	}
+	if reason, _, ok := strings.Cut(check.ErrorMessage, ":"); ok && strings.HasPrefix(reason, "Docker ") {
+		return reason
+	}
 	// Leave out the quoted URL: a host name could look like one of the texts
 	msg := strings.ToLower(quoted.ReplaceAllString(check.ErrorMessage, ""))
 	for _, r := range failureReasons {

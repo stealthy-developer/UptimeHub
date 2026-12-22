@@ -11,8 +11,8 @@ import (
 )
 
 // alertDetails returns what an alert says beyond the incident's description:
-// why the service is down, how long it was down, and where to look
-func (s *Service) alertDetails(incident *models.Incident) []string {
+// why the service is down and how long it was down
+func alertDetails(incident *models.Incident) []string {
 	var lines []string
 	if incident.Cause != "" && incident.Status != "resolved" {
 		lines = append(lines, "Reason: "+incident.Cause)
@@ -25,19 +25,36 @@ func (s *Service) alertDetails(incident *models.Incident) []string {
 			}
 		}
 	}
-	if link := s.serviceLink(incident); link != "" {
-		lines = append(lines, "Details: "+link)
-	}
 	return lines
 }
 
-// alertText is the incident's description followed by its details
-func (s *Service) alertText(incident *models.Incident) string {
-	lines := s.alertDetails(incident)
+// alertBody is the incident's description followed by its details
+func alertBody(incident *models.Incident) string {
+	lines := alertDetails(incident)
 	if incident.Description != "" {
 		lines = append([]string{incident.Description}, lines...)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// alertText is alertBody with a link, for channels without a place for one
+func (s *Service) alertText(incident *models.Incident) string {
+	text := alertBody(incident)
+	if link := s.serviceLink(incident); link != "" {
+		text = strings.TrimPrefix(text+"\nDetails: "+link, "\n")
+	}
+	return text
+}
+
+// incidentTime is when what the alert is about happened
+func incidentTime(incident *models.Incident) time.Time {
+	if incident.Status == "resolved" && incident.ResolvedAt != nil {
+		return *incident.ResolvedAt
+	}
+	if incident.StartedAt.IsZero() {
+		return time.Now()
+	}
+	return incident.StartedAt
 }
 
 // serviceLink returns the address of the service's page in the admin UI, or

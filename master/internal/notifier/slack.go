@@ -1,11 +1,7 @@
 package notifier
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
@@ -62,27 +58,5 @@ func (s *Service) sendSlack(channel models.NotificationChannel, incident *models
 		},
 	}
 
-	payloadBytes, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.WebhookURL, bytes.NewReader(payloadBytes))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("slack webhook failed with status: %d", resp.StatusCode)
-	}
-
-	return nil
+	return postJSON("Slack", cfg.WebhookURL, payload, nil)
 }
