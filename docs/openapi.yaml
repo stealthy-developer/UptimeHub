@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 0.3.0
+  version: 0.4.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -595,6 +595,41 @@ paths:
         "200": { $ref: "#/components/responses/Success" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/containers:
+    get:
+      tags: [admin]
+      summary: Running Docker containers that no service checks
+      description: |
+        Empty, with connected set to false, unless the master has a
+        DOCKER_HOST. Leaves out UptimeHub itself and containers with the label
+        uptimehub.enable=false.
+      operationId: listUnwatchedContainers
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Containers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  connected: { type: boolean, description: The master has a DOCKER_HOST }
+                  unwatched:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        title: { type: string, description: "What to call its service: the Compose service, or the name" }
+                        group: { type: string, description: The Compose project }
+                        image: { type: string }
+                        status: { type: string, example: Up 2 hours (healthy) }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "502":
+          description: Docker did not answer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/admin/incidents:
     get:
       tags: [admin]
@@ -903,7 +938,8 @@ components:
       enum: [up, down, degraded, unknown]
     ServiceType:
       type: string
-      enum: [http, tcp]
+      enum: [http, tcp, container]
+      description: "container is a Docker container on the master's server; only the built-in agent checks those"
     IncidentStatus:
       type: string
       enum: [investigating, identified, monitoring, resolved]
@@ -1033,7 +1069,7 @@ components:
         agent_id: { type: [string, "null"], format: uuid }
         name: { type: string }
         type: { $ref: "#/components/schemas/ServiceType" }
-        url: { type: string, description: "URL for http, host:port for tcp" }
+        url: { type: string, description: "URL for http, host:port for tcp, the container's name for container" }
         check_interval: { type: integer, description: Seconds }
         timeout: { type: integer, description: Seconds }
         retries: { type: integer }
@@ -1217,7 +1253,7 @@ components:
               name: { type: string }
               namespace: { type: string }
               type: { type: string, enum: [http, tcp], default: http }
-              url: { type: string, description: "URL for http, host:port for tcp" }
+              url: { type: string, description: "URL for http, host:port for tcp, the container's name for container" }
 
     NotificationChannel:
       type: object
@@ -1226,11 +1262,17 @@ components:
         name: { type: string }
         type:
           type: string
-          enum: [email, slack, webhook]
+          enum: [email, slack, discord, telegram, teams, ntfy, webhook]
         config:
           type: object
           additionalProperties: true
-          description: Channel settings (SMTP host and credentials, Slack webhook URL, or webhook URL and headers)
+          description: |
+            Settings of the channel. Secrets come back masked, and a mask sent
+            back keeps the stored value.
+            email: host, port, user, password, from, to (a list).
+            slack: webhook_url, channel. discord and teams: webhook_url.
+            telegram: bot_token, chat_id, thread_id.
+            ntfy: topic, server, token. webhook: url, headers.
         enabled: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -1241,7 +1283,7 @@ components:
         name: { type: string }
         type:
           type: string
-          enum: [email, slack, webhook]
+          enum: [email, slack, discord, telegram, teams, ntfy, webhook]
         config:
           type: object
           additionalProperties: true

@@ -22,6 +22,8 @@ func NewAlertHandler(db *gorm.DB, notifier *notifier.Service) *AlertHandler {
 	return &AlertHandler{db: db, notifier: notifier}
 }
 
+var errChannelType = dto.ErrorResponse{Error: "Unknown type of channel", Message: "Use email, slack, discord, telegram, teams, ntfy or webhook."}
+
 // ListChannels returns all notification channels
 func (h *AlertHandler) ListChannels(c *gin.Context) {
 	var channels []models.NotificationChannel
@@ -40,6 +42,11 @@ func (h *AlertHandler) CreateChannel(c *gin.Context) {
 	var req dto.CreateChannelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
+		return
+	}
+
+	if !notifier.KnownType(req.Type) {
+		c.JSON(http.StatusBadRequest, errChannelType)
 		return
 	}
 
@@ -71,6 +78,11 @@ func (h *AlertHandler) UpdateChannel(c *gin.Context) {
 	var req models.NotificationChannel
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request"})
+		return
+	}
+
+	if !notifier.KnownType(req.Type) {
+		c.JSON(http.StatusBadRequest, errChannelType)
 		return
 	}
 

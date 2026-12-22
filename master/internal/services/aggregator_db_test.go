@@ -1,56 +1,15 @@
-//go:build integration
-
-// Run with a disposable PostgreSQL:
-//
-//	DATABASE_URL='host=localhost user=postgres password=postgres sslmode=disable' \
-//	  go test -tags=integration ./internal/services/
 package services
 
 import (
 	"context"
-	"os"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"gorm.io/driver/postgres"
-	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
-	"github.com/stealthy-developer/UptimeHub/master/internal/database"
+	"github.com/stealthy-developer/UptimeHub/master/internal/database/dbtest"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
-
-func testDB(t *testing.T, name string) *gorm.DB {
-	t.Helper()
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DATABASE_URL not set")
-	}
-	quiet := &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)}
-	admin, err := gorm.Open(postgres.Open(dsn), quiet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin.Exec("DROP DATABASE IF EXISTS " + name)
-	if err := admin.Exec("CREATE DATABASE " + name).Error; err != nil {
-		t.Fatal(err)
-	}
-	db, err := gorm.Open(postgres.Open(dsn+" dbname="+name), quiet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if sqlDB, err := db.DB(); err == nil {
-			sqlDB.Close()
-		}
-		admin.Exec("DROP DATABASE IF EXISTS " + name)
-	})
-	if err := database.Migrate(db); err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
 
 // dayOfChecks returns a day of checks as an agent makes them: every interval
 // while the service is up, every 10 seconds while it is down
@@ -69,7 +28,7 @@ func dayOfChecks(serviceID uuid.UUID, day time.Time, interval, downFrom, downFor
 }
 
 func TestUptimeCountsTimeNotChecks(t *testing.T) {
-	db := testDB(t, "uptimehub_services_uptime")
+	db := dbtest.New(t, "uptimehub_services_uptime")
 	now := time.Now().UTC()
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 	day := today.AddDate(0, 0, -5)
@@ -117,7 +76,7 @@ func TestUptimeCountsTimeNotChecks(t *testing.T) {
 }
 
 func TestUptimeLeavesOutTimeWithoutChecks(t *testing.T) {
-	db := testDB(t, "uptimehub_services_gap")
+	db := dbtest.New(t, "uptimehub_services_gap")
 	day := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -3)
 	svc := models.Service{Name: "svc", Type: "http", URL: "http://x", CheckInterval: 60}
 	if err := db.Create(&svc).Error; err != nil {

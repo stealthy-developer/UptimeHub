@@ -28,3 +28,6 @@ scripts/screenshots/out
 # Built web pages, embedded in the master
 master/internal/web/dist/*
 !master/internal/web/dist/README.md
+
+# Data of `make master-run-file`
+master/uptimehub.db*

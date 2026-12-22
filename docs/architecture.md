@@ -4,13 +4,16 @@ UptimeHub has two parts, and small setups only need the first:
 
 | Part | Runs where | Tech | Job |
 |------|-----------|------|-----|
-| **Master** | Once, anywhere the agents can reach | Go, Gin, GORM, PostgreSQL; pages in Next.js, Tailwind, React Query | Serves the status page, the admin pages and the API, checks services itself, stores results, works out each service's status, opens and resolves incidents, sends alerts |
+| **Master** | Once, anywhere the agents can reach | Go, Gin, GORM, PostgreSQL or SQLite; pages in Next.js, Tailwind, React Query | Serves the status page, the admin pages and the API, checks services itself, stores results, works out each service's status, opens and resolves incidents, sends alerts |
 | **Agent** (optional) | Inside each Kubernetes cluster you want to monitor | Go, client-go | Finds labelled Services and Ingresses, checks them over HTTP or TCP, reports results |
 
 The web pages are built into plain files and embedded in the master's binary,
 so no Node.js runs in production. The master's own checks use the same code as
 the agent ([`checks/`](../checks)). In the admin they appear as an agent called
 "Built-in", and they only check the services assigned to them.
+
+The smallest install is the master alone. It then keeps its data in one SQLite
+file instead of PostgreSQL, and can watch the Docker containers next to it.
 
 Agents only make outgoing HTTPS calls to the master, so clusters need no
 inbound access, and one master can watch many clusters.
@@ -37,15 +40,16 @@ flowchart LR
     subgraph central["UptimeHub (one install)"]
         direction TB
         master["Master (Go)<br/>status page + admin<br/>API + built-in checks"]
-        db[("PostgreSQL")]
+        db[("PostgreSQL<br/>or one file")]
         master --> db
     end
 
+    master -- "read only, optional" --> docker["Docker containers<br/>on its server"]
     master -- "HTTP / TCP checks" --> sites["Websites, APIs, ports<br/>the master can reach"]
 
     agentA -- "register, discovery,<br/>results, heartbeat (HTTPS)" --> master
     agentB -- "HTTPS" --> master
-    master -- "alerts" --> channels["Email · Slack · Webhooks"]
+    master -- "alerts" --> channels["Email · Slack · Discord · Telegram<br/>Teams · ntfy · Webhooks"]
     prometheus["Prometheus · Grafana<br/>(optional)"] -- "/metrics" --> master
     visitors(["Your users"]) --> master
     admins(["Your team"]) --> master
@@ -61,8 +65,8 @@ sequenceDiagram
     participant K as Kubernetes API
     participant A as Agent
     participant M as Master
-    participant DB as PostgreSQL
-    participant N as Email / Slack / Webhook
+    participant DB as Database
+    participant N as Alert channels
 
     A->>M: POST /api/agent/register (group enrollment token)
     M-->>A: agent token (stored hashed)
@@ -130,13 +134,53 @@ opened then.
 A service checked every 30 seconds takes about 5 MB this way, instead of 50 to
 70 MB when every check is kept for 90 days.
 
-Prometheus can read the current figures from `/metrics`; PostgreSQL stays the
+Prometheus can read the current figures from `/metrics`; the database stays the
 only store. [Prometheus and Grafana](prometheus-grafana.md) explains how to
 connect them, and why it is this way round.
 
 The schema is managed by numbered SQL migrations in
 [`master/internal/database/migrations`](../master/internal/database/migrations),
 applied in order at startup.
+
+### PostgreSQL or a file
+
+Everything works with both, and the same tests run on both.
+
+| | SQLite file | PostgreSQL |
+|---|---|---|
+| Good for | One server, up to a few hundred services | Larger installs, or a database you already look after |
+| Runs | Nothing next to UptimeHub | A database server |
+| Backup | `/server backup -`, while it runs | `pg_dump`, or what you already use |
+
+The container image takes the file unless a `DB_*` setting is there. There is
+no tool to move data from one to the other yet.
+
+## Docker containers
+
+With `DOCKER_HOST` set, the master lists the containers of that Docker server
+every 15 seconds. It only reads.
+
+- A container with the label `uptimehub.enable=true` becomes a service by
+  itself. It is removed 10 minutes after the container is gone, so an update
+  doesn't lose its history.
+- Running containers that no service checks are listed in the admin under
+  **Services**. `uptimehub.enable=false` hides one.
+- By default a container is up while it runs and its health check, if it has
+  one, passes. With `uptimehub.port` or `uptimehub.url` it is checked over the
+  network instead, like any other address.
+
+| Label | Meaning |
+|-------|---------|
+| `uptimehub.enable` | `true` watches the container, `false` hides it from the list |
+| `uptimehub.name`, `uptimehub.group` | What to call it; the Compose service and project otherwise |
+| `uptimehub.port`, `uptimehub.path` | Check `http://<container>:<port><path>`. UptimeHub must be on the same Docker network |
+| `uptimehub.type` | `tcp` only opens a connection to that port |
+| `uptimehub.url` | Check this address instead |
+| `uptimehub.public` | `true` shows it on the status page |
+| `uptimehub.interval` | Seconds between checks |
+
+Name, group, public and interval are only read when the service is added, so
+changes in the admin stay.
 
 ## Where to look in the code
 
@@ -149,6 +193,8 @@ applied in order at startup.
 | Alerts | [`master/internal/notifier`](../master/internal/notifier) |
 | Kubernetes discovery | [`agent/internal/discovery`](../agent/internal/discovery) |
 | Checks and scheduling | [`checks/checker`](../checks/checker), [`checks/scheduler`](../checks/scheduler) |
+| Docker containers | [`master/internal/services/docker.go`](../master/internal/services/docker.go), [`master/internal/docker`](../master/internal/docker) |
+| SQL for both databases | [`master/internal/database/dialect`](../master/internal/database/dialect) |
 | Built-in checks | [`master/internal/services/builtin.go`](../master/internal/services/builtin.go) |
 | Summing up old checks | [`master/internal/services/summary.go`](../master/internal/services/summary.go) |
 | Serving the web pages | [`master/internal/web`](../master/internal/web) |

@@ -1,0 +1,21 @@
+{{- if and (include "uptimehub.sqlite" .) (not .Values.sqlite.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "uptimehub.master.fullname" . }}-data
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "uptimehub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: master
+  annotations:
+    # Uninstalling the release keeps the data
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  {{- with .Values.sqlite.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.sqlite.size }}
+{{- end }}

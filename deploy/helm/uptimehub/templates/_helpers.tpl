@@ -82,6 +82,11 @@ master then decides by METRICS_TOKEN)
 {{- end }}
 {{- end }}
 
+{{/* "true" when the data is in a file; upgrades with --reuse-values from before 0.4 lack the key */}}
+{{- define "uptimehub.sqlite" -}}
+{{- if (.Values.sqlite).enabled }}true{{ end }}
+{{- end }}
+
 {{/* Database connection */}}
 {{- define "uptimehub.db.host" -}}
 {{- if .Values.postgresql.enabled }}
@@ -116,7 +121,7 @@ master then decides by METRICS_TOKEN)
 {{- end }}
 {{/* True when the chart's own Secret must carry DB_PASSWORD */}}
 {{- define "uptimehub.db.ownSecret" -}}
-{{- if .Values.postgresql.enabled }}{{ if not .Values.postgresql.existingSecret }}true{{ end }}{{ else }}{{ if not .Values.externalDatabase.existingSecret }}true{{ end }}{{ end }}
+{{- if include "uptimehub.sqlite" . }}{{ else if .Values.postgresql.enabled }}{{ if not .Values.postgresql.existingSecret }}true{{ end }}{{ else }}{{ if not .Values.externalDatabase.existingSecret }}true{{ end }}{{ end }}
 {{- end }}
 
 {{/*

@@ -11,16 +11,29 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-// Connect establishes a connection to PostgreSQL and applies schema migrations
+// Connect opens the configured database, a PostgreSQL server or a SQLite
+// file, and applies schema migrations
 func Connect(cfg *config.Config) (*gorm.DB, error) {
 	logLevel := logger.Warn
 	if cfg.IsDevelopment() {
 		logLevel = logger.Info
 	}
 
-	db, err := gorm.Open(postgres.Open(cfg.DSN()), &gorm.Config{
-		Logger: logger.Default.LogMode(logLevel),
-	})
+	gormCfg := &gorm.Config{Logger: logger.Default.LogMode(logLevel)}
+
+	if cfg.DBDriver == config.SQLite {
+		db, err := OpenSQLite(cfg.SQLitePath, gormCfg)
+		if err != nil {
+			return nil, fmt.Errorf("failed to open the database file: %w", err)
+		}
+		if err := Migrate(db); err != nil {
+			return nil, fmt.Errorf("failed to run migrations: %w", err)
+		}
+		log.Printf("✅ Database file %s opened and migrations applied", cfg.SQLitePath)
+		return db, nil
+	}
+
+	db, err := gorm.Open(postgres.Open(cfg.DSN()), gormCfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}

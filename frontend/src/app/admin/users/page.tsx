@@ -57,7 +57,7 @@ export default function UsersPage() {
 
     return (
         <div className="space-y-6 animate-fade-in">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-white flex items-center gap-3">
                         <Users className="w-7 h-7 text-brand-400" />
@@ -119,9 +119,9 @@ export default function UsersPage() {
                     <table className="w-full">
                         <thead>
                             <tr className="border-b border-slate-700/50">
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">User</th>
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Role</th>
-                                <th className="text-right py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Actions</th>
+                                <th className="text-left py-4 px-3 sm:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">User</th>
+                                <th className="text-left py-4 px-3 sm:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Role</th>
+                                <th className="text-right py-4 px-3 sm:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Actions</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-700/30">
@@ -129,13 +129,13 @@ export default function UsersPage() {
                                 const isMe = user.email.toLowerCase() === (me.email || '').toLowerCase();
                                 return (
                                     <tr key={user.id} className="hover:bg-slate-800/30 transition-colors">
-                                        <td className="py-4 px-6">
+                                        <td className="py-4 px-3 sm:px-6">
                                             <p className="font-medium text-white">{user.name || user.email}{isMe && <span className="text-xs text-slate-500 ml-2">(you)</span>}</p>
-                                            <p className="text-xs text-slate-500">{user.email}</p>
+                                            <p className="text-xs text-slate-500 break-all">{user.email}</p>
                                         </td>
-                                        <td className="py-4 px-6">
+                                        <td className="py-4 px-3 sm:px-6">
                                             <select
-                                                className="input-field appearance-none py-1.5 w-36"
+                                                className="input-field appearance-none py-1.5 w-28 sm:w-36"
                                                 value={user.role}
                                                 onChange={(e) => updateMutation.mutate({ id: user.id, data: { role: e.target.value as AdminRole } })}
                                             >
@@ -143,7 +143,7 @@ export default function UsersPage() {
                                                 <option value="viewer">Viewer</option>
                                             </select>
                                         </td>
-                                        <td className="py-4 px-6 text-right">
+                                        <td className="py-4 px-3 sm:px-6 text-right whitespace-nowrap">
                                             <button
                                                 onClick={() => resetPassword(user)}
                                                 className="p-2 text-slate-400 hover:text-white hover:bg-slate-700/50 rounded-lg transition-colors"

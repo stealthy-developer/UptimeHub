@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
@@ -86,5 +88,25 @@ func TestMergeChannelSecrets(t *testing.T) {
 	merged = mergeChannelSecrets("webhook", models.JSON{"url": "https://x/" + secretMask}, models.JSON{"url": "https://x/secret"}, "slack")
 	if _, ok := merged["url"]; ok {
 		t.Fatalf("secret carried across types: %v", merged)
+	}
+}
+
+func TestNewChannelsHideTheirSecrets(t *testing.T) {
+	for kind, cfg := range map[string]models.JSON{
+		"discord":  {"webhook_url": "https://discord.com/api/webhooks/1/secret"},
+		"telegram": {"bot_token": "123:secret", "chat_id": "42"},
+		"teams":    {"webhook_url": "https://example.logic.azure.com/workflows/secret"},
+		"ntfy":     {"topic": "secret", "token": "secret", "server": "https://ntfy.sh"},
+	} {
+		masked := maskChannelConfig(kind, cfg)
+		for key, value := range masked {
+			if s, _ := value.(string); strings.Contains(s, "secret") {
+				t.Errorf("%s: %s = %q", kind, key, s)
+			}
+		}
+		// Saving the form without touching them keeps them
+		if back := mergeChannelSecrets(kind, masked, cfg, kind); !reflect.DeepEqual(back, cfg) {
+			t.Errorf("%s: saved %v, want %v", kind, back, cfg)
+		}
 	}
 }

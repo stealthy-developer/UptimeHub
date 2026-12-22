@@ -28,6 +28,15 @@ You can expect:
 Please give us a reasonable amount of time to release a fix before you share
 details publicly.
 
+## Running it safely
+
+- Put a proxy with HTTPS in front of UptimeHub before other people use it.
+- A backup or the data file holds everything: password hashes, the secret that
+  signs sessions, and the addresses and tokens of alert channels. Keep it as
+  safe as a password.
+- Whoever can use Docker's socket controls the whole server. Give UptimeHub the
+  read-only proxy from `deploy/docker/compose.containers.yaml` instead.
+
 ## Scope
 
 In scope: the master with its web pages, the agent, the Helm charts and the

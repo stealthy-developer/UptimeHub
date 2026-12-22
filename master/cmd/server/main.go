@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -27,6 +28,14 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 {
+		if err := runCommand(os.Args[1], os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	// Load configuration
 	cfg := config.Load()
 	logging.Setup(cfg.LogFormat, cfg.LogLevel)
@@ -43,6 +52,13 @@ func main() {
 	db, err := database.Connect(cfg)
 	if err != nil {
 		log.Fatalf("❌ Database connection failed: %v", err)
+	}
+
+	if cfg.JWTSecret == "" {
+		// Only with a database file: kept there, so sessions outlive a restart
+		if cfg.JWTSecret, err = database.StoredSecret(db, "jwt_secret"); err != nil {
+			log.Fatalf("❌ Reading the session secret failed: %v", err)
+		}
 	}
 
 	// Seed default admin user
@@ -62,7 +78,13 @@ func main() {
 	// Start background workers
 	aggregatorSvc.Start(ctx)
 	agentHealthSvc.Start(ctx)
-	builtinChecks := services.NewBuiltinChecks(db, monitorSvc, agentHealthSvc)
+	var dockerSvc *services.Docker
+	if cfg.BuiltinChecks && cfg.DockerHost != "" {
+		if dockerSvc, err = services.NewDocker(db, cfg.DockerHost); err != nil {
+			log.Fatalf("❌ Invalid configuration: %v", err)
+		}
+	}
+	builtinChecks := services.NewBuiltinChecks(db, monitorSvc, agentHealthSvc, dockerSvc)
 	if cfg.BuiltinChecks {
 		builtinChecks.Start(ctx)
 	} else if err := builtinChecks.Disable(); err != nil {
@@ -154,6 +176,9 @@ func main() {
 		admin.GET("/services/:id", adminHandler.GetService)
 		admin.PUT("/services/:id", adminHandler.UpdateService)
 		admin.DELETE("/services/:id", adminHandler.DeleteService)
+
+		// Docker containers
+		admin.GET("/containers", handlers.UnwatchedContainers(dockerSvc))
 
 		// Incidents
 		admin.GET("/incidents", adminHandler.ListIncidents)

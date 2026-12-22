@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/stealthy-developer/UptimeHub/master/internal/database/dialect"
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
@@ -36,24 +38,39 @@ const (
 // checks are only there as 15-minute summaries. The response time only
 // counts successful checks: a failed one measures how long it took to give up.
 const checkPointsSQL = `
-SELECT to_timestamp(floor(EXTRACT(EPOCH FROM at) / @step) * @step) AS start,
-       ROUND(SUM(total_ms)::numeric / NULLIF(SUM(checks - failures), 0))::int AS avg_ms,
-       MAX(max_ms) AS max_ms,
-       SUM(checks) AS checks,
-       SUM(failures) AS failures
+SELECT start, CAST(SUM(total_ms) AS bigint) AS total_ms, MAX(max_ms) AS max_ms,
+       SUM(checks) AS checks, SUM(failures) AS failures
 FROM (
-    SELECT checked_at AS at, 1 AS checks,
+    SELECT BUCKET(checked_at, @step) AS start, 1 AS checks,
            CASE WHEN is_up THEN 0 ELSE 1 END AS failures,
            CASE WHEN is_up THEN response_time ELSE 0 END AS total_ms,
            CASE WHEN is_up THEN response_time END AS max_ms
     FROM check_results
     WHERE service_id = @service AND checked_at >= @from
     UNION ALL
-    SELECT period_start, checks, failures, total_ms, max_ms
+    SELECT BUCKET(period_start, @step), checks, failures, total_ms, max_ms
     FROM check_summaries
     WHERE service_id = @service AND period_start >= @from
 ) recorded
-GROUP BY 1 ORDER BY 1`
+GROUP BY start ORDER BY start`
+
+// checkPointRow is one row of checkPointsSQL
+type checkPointRow struct {
+	Start    int64 // Unix time
+	TotalMs  int64
+	MaxMs    *int
+	Checks   int
+	Failures int
+}
+
+func (r checkPointRow) point() dto.CheckPoint {
+	p := dto.CheckPoint{Start: time.Unix(r.Start, 0).UTC(), MaxMs: r.MaxMs, Checks: r.Checks, Failures: r.Failures}
+	if ok := r.Checks - r.Failures; ok > 0 {
+		avg := int(math.Round(float64(r.TotalMs) / float64(ok)))
+		p.AvgMs = &avg
+	}
+	return p
+}
 
 // GetService handles GET /api/admin/services/:id: one service with why it
 // last failed, its response times and its recent incidents. ?hours= picks the
@@ -121,12 +138,16 @@ func (h *AdminHandler) serviceDetail(service models.Service, hours int, step tim
 		out.Failures = append(out.Failures, checkDetail(f))
 	}
 
-	if err := h.db.Raw(checkPointsSQL, map[string]interface{}{
+	var points []checkPointRow
+	if err := h.db.Raw(dialect.SQL(h.db, checkPointsSQL), map[string]interface{}{
 		"service": service.ID,
-		"step":    step.Seconds(),
+		"step":    int64(step.Seconds()),
 		"from":    now.Add(-time.Duration(hours) * time.Hour),
-	}).Scan(&out.Points).Error; err != nil {
+	}).Scan(&points).Error; err != nil {
 		return nil, err
+	}
+	for _, p := range points {
+		out.Points = append(out.Points, p.point())
 	}
 
 	var err error
@@ -134,11 +155,9 @@ func (h *AdminHandler) serviceDetail(service models.Service, hours int, step tim
 		return nil, err
 	}
 	if err := h.db.Raw(`
-		SELECT (AVG(uptime_pct) FILTER (WHERE period_start > now() - interval '7 days'))::float8 AS week,
-		       (AVG(uptime_pct) FILTER (WHERE period_start > now() - interval '30 days'))::float8 AS month,
-		       AVG(uptime_pct)::float8 AS quarter
+		SELECT `+averageUptimeSQL+`
 		FROM uptime_aggregations
-		WHERE service_id = ? AND period_type = 'daily' AND period_start > now() - interval '90 days'`, service.ID).
+		WHERE service_id = @service AND period_type = 'daily' AND period_start > @quarter`, uptimeWindows(now, service.ID)).
 		Row().Scan(&out.Uptime.Week, &out.Uptime.Month, &out.Uptime.Quarter); err != nil {
 		return nil, err
 	}
@@ -148,6 +167,23 @@ func (h *AdminHandler) serviceDetail(service models.Service, hours int, step tim
 		return nil, err
 	}
 	return out, nil
+}
+
+// averageUptimeSQL selects the average daily uptime of the last 7, 30 and 90
+// days, from rows since @quarter
+const averageUptimeSQL = `CAST(AVG(uptime_pct) FILTER (WHERE period_start > @week) AS double precision) AS week,
+       CAST(AVG(uptime_pct) FILTER (WHERE period_start > @month) AS double precision) AS month,
+       CAST(AVG(uptime_pct) AS double precision) AS quarter`
+
+// uptimeWindows returns the parameters of averageUptimeSQL
+func uptimeWindows(now time.Time, service uuid.UUID) map[string]interface{} {
+	return map[string]interface{}{
+		"service": service,
+		"now":     now,
+		"week":    now.AddDate(0, 0, -7),
+		"month":   now.AddDate(0, 0, -30),
+		"quarter": now.AddDate(0, 0, -90),
+	}
 }
 
 func checkDetail(r models.CheckResult) dto.CheckDetail {

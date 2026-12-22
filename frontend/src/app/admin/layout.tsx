@@ -14,6 +14,8 @@ import {
     Users,
     UserCog,
     Wrench,
+    Menu,
+    X,
 } from 'lucide-react';
 
 const navItems = [
@@ -30,6 +32,7 @@ const navItems = [
 export default function AdminLayout({ children }: { children: ReactNode }) {
     const router = useRouter();
     const pathname = usePathname();
+    const [menuOpen, setMenuOpen] = useState(false); // on phones only
     const [user, setUser] = useState<{ name: string; email: string; role?: string } | null>(null);
 
     useEffect(() => {
@@ -49,6 +52,16 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
         }
     }, [pathname, router]);
 
+    // Close the menu once a page was picked
+    useEffect(() => setMenuOpen(false), [pathname]);
+
+    useEffect(() => {
+        if (!menuOpen) return;
+        const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false); };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [menuOpen]);
+
     // Don't wrap login page in admin layout
     if (pathname === '/admin/login') {
         return <>{children}</>;
@@ -61,11 +74,34 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     };
 
     return (
-        <div className="min-h-screen flex">
+        <div className="min-h-screen lg:flex">
+            {/* Top bar on phones and tablets */}
+            <header className="lg:hidden sticky top-0 z-30 flex items-center justify-between px-4 h-14 bg-slate-900/95 border-b border-slate-800">
+                <Link href="/admin" className="flex items-center gap-2 font-bold text-white text-sm">
+                    <Activity className="w-5 h-5 text-brand-400" />
+                    UptimeHub
+                </Link>
+                <button
+                    onClick={() => setMenuOpen(true)}
+                    className="p-2.5 -mr-2.5 text-slate-300 hover:text-white"
+                    aria-label="Open menu"
+                    aria-expanded={menuOpen}
+                    aria-controls="admin-menu"
+                >
+                    <Menu className="w-5 h-5" />
+                </button>
+            </header>
+            {menuOpen && (
+                <div className="lg:hidden fixed inset-0 z-40 bg-black/60" onClick={() => setMenuOpen(false)} aria-hidden="true" />
+            )}
+
             {/* Sidebar */}
-            <aside className="w-64 bg-slate-900/80 border-r border-slate-800 flex flex-col">
+            <aside
+                id="admin-menu"
+                className={`${menuOpen ? 'flex' : 'hidden'} lg:flex fixed lg:sticky inset-y-0 left-0 lg:top-0 z-50 lg:z-auto h-dvh w-64 shrink-0 flex-col bg-slate-900 lg:bg-slate-900/80 border-r border-slate-800 overflow-y-auto`}
+            >
                 {/* Logo */}
-                <div className="p-6 border-b border-slate-800">
+                <div className="p-6 border-b border-slate-800 flex items-center justify-between">
                     <Link href="/admin" className="flex items-center gap-3">
                         <div className="w-9 h-9 bg-gradient-to-br from-brand-500 to-brand-700 rounded-xl flex items-center justify-center">
                             <Activity className="w-4.5 h-4.5 text-white" />
@@ -75,6 +111,9 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                             <p className="text-xs text-slate-500">Admin Panel</p>
                         </div>
                     </Link>
+                    <button onClick={() => setMenuOpen(false)} className="lg:hidden p-2 -mr-2 text-slate-400 hover:text-white" aria-label="Close menu">
+                        <X className="w-5 h-5" />
+                    </button>
                 </div>
 
                 {/* Navigation */}
@@ -101,9 +140,9 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                 {/* User info + Logout */}
                 <div className="p-4 border-t border-slate-800">
                     <div className="flex items-center justify-between px-4 py-2">
-                        <div>
-                            <p className="text-sm font-medium text-white">{user?.name || 'Admin'}</p>
-                            <p className="text-xs text-slate-500">{user?.email}</p>
+                        <div className="min-w-0">
+                            <p className="text-sm font-medium text-white truncate">{user?.name || 'Admin'}</p>
+                            <p className="text-xs text-slate-500 truncate">{user?.email}</p>
                             {user?.role === 'viewer' && <p className="text-xs text-amber-400/80 mt-0.5">Read-only access</p>}
                         </div>
                         <button
@@ -118,8 +157,8 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
             </aside>
 
             {/* Main Content */}
-            <main className="flex-1 overflow-y-auto">
-                <div className="p-8">{children}</div>
+            <main className="flex-1 min-w-0">
+                <div className="p-4 sm:p-6 lg:p-8">{children}</div>
             </main>
         </div>
     );

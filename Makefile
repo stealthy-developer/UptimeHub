@@ -1,4 +1,4 @@
-.PHONY: help dev dev-down dev-logs demo demo-grafana demo-reset demo-seed db-up db-down web master-run master-test master-db-test master-lint master-build checks-test checks-lint agent-run agent-test agent-lint agent-build frontend-dev frontend-build frontend-typecheck lint vulncheck docker-master docker-agent
+.PHONY: help dev dev-down dev-logs demo demo-grafana demo-reset demo-seed db-up db-down web master-run master-run-file master-test master-db-test master-lint master-build checks-test checks-lint agent-run agent-test agent-lint agent-build frontend-dev frontend-build frontend-typecheck lint vulncheck docker-master docker-agent
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | sort | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}'
@@ -43,20 +43,23 @@ web: ## Build the web pages into the master (then `make master-run` serves them)
 	find master/internal/web/dist -mindepth 1 -not -name README.md -delete
 	cp -R frontend/out/. master/internal/web/dist/
 
-master-run: ## Run the master server locally
-	cd master && go run cmd/server/main.go
+master-run: ## Run the master server locally, with the database from `make db-up`
+	cd master && go run ./cmd/server
+
+master-run-file: ## Run the master server locally with its data in master/uptimehub.db
+	cd master && APP_ENV=development DB_DRIVER=sqlite go run ./cmd/server
 
 master-test: ## Run master tests
 	cd master && go test ./... -v -cover
 
-master-db-test: ## Run master database and API tests (needs DATABASE_URL to a disposable Postgres)
-	cd master && go test -tags=integration -p 1 ./internal/database/... ./internal/handlers/... ./internal/services/...
+master-db-test: ## Run the database and API tests on PostgreSQL (needs DATABASE_URL to a disposable one)
+	cd master && go test -p 1 ./internal/database/... ./internal/handlers/... ./internal/services/...
 
 master-lint: ## Lint master code
 	cd master && golangci-lint run ./...
 
 master-build: ## Build master binary
-	cd master && go build -o bin/server cmd/server/main.go
+	cd master && go build -o bin/server ./cmd/server
 
 # ─── Checks (shared by the master and the agent) ─────────────────────
 

@@ -108,7 +108,7 @@ export default function MaintenancePage() {
 
     return (
         <div className="space-y-6 animate-fade-in">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-white flex items-center gap-3">
                         <Wrench className="w-7 h-7 text-brand-400" />
@@ -189,7 +189,7 @@ export default function MaintenancePage() {
                             return (
                                 <div key={w.id} className="p-5 flex items-start justify-between gap-4 hover:bg-slate-800/30 transition-colors">
                                     <div>
-                                        <div className="flex items-center gap-3">
+                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                                             <span className="font-medium text-white">{w.title}</span>
                                             <span className={`text-xs px-2 py-0.5 rounded-full border ${stateStyles[state]}`}>{state}</span>
                                         </div>

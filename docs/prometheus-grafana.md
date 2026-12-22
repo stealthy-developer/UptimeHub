@@ -1,9 +1,9 @@
 # Prometheus and Grafana
 
-UptimeHub keeps its data in PostgreSQL and works fully on its own; nothing on
-this page is needed. If you already run Prometheus, Alertmanager or Grafana, it
-can feed them too: every service's status, response time and uptime as metrics,
-a ready-made dashboard, and alert rules.
+UptimeHub keeps its data in its own database (a file or PostgreSQL) and works
+fully on its own; nothing on this page is needed. If you already run Prometheus,
+Alertmanager or Grafana, it can feed them too: every service's status, response
+time and uptime as metrics, a ready-made dashboard, and alert rules.
 
 ![The UptimeHub dashboard in Grafana](images/grafana-dashboard.png)
 
@@ -117,17 +117,17 @@ the one thing UptimeHub can't tell you.
 To avoid hearing about each outage twice, use either Alertmanager or
 UptimeHub's own channels for service alerts, not both.
 
-## Why PostgreSQL stays the main store
+## Why the database stays the main store
 
 - The status page needs users, incidents, maintenance windows and settings.
-  Those are records, not metrics, so PostgreSQL would be needed anyway.
+  Those are records, not metrics, so a database would be needed anyway.
 - Uptime history should be exact and last for years. Prometheus keeps 15 days
   by default, and its documentation advises against it where every value has to
   count.
-- Agents that lose their connection send the missed results later. PostgreSQL
+- Agents that lose their connection send the missed results later. A database
   takes them; Prometheus is built for samples that arrive as they happen.
 - One database keeps the install small for people who don't run Prometheus.
 
-You can also point Grafana's PostgreSQL data source at the database, with a
+With PostgreSQL, you can also point Grafana's data source at it, with a
 read-only user, for reports of your own. The tables may change between
 releases, so prefer the metrics for anything you rely on.

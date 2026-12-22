@@ -8,10 +8,22 @@ import (
 	"time"
 )
 
+// The databases UptimeHub can keep its data in
+const (
+	Postgres = "postgres"
+	SQLite   = "sqlite"
+)
+
 // Config holds all application configuration
 type Config struct {
-	AppEnv        string
-	AppPort       string
+	AppEnv  string
+	AppPort string
+
+	// DBDriver is Postgres or SQLite
+	DBDriver string
+	// SQLitePath is the database file for SQLite
+	SQLitePath string
+
 	DBHost        string
 	DBPort        string
 	DBUser        string
@@ -29,6 +41,10 @@ type Config struct {
 	// RawCheckDays is how many full days every single check result is kept
 	// before it is summed up. CheckRetentionDays or more never sums up.
 	RawCheckDays int
+
+	// DockerHost is the Docker server whose containers are watched, such as
+	// unix:///var/run/docker.sock. Empty leaves Docker alone.
+	DockerHost string
 
 	// BuiltinChecks lets the master check services itself, for the ones
 	// assigned to the "Built-in" agent
@@ -60,8 +76,18 @@ type Config struct {
 
 // Load reads configuration from environment variables
 func Load() *Config {
+	driver := databaseDriver()
+	// With a database file nothing has to be set up, so nobody would think
+	// of these two: safe settings, and a secret that is made and kept in the
+	// file (see database.StoredSecret)
+	defaultEnv, defaultSecret := "development", "change-me-in-production"
+	if driver == SQLite {
+		defaultEnv, defaultSecret = "production", ""
+	}
 	cfg := &Config{
-		AppEnv:        getEnv("APP_ENV", "development"),
+		AppEnv:        getEnv("APP_ENV", defaultEnv),
+		DBDriver:      driver,
+		SQLitePath:    getEnv("SQLITE_PATH", "uptimehub.db"),
 		AppPort:       getEnv("APP_PORT", "8080"),
 		DBHost:        getEnv("DB_HOST", "localhost"),
 		DBPort:        getEnv("DB_PORT", "5432"),
@@ -69,7 +95,7 @@ func Load() *Config {
 		DBPassword:    getEnv("DB_PASSWORD", "uptimehub_secret"),
 		DBName:        getEnv("DB_NAME", "uptimehub"),
 		DBSSLMode:     getEnv("DB_SSLMODE", "disable"),
-		JWTSecret:     getEnv("JWT_SECRET", "change-me-in-production"),
+		JWTSecret:     getEnv("JWT_SECRET", defaultSecret),
 		CORSOrigins:   getEnv("CORS_ORIGINS", "http://localhost:3000"),
 		AdminEmail:    getEnv("ADMIN_EMAIL", "admin@uptimehub.local"),
 		AdminPassword: getEnv("ADMIN_PASSWORD", ""),
@@ -77,6 +103,7 @@ func Load() *Config {
 		CheckRetentionDays: getEnvInt("CHECK_RETENTION_DAYS", 90),
 		RawCheckDays:       getEnvInt("RAW_CHECK_DAYS", 7),
 		BuiltinChecks:      getEnvBool("BUILTIN_CHECKS", true),
+		DockerHost:         strings.TrimSpace(getEnv("DOCKER_HOST", "")),
 		AgentOfflineAfter:  time.Duration(getEnvInt("AGENT_OFFLINE_AFTER", 180)) * time.Second,
 		TrustedProxies:     splitList(getEnv("TRUSTED_PROXIES", "")),
 		LogLevel:           getEnv("LOG_LEVEL", "info"),
@@ -94,6 +121,25 @@ func Load() *Config {
 	return cfg
 }
 
+// databaseDriver works out which database to use from DB_DRIVER. Without it,
+// that is PostgreSQL. The container image sets "auto": PostgreSQL when any of
+// its settings is there, and otherwise a file.
+func databaseDriver() string {
+	switch driver := strings.ToLower(strings.TrimSpace(os.Getenv("DB_DRIVER"))); driver {
+	case "":
+		return Postgres
+	case "auto":
+		for _, key := range []string{"DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME", "DB_SSLMODE"} {
+			if os.Getenv(key) != "" {
+				return Postgres
+			}
+		}
+		return SQLite
+	default:
+		return driver
+	}
+}
+
 // insecureJWTSecrets are placeholder values that must never reach production
 var insecureJWTSecrets = map[string]bool{
 	"":                                    true,
@@ -103,6 +149,12 @@ var insecureJWTSecrets = map[string]bool{
 
 // Validate rejects insecure settings when not running in development
 func (c *Config) Validate() error {
+	if c.DBDriver != Postgres && c.DBDriver != SQLite {
+		return fmt.Errorf("DB_DRIVER must be postgres, sqlite or auto, not %q", c.DBDriver)
+	}
+	if c.DBDriver == SQLite && c.JWTSecret == "" {
+		return nil // one is made and kept in the database file
+	}
 	if c.IsDevelopment() {
 		return nil
 	}

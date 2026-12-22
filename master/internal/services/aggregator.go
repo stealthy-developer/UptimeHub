@@ -10,6 +10,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/stealthy-developer/UptimeHub/master/internal/database"
+	"github.com/stealthy-developer/UptimeHub/master/internal/database/dialect"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
@@ -98,6 +100,9 @@ func (s *AggregatorService) pruneCheckResults() {
 			log.Printf("🧹 Pruned %d %s older than %d days", result.RowsAffected, old.what, s.retentionDays)
 		}
 	}
+	if err := database.FreeSpace(s.db); err != nil {
+		log.Printf("⚠️  Giving free space in the database file back failed: %v", err)
+	}
 }
 
 func (s *AggregatorService) aggregate(periodType string, period time.Duration) {
@@ -144,22 +149,22 @@ type periodStats struct {
 // often than healthy ones: counting checks instead of time would make every
 // outage look longer than it was. A check speaks for at most @reach seconds,
 // so time without checks (agent offline) counts neither as up nor as down.
+//
+// Times are in seconds since 1970; see package dialect for EPOCH.
 const periodStatsSQL = `
-SELECT COUNT(*) FILTER (WHERE checked_at >= @start) AS total,
-       COUNT(*) FILTER (WHERE checked_at >= @start AND is_up) AS successful,
-       COALESCE(AVG(response_time) FILTER (WHERE checked_at >= @start), 0)::float8 AS avg_response,
+SELECT COUNT(*) FILTER (WHERE at >= @start) AS total,
+       COUNT(*) FILTER (WHERE at >= @start AND is_up) AS successful,
+       CAST(COALESCE(AVG(response_time) FILTER (WHERE at >= @start), 0) AS double precision) AS avg_response,
        COALESCE(SUM(seconds), 0) AS covered,
        COALESCE(SUM(seconds) FILTER (WHERE is_up), 0) AS up
 FROM (
-    SELECT checked_at, is_up, response_time,
-           GREATEST(0, EXTRACT(EPOCH FROM
-               LEAST(next_at, checked_at + make_interval(secs => @reach), @end) - GREATEST(checked_at, @start)
-           ))::float8 AS seconds
+    SELECT at, is_up, response_time,
+           GREATEST(0, LEAST(COALESCE(next_at, @end), at + @reach, @end) - GREATEST(at, @start)) AS seconds
     FROM (
-        SELECT checked_at, is_up, response_time,
-               LEAD(checked_at) OVER (ORDER BY checked_at) AS next_at
+        SELECT EPOCH(checked_at) AS at, is_up, response_time,
+               LEAD(EPOCH(checked_at)) OVER (ORDER BY checked_at) AS next_at
         FROM check_results
-        WHERE service_id = @service AND checked_at >= @from AND checked_at < @end
+        WHERE service_id = @service AND checked_at >= @from AND checked_at < @to
     ) checks
 ) weighted`
 
@@ -197,15 +202,19 @@ func loadPeriodStats(db *gorm.DB, svc models.Service, start, end time.Time) (per
 	reach := checkReach(svc.CheckInterval)
 
 	var stats periodStats
-	err := db.Raw(periodStatsSQL, map[string]interface{}{
+	err := db.Raw(dialect.SQL(db, periodStatsSQL), map[string]interface{}{
 		"service": svc.ID,
-		"start":   start,
-		"end":     end,
+		"start":   epoch(start),
+		"end":     epoch(end),
 		"from":    start.Add(-reach), // the check before the period covers its first moments
+		"to":      end,
 		"reach":   reach.Seconds(),
 	}).Scan(&stats).Error
 	return stats, err
 }
+
+// epoch returns t the way EPOCH does in a query
+func epoch(t time.Time) float64 { return float64(t.UnixMicro()) / 1e6 }
 
 // UptimeSince returns a service's uptime percentage from start until now,
 // worked out from its check results, or nil when it wasn't checked

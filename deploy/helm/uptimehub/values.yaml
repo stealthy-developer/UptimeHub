@@ -132,6 +132,16 @@ ingress:
   #    hosts: [uptime.example.com]
 
 # ─── Database ───────────────────────────────────────────────────────
+# The lightest choice for a small install: the master keeps its data in one
+# file on a volume, and no PostgreSQL runs (the two sections below are then
+# ignored). Choose it for a new install. Turning it on later starts empty: it
+# doesn't copy what is in PostgreSQL.
+sqlite:
+  enabled: false
+  size: 2Gi             # 100 services checked every 30 seconds need less than 1 GB
+  storageClass: ""      # empty = cluster default; use a disk, not NFS
+  existingClaim: ""     # use this PersistentVolumeClaim instead of a new one
+
 # Bundled single-instance PostgreSQL. Fine for small installs and trials;
 # for production consider a managed database (set enabled=false and fill
 # externalDatabase).

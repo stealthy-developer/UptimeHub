@@ -1,9 +1,4 @@
-//go:build integration
-
-// End-to-end tests of the HTTP API against a real PostgreSQL. Run with:
-//
-//	DATABASE_URL='host=localhost user=postgres password=postgres sslmode=disable' \
-//	  go test -tags=integration ./internal/handlers/
+// End-to-end tests of the HTTP API against a real database, see package dbtest
 package handlers_test
 
 import (
@@ -11,18 +6,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
-	"github.com/stealthy-developer/UptimeHub/master/internal/database"
+	"github.com/stealthy-developer/UptimeHub/master/internal/database/dbtest"
 	"github.com/stealthy-developer/UptimeHub/master/internal/handlers"
 	"github.com/stealthy-developer/UptimeHub/master/internal/metrics"
 	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
@@ -41,32 +33,7 @@ type api struct {
 
 func newAPI(t *testing.T, dbName string) *api {
 	t.Helper()
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DATABASE_URL not set")
-	}
-	quiet := &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)}
-	admin, err := gorm.Open(postgres.Open(dsn), quiet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin.Exec("DROP DATABASE IF EXISTS " + dbName)
-	if err := admin.Exec("CREATE DATABASE " + dbName).Error; err != nil {
-		t.Fatal(err)
-	}
-	db, err := gorm.Open(postgres.Open(dsn+" dbname="+dbName), quiet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if sqlDB, err := db.DB(); err == nil {
-			sqlDB.Close()
-		}
-		admin.Exec("DROP DATABASE IF EXISTS " + dbName)
-	})
-	if err := database.Migrate(db); err != nil {
-		t.Fatal(err)
-	}
+	db := dbtest.New(t, dbName)
 
 	gin.SetMode(gin.TestMode)
 	n := notifier.NewService(db)
@@ -105,6 +72,7 @@ func newAPI(t *testing.T, dbName string) *api {
 	a.POST("/services", adminH.CreateService)
 	a.GET("/services/:id", adminH.GetService)
 	a.PUT("/services/:id", adminH.UpdateService)
+	a.GET("/containers", handlers.UnwatchedContainers(nil))
 	a.POST("/maintenance", adminH.CreateMaintenance)
 	a.PUT("/maintenance/:id", adminH.UpdateMaintenance)
 	a.DELETE("/maintenance/:id", adminH.DeleteMaintenance)
@@ -608,5 +576,64 @@ func TestUptimeIsEmptyWithoutData(t *testing.T) {
 	}
 	if v, ok := list[0]["uptime_pct"]; !ok || v != nil {
 		t.Errorf("uptime_pct = %v, want null before the first check", v)
+	}
+}
+
+func TestContainerServicesNeedThisServer(t *testing.T) {
+	a := newAPI(t, "uptimehub_api_containers")
+	a.createUser("admin@example.com", "correct-horse-1", "admin")
+	tok := a.login("admin@example.com", "correct-horse-1")
+	remote := a.register(a.createGroup(tok, "production"), "eu", "cluster-1")
+	builtin := models.Agent{Name: "Built-in", Token: "x", BuiltIn: true, Status: "active"}
+	if err := a.db.Create(&builtin).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	var svc models.Service
+	create := func(kind, url string, agent interface{}) int {
+		return a.do("POST", "/api/admin/services", tok, map[string]interface{}{"name": "db", "type": kind, "url": url, "agent_id": agent}, &svc)
+	}
+	for _, tt := range []struct {
+		url   string
+		agent interface{}
+		want  int
+	}{
+		{"shop-db-1", nil, http.StatusBadRequest},
+		{"shop-db-1", remote.AgentID, http.StatusBadRequest},
+		{"http://shop-db-1", builtin.ID, http.StatusBadRequest},
+		{"../other", builtin.ID, http.StatusBadRequest},
+		{"shop-db-1", builtin.ID, http.StatusCreated},
+	} {
+		if code := create("container", tt.url, tt.agent); code != tt.want {
+			t.Errorf("container %q on agent %v: %d, want %d", tt.url, tt.agent, code, tt.want)
+		}
+	}
+
+	path := "/api/admin/services/" + svc.ID.String()
+	if code := a.do("PUT", path, tok, map[string]interface{}{"agent_id": remote.AgentID}, nil); code != http.StatusBadRequest {
+		t.Errorf("moving a container check to an agent elsewhere: %d", code)
+	}
+	if code := a.do("PUT", path, tok, map[string]interface{}{"name": "Database"}, nil); code != http.StatusOK {
+		t.Errorf("renaming a container check: %d", code)
+	}
+
+	var list struct {
+		Connected bool
+		Unwatched []interface{}
+	}
+	if code := a.do("GET", "/api/admin/containers", tok, nil, &list); code != http.StatusOK || list.Connected || list.Unwatched == nil {
+		t.Errorf("without Docker: %d %+v", code, list)
+	}
+}
+
+func TestChannelTypes(t *testing.T) {
+	a := newAPI(t, "uptimehub_api_channel_types")
+	a.createUser("admin@example.com", "correct-horse-1", "admin")
+	tok := a.login("admin@example.com", "correct-horse-1")
+	for kind, want := range map[string]int{"discord": http.StatusCreated, "telegram": http.StatusCreated, "teams": http.StatusCreated, "ntfy": http.StatusCreated,
+		"slack": http.StatusCreated, "email": http.StatusCreated, "webhook": http.StatusCreated, "pigeon": http.StatusBadRequest, "": http.StatusBadRequest} {
+		if code := a.do("POST", "/api/admin/alerts/channels", tok, map[string]interface{}{"name": kind, "type": kind, "config": map[string]string{}}, nil); code != want {
+			t.Errorf("%q: %d, want %d", kind, code, want)
+		}
 	}
 }

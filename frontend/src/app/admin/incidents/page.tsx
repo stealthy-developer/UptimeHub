@@ -64,7 +64,7 @@ export default function IncidentsPage() {
 
     return (
         <div className="space-y-6 animate-fade-in">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-white flex items-center gap-3">
                         <AlertTriangle className="w-7 h-7 text-amber-400" />
@@ -96,7 +96,7 @@ export default function IncidentsPage() {
                             <label className="block text-sm font-medium text-slate-300 mb-1">Description</label>
                             <textarea name="description" className="input-field min-h-[80px]" placeholder="We are investigating elevated response times..." />
                         </div>
-                        <div className="grid grid-cols-2 gap-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                             <div>
                                 <label className="block text-sm font-medium text-slate-300 mb-1">Severity</label>
                                 <select name="severity" className="input-field" defaultValue="minor">
@@ -128,8 +128,8 @@ export default function IncidentsPage() {
             ) : incidents && incidents.length > 0 ? (
                 <div className="space-y-4">
                     {incidents.map((incident) => (
-                        <div key={incident.id} className="glass-card p-6">
-                            <div className="flex items-start justify-between mb-3">
+                        <div key={incident.id} className="glass-card p-4 sm:p-6">
+                            <div className="flex flex-col-reverse sm:flex-row items-start justify-between gap-3 mb-3">
                                 <div>
                                     <h3 className="text-lg font-semibold text-white">{incident.title}</h3>
                                     <p className="text-sm text-slate-400 mt-1">{incident.description}</p>
@@ -164,11 +164,11 @@ export default function IncidentsPage() {
                             {incident.updates && incident.updates.length > 0 && (
                                 <div className="border-t border-slate-700/50 pt-3 mt-3 space-y-2">
                                     {incident.updates.map((update) => (
-                                        <div key={update.id} className="flex gap-3 text-sm">
+                                        <div key={update.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
                                             <span className={`status-badge text-xs ${statusColors[update.status] || 'status-unknown'}`}>
                                                 {update.status}
                                             </span>
-                                            <span className="text-slate-300 flex-1">{update.message}</span>
+                                            <span className="text-slate-300 basis-full order-last sm:order-none sm:basis-0 sm:flex-1">{update.message}</span>
                                             <span className="text-slate-500 text-xs font-mono whitespace-nowrap">
                                                 {new Date(update.created_at).toLocaleTimeString()}
                                             </span>

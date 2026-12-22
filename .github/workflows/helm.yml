@@ -53,6 +53,14 @@ jobs:
           test "$(yq ea '[select(.kind == "Deployment")] | length' /tmp/default.yaml)" = 1
           test "$(yq 'select(.kind == "Ingress") | .spec.rules[0].http.paths[] | .path + " " + .backend.service.name' /tmp/default.yaml)" = "/ t-uptimehub-master"
           test "$(yq 'select(.kind == "Service" and .metadata.name == "t-uptimehub-frontend") | .spec.selector."app.kubernetes.io/component"' /tmp/default.yaml)" = master
+      - name: Data in a file, without PostgreSQL
+        run: |
+          helm template t deploy/helm/uptimehub --set sqlite.enabled=true > /tmp/sqlite.yaml
+          if grep -qi 'postgresql\|DB_HOST\|DB_PASSWORD' /tmp/sqlite.yaml; then echo "::error::PostgreSQL is still there"; exit 1; fi
+          test "$(yq 'select(.kind == "PersistentVolumeClaim") | .metadata.name' /tmp/sqlite.yaml)" = t-uptimehub-master-data
+          test "$(yq 'select(.kind == "Deployment") | .spec.template.spec.volumes[] | select(.name == "data") | .persistentVolumeClaim.claimName' /tmp/sqlite.yaml)" = t-uptimehub-master-data
+          test "$(yq 'select(.kind == "Deployment") | .spec.template.spec.securityContext.fsGroup' /tmp/sqlite.yaml)" = 65532
+          if helm template t deploy/helm/uptimehub --set sqlite.enabled=true --set master.replicaCount=2 > /dev/null 2>&1; then echo "::error::two masters on one file"; exit 1; fi
       - name: Upgrade from 0.1.1 with --reuse-values
         # Helm then renders with the old values, which lack newer keys and
         # still ask for the separate frontend
@@ -71,3 +79,4 @@ jobs:
             --set agent.enabled=true --set agent.enrollmentToken=x \
             --set metrics.grafanaDashboard.enabled=true \
             | ./kubeconform -strict -summary
+          helm template t deploy/helm/uptimehub --set sqlite.enabled=true | ./kubeconform -strict -summary

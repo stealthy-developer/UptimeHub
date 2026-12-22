@@ -46,6 +46,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
+          --label uptimehub.enable=false
     env:
       APP_ENV: development
       DB_HOST: localhost
@@ -82,7 +83,20 @@ jobs:
         working-directory: master
         run: go run ./cmd/demo
 
+      - name: Start containers that nobody is watching
+        run: |
+          docker pull -q nginx:alpine
+          sample() { # Compose project, service, image
+            docker tag nginx:alpine "$3"
+            docker run -d --name "$1-$2-1" --label "com.docker.compose.project=$1" --label "com.docker.compose.service=$2" "$3" > /dev/null
+          }
+          sample photos web example/photos:2.8
+          sample photos database example/database:17
+          sample wiki app example/wiki:1.4
+
       - name: Start master with the web pages
+        env:
+          DOCKER_HOST: unix:///var/run/docker.sock
         run: |
           make web
           cd master
@@ -104,10 +118,10 @@ jobs:
             tsdb create-blocks-from openmetrics /work/history.om /work/data > /dev/null
           chmod -R a+rwX /tmp/prom/data 2> /dev/null || sudo chmod -R a+rwX /tmp/prom/data
           echo 'global: {}' > /tmp/prom/empty.yml
-          docker run -d --name prometheus --network host -v /tmp/prom/data:/prometheus \
+          docker run -d --name prometheus --label uptimehub.enable=false --network host -v /tmp/prom/data:/prometheus \
             -v /tmp/prom/empty.yml:/etc/prometheus/prometheus.yml:ro "$PROMETHEUS_IMAGE"
           sed 's#http://prometheus:9090#http://localhost:9090#' deploy/monitoring/grafana/datasource.yaml > /tmp/prom/datasource.yaml
-          docker run -d --name grafana --network host \
+          docker run -d --name grafana --label uptimehub.enable=false --network host \
             -e GF_SERVER_HTTP_PORT=3001 -e GF_AUTH_ANONYMOUS_ENABLED=true -e GF_ANALYTICS_REPORTING_ENABLED=false \
             -v /tmp/prom/datasource.yaml:/etc/grafana/provisioning/datasources/uptimehub.yaml:ro \
             -v "$PWD/deploy/monitoring/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/uptimehub.yaml:ro" \
