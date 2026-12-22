@@ -79,7 +79,7 @@ func TrackRelease(db *gorm.DB, svc models.Service, r Release, now time.Time) err
 		if err := RecordChange(db, svc.ID, kind, summary, at); err != nil {
 			return err
 		}
-		log.Printf("🔁 %s: %s", svc.Name, summary)
+		log.Printf("🔁 %q: %q", svc.Name, summary) // quoted: agents choose these words
 	}
 	return db.Model(&models.Service{}).Where("id = ?", svc.ID).
 		UpdateColumns(map[string]interface{}{"version": r.Version, "release_state": r.state()}).Error

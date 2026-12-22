@@ -277,7 +277,7 @@ func (h *AgentHandler) Discovery(c *gin.Context) {
 		if r := item.Release; r != nil {
 			release := services.Release{Version: r.Version, Setup: r.Setup, Started: r.Started}
 			if err := services.TrackRelease(h.db, svc, release, time.Now()); err != nil {
-				log.Printf("Error tracking what runs behind %s: %v", item.Key, err)
+				log.Printf("Error tracking what runs behind %q: %v", item.Key, err)
 			}
 		}
 	}
