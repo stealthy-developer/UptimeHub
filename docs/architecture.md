@@ -42,6 +42,7 @@ flowchart LR
     agentA -- "register, discovery,<br/>results, heartbeat (HTTPS)" --> master
     agentB -- "HTTPS" --> master
     master -- "alerts" --> channels["Email · Slack · Webhooks"]
+    prometheus["Prometheus · Grafana<br/>(optional)"] -- "/metrics" --> master
     visitors(["Your users"]) --> frontend
     admins(["Your team"]) --> frontend
 ```
@@ -78,7 +79,7 @@ sequenceDiagram
     M->>M: N failures in a row → down
 
     alt service went down, no maintenance window
-        M->>DB: open incident
+        M->>DB: open incident, with the reason
         M->>N: alert
     else service is up again
         M->>DB: resolve incident
@@ -117,9 +118,13 @@ opened then.
 |-------|-------|---------|
 | `check_results` | Every check: up or down, status code, response time | `CHECK_RETENTION_DAYS` (90) |
 | `uptime_aggregations` | Hourly and daily uptime % (share of the checked time a service was up) and average response time | Forever |
-| `incidents`, `incident_updates` | Automatic and manual incidents with their timeline | Forever |
+| `incidents`, `incident_updates` | Automatic and manual incidents with their timeline, and why the check failed (admins only) | Forever |
 | `services`, `agents`, `agent_groups` | What is monitored, and by whom | Until deleted |
 | `maintenance_windows`, `notification_channels`, `alert_logs`, `admin_users` | Admin data | Until deleted |
+
+Prometheus can read the current figures from `/metrics`; PostgreSQL stays the
+only store. [Prometheus and Grafana](prometheus-grafana.md) explains how to
+connect them, and why it is this way round.
 
 The schema is managed by numbered SQL migrations in
 [`master/internal/database/migrations`](../master/internal/database/migrations),

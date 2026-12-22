@@ -17,6 +17,7 @@ on:
       - "frontend/src/**"
       - "master/cmd/demo/**"
       - "scripts/screenshots/**"
+      - "deploy/helm/uptimehub/files/grafana-dashboard.json"
       - ".github/workflows/screenshots.yml"
   workflow_dispatch:
 
@@ -54,6 +55,8 @@ jobs:
       DB_NAME: postgres
       DB_SSLMODE: disable
       LOG_FORMAT: text
+      PROMETHEUS_IMAGE: prom/prometheus:v3.17.0
+      GRAFANA_IMAGE: grafana/grafana:13.4.0
       # CORS_ORIGINS is left at its default (http://localhost:3000) on purpose:
       # signing in at http://127.0.0.1:3000 below shows that the portal works
       # at an address the master doesn't know
@@ -105,10 +108,36 @@ jobs:
           done
           echo "frontend did not become ready"; exit 1
 
+      - name: Start Grafana with a day of history
+        env:
+          PGPASSWORD: postgres
+        run: |
+          mkdir -p /tmp/prom/data && chmod 777 /tmp/prom/data
+          psql -h localhost -U postgres -v ON_ERROR_STOP=1 -At -f scripts/screenshots/openmetrics.sql > /tmp/prom/history.om
+          docker run --rm -v /tmp/prom:/work --entrypoint promtool "$PROMETHEUS_IMAGE" \
+            tsdb create-blocks-from openmetrics /work/history.om /work/data > /dev/null
+          chmod -R a+rwX /tmp/prom/data 2> /dev/null || sudo chmod -R a+rwX /tmp/prom/data
+          echo 'global: {}' > /tmp/prom/empty.yml
+          docker run -d --name prometheus --network host -v /tmp/prom/data:/prometheus \
+            -v /tmp/prom/empty.yml:/etc/prometheus/prometheus.yml:ro "$PROMETHEUS_IMAGE"
+          sed 's#http://prometheus:9090#http://localhost:9090#' deploy/monitoring/grafana/datasource.yaml > /tmp/prom/datasource.yaml
+          docker run -d --name grafana --network host \
+            -e GF_SERVER_HTTP_PORT=3001 -e GF_AUTH_ANONYMOUS_ENABLED=true -e GF_ANALYTICS_REPORTING_ENABLED=false \
+            -v /tmp/prom/datasource.yaml:/etc/grafana/provisioning/datasources/uptimehub.yaml:ro \
+            -v "$PWD/deploy/monitoring/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/uptimehub.yaml:ro" \
+            -v "$PWD/deploy/helm/uptimehub/files/grafana-dashboard.json:/var/lib/grafana/dashboards/uptimehub.json:ro" \
+            "$GRAFANA_IMAGE"
+          for i in $(seq 1 90); do
+            curl -fsS http://localhost:3001/api/dashboards/uid/uptimehub > /dev/null 2>&1 && exit 0
+            sleep 1
+          done
+          docker logs grafana | tail -50; echo "Grafana did not become ready"; exit 1
+
       - name: Capture
         working-directory: scripts/screenshots
         env:
           BASE_URL: http://127.0.0.1:3000
+          GRAFANA_URL: http://localhost:3001
         run: |
           npm ci
           npx playwright install --with-deps chromium
@@ -137,6 +166,8 @@ jobs:
         run: |
           echo "::group::master"; tail -n 200 /tmp/master.log || true; echo "::endgroup::"
           echo "::group::frontend"; tail -n 200 /tmp/frontend.log || true; echo "::endgroup::"
+          echo "::group::prometheus"; docker logs prometheus 2>&1 | tail -n 50 || true; echo "::endgroup::"
+          echo "::group::grafana"; docker logs grafana 2>&1 | tail -n 50 || true; echo "::endgroup::"
 
       - name: Commit images to the branch
         env:

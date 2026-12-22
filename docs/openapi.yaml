@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 0.1.1
+  version: 0.2.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -68,7 +68,9 @@ paths:
       description: |
         Text exposition format. When METRICS_TOKEN is set, send it as a bearer
         token. Includes HTTP request counts and latencies per route, services
-        and agents by status, open incidents and build info.
+        and agents by status, open incidents and build info. With
+        METRICS_SERVICES (on by default when METRICS_TOKEN is set) also the
+        status, response time and uptime of every service, by name.
       operationId: metrics
       security:
         - {}
@@ -541,6 +543,26 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /api/admin/services/{id}:
+    get:
+      tags: [admin]
+      summary: One service with its failures, response times and incidents
+      operationId: getService
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: hours
+          in: query
+          description: Time range of `points`
+          schema: { type: integer, enum: [3, 24, 168, 720], default: 24 }
+      responses:
+        "200":
+          description: The service
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServiceDetail" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
     put:
       tags: [admin]
       summary: Update a service (only the fields sent are changed)
@@ -919,6 +941,10 @@ components:
         description: { type: string }
         status: { $ref: "#/components/schemas/IncidentStatus" }
         severity: { $ref: "#/components/schemas/IncidentSeverity" }
+        cause:
+          type: string
+          description: Why the check failed when the incident opened; empty if unknown
+          examples: ["HTTP 503 Service Unavailable"]
         started_at: { type: string, format: date-time }
         resolved_at: { type: [string, "null"], format: date-time }
         is_manual: { type: boolean }
@@ -1022,6 +1048,53 @@ components:
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         agent: { $ref: "#/components/schemas/Agent" }
+    ServiceDetail:
+      type: object
+      properties:
+        service: { $ref: "#/components/schemas/Service" }
+        last_check:
+          description: null until the first check
+          oneOf:
+            - $ref: "#/components/schemas/CheckDetail"
+            - type: "null"
+        failures:
+          type: array
+          description: Up to 20 failed checks of the last 7 days, newest first
+          items: { $ref: "#/components/schemas/CheckDetail" }
+        uptime:
+          type: object
+          description: Uptime percentages; null without data
+          properties:
+            day: { type: [number, "null"] }
+            week: { type: [number, "null"] }
+            month: { type: [number, "null"] }
+            quarter: { type: [number, "null"] }
+        hours: { type: integer, description: Time range of points }
+        step_seconds: { type: integer, description: Time one point covers }
+        points:
+          type: array
+          description: Oldest first; steps without checks are left out
+          items:
+            type: object
+            properties:
+              start: { type: string, format: date-time }
+              avg_ms: { type: [integer, "null"], description: null when every check failed }
+              max_ms: { type: [integer, "null"] }
+              checks: { type: integer }
+              failures: { type: integer }
+        incidents:
+          type: array
+          description: The newest 10
+          items: { $ref: "#/components/schemas/Incident" }
+    CheckDetail:
+      type: object
+      properties:
+        checked_at: { type: string, format: date-time }
+        is_up: { type: boolean }
+        status_code: { type: integer }
+        response_time_ms: { type: integer }
+        reason: { type: string, examples: ["Connection refused"] }
+        error: { type: string, description: The agent's error text }
     CreateServiceRequest:
       type: object
       required: [name, type, url]

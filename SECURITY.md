@@ -45,4 +45,5 @@ vulnerabilities in dependencies that UptimeHub doesn't use in an affected way
   random one is printed once to the logs.
 - Put the master and frontend behind HTTPS.
 - Set `METRICS_TOKEN` if `/metrics` is reachable from outside your network.
+  With `METRICS_SERVICES=true` it lists all services by name, private ones too.
 - Set `TRUSTED_PROXIES` to your ingress controller so login rate limits see real client IPs.

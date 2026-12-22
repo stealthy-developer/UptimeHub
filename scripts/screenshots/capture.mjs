@@ -4,6 +4,9 @@
 //   cd scripts/screenshots && npm ci && npx playwright install chromium
 //   BASE_URL=http://localhost:3000 npm run capture
 //
+// Set GRAFANA_URL as well to capture the Grafana dashboard (`make demo-grafana`
+// serves it on http://localhost:3001).
+//
 // Images are written to docs/images (override with OUT_DIR). The CI workflow
 // .github/workflows/screenshots.yml runs the same script.
 
@@ -14,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const BASE_URL = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
+const GRAFANA_URL = (process.env.GRAFANA_URL || '').replace(/\/$/, '');
 const OUT_DIR = path.resolve(process.env.OUT_DIR || path.join(here, '../../docs/images'));
 const EMAIL = process.env.ADMIN_EMAIL || 'admin@uptimehub.local';
 const PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
@@ -76,6 +80,24 @@ async function main() {
         await page.goto(`${BASE_URL}${p.path}`);
         await settle(page, p.wait);
         await shot(page, p.file);
+    }
+
+    // One service, reached from the list like a user would
+    await page.goto(`${BASE_URL}/admin/services`);
+    await page.getByRole('link', { name: 'Product Search' }).click();
+    await settle(page, 'Failed checks');
+    await page.getByRole('img', { name: /Response time over the last 24 hours/ }).waitFor({ timeout: 30_000 });
+    await shot(page, 'admin-service.png', { fullPage: true });
+
+    if (GRAFANA_URL) {
+        // Fixed times: the history ends when the workflow made it
+        const now = Date.now();
+        await page.setViewportSize({ width: 1600, height: 1180 });
+        await page.goto(`${GRAFANA_URL}/d/uptimehub?kiosk&from=${now - 24 * 3600_000}&to=${now - 60_000}`);
+        await page.getByText('Orders Database').first().waitFor({ timeout: 60_000 });
+        await page.waitForLoadState('networkidle');
+        await page.waitForTimeout(2000);
+        await shot(page, 'grafana-dashboard.png', { scale: 'css' });
     }
 
     // Social preview (1280x640) built from the logo and the status page shot

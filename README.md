@@ -55,12 +55,14 @@ Kubernetes and who want monitoring to follow their deployments.
 - **Kubernetes auto-discovery:** Services (checked over cluster DNS) and Ingresses (checked on their hostnames) with a label
 - **Multi-cluster:** one master, any number of agents enrolled with group tokens
 - **Automatic incidents:** opened after a set number of failed checks in a row, resolved on recovery
+- **The reason it's down:** "Connection refused", "HTTP 503" or "TLS certificate expired" in the alert and the incident, with the full error, recent failures and response times on each service's page
 - **Alerts:** email, Slack and webhooks, with a test button for each channel
+- **Prometheus and Grafana:** metrics for every service, a ready-made dashboard and alert rules, so Alertmanager can reach PagerDuty, Teams, Telegram and the rest ([how](docs/prometheus-grafana.md))
 - **Dead agent detection:** an agent that stops reporting is marked offline, its services show "unknown", and you get an alert
 - **Maintenance windows:** no incidents or alerts while planned work is going on
 - **HTTP and TCP checks** with per-service interval, timeout, retries and failure threshold
 - **Admin dashboard** with users and two roles (admin, viewer)
-- **Ready to operate:** Helm charts, Prometheus `/metrics`, health probes, JSON logs, versioned database migrations, an [OpenAPI spec](docs/openapi.yaml)
+- **Ready to operate:** Helm charts, health probes, JSON logs, versioned database migrations, an [OpenAPI spec](docs/openapi.yaml)
 
 ## Quick start
 
@@ -143,6 +145,23 @@ services, 90 days of history, an open incident) and keeps it live. Run
    The service shows up in **Admin → Services** within a minute. Discovered
    services start private; click the eye icon to show one on the status page.
 
+### Connect Prometheus and Grafana
+
+If you run [kube-prometheus-stack](https://github.com/prometheus-community/helm-charts/tree/main/charts/kube-prometheus-stack),
+three settings give you metrics, alert rules and this dashboard:
+
+```bash
+helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
+  --set metrics.serviceMonitor.enabled=true --set metrics.serviceMonitor.labels.release=kube-prometheus-stack \
+  --set metrics.prometheusRule.enabled=true --set metrics.prometheusRule.labels.release=kube-prometheus-stack \
+  --set metrics.grafanaDashboard.enabled=true --set-string metrics.grafanaDashboard.labels.grafana_dashboard=1
+```
+
+<img src="docs/images/grafana-dashboard.png" alt="UptimeHub dashboard in Grafana: services by status, uptime, response times and agents">
+
+Without Kubernetes, `make demo-grafana` shows it on the demo data. Details, the
+list of metrics and who can read them: [docs/prometheus-grafana.md](docs/prometheus-grafana.md).
+
 See the [full-stack chart README](deploy/helm/uptimehub/README.md) for external
 databases, existing secrets and other options.
 
@@ -153,6 +172,9 @@ databases, existing secrets and other options.
 | <img src="docs/images/admin-dashboard.png" alt="Admin dashboard with service, agent and incident counts"> | <img src="docs/images/admin-services.png" alt="Services list with discovered and manual services, public and private"> |
 | **Agents** | **Incidents** |
 | <img src="docs/images/admin-agents.png" alt="Agents in two production clusters and one offline staging agent"> | <img src="docs/images/admin-incidents.png" alt="Incident list with an open incident and resolved ones"> |
+
+| **One service: why it failed, and how fast it answers** | |
+| <img src="docs/images/admin-service.png" alt="Page of one service with the reason of the last failure, uptime, response time chart, failed checks and incidents"> | |
 
 More: [alert channels](docs/images/admin-alerts.png), [the whole status page](docs/images/status-page-full.png).
 All screenshots are taken from the real app running on the demo data, by the
@@ -170,6 +192,7 @@ flowchart LR
     agent -- "results and heartbeats<br/>(outgoing HTTPS only)" --> master["Master API"]
     master --> db[("PostgreSQL")]
     master -- "alerts" --> alerts["Email · Slack · Webhooks"]
+    prom["Prometheus · Grafana<br/>(optional)"] -- "/metrics" --> master
     status["Status page + admin"] -- "/api" --> master
     users(["Your users"]) --> status
 ```
@@ -205,7 +228,9 @@ lists all of them; the main ones:
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@uptimehub.local` / generated | First admin; in production a random password is printed once in the logs |
 | `CHECK_RETENTION_DAYS` | `90` | Raw check results older than this are deleted daily; uptime history is kept |
 | `AGENT_OFFLINE_AFTER` | `180` | Seconds without a heartbeat before an agent is marked offline |
+| `PUBLIC_URL` | empty | Where people open UptimeHub, such as `https://status.example.com`; alerts link to the service's page |
 | `METRICS_TOKEN` | empty | When set, `/metrics` needs `Authorization: Bearer <token>` |
+| `METRICS_SERVICES` | on with `METRICS_TOKEN` | Adds every service by name to `/metrics`, see [docs/prometheus-grafana.md](docs/prometheus-grafana.md) |
 
 Agent settings (master URL, enrollment token, intervals, which namespace to
 watch) are Helm values: see
@@ -219,15 +244,26 @@ described in [docs/openapi.yaml](docs/openapi.yaml).
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
 
-- [ ] TLS certificate expiry checks
-- [ ] More alert channels: Discord, Microsoft Teams, Telegram, PagerDuty
-- [ ] Status badges (SVG) to put in other READMEs
-- [ ] Response time charts per service
-- [ ] Show pod restarts and CrashLoopBackOff next to a "down" service
+**Follow Kubernetes more closely**
+
+- [ ] More discovery annotations: name, group, interval, HTTPS, public, ignore
+- [ ] Discover Gateway API routes (HTTPRoute)
+- [ ] Optional: show pod restarts and CrashLoopBackOff next to a "down" service
+- [ ] Admin pages that work well on phones
+
+**Reach more people, see more problems**
+
+- [ ] Alert channels: Discord, Microsoft Teams, Telegram, PagerDuty
+- [ ] Checks from outside the cluster, next to the ones from inside
+- [ ] TLS certificate expiry warnings
 - [ ] More check options: expected status code, body contains, maximum response time
-- [ ] More discovery annotations: interval, timeout, public, group, display name
-- [ ] Status page subscriptions (email, RSS)
+
+**Automate and make it yours**
+
+- [ ] API keys, so scripts and pipelines can use the API
 - [ ] Status page branding: title, logo, custom domain
+- [ ] Status page subscriptions (email, RSS) and status badges
+- [ ] Single sign-on
 - [ ] An `UptimeCheck` custom resource for GitOps setups
 
 ## Contributing
