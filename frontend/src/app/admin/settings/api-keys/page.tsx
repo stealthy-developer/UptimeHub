@@ -113,7 +113,7 @@ export default function ApiKeysPage() {
                             <div className="min-w-0">
                                 <p className="font-medium text-white break-words">
                                     {key.name}
-                                    <span className="text-xs text-slate-400 font-normal ml-2">{key.role === 'admin' ? 'read and change' : 'only read'}</span>
+                                    <span className="text-xs text-slate-400 font-normal ml-2">{key.role === 'admin' ? 'read and change' : 'read-only'}</span>
                                 </p>
                                 <p className="text-xs text-slate-500 mt-1 break-words">
                                     <span className="font-mono">{key.hint}…</span> · made by {key.created_by} ·{' '}
