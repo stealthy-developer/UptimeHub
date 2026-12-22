@@ -34,10 +34,31 @@ jobs:
           helm template t deploy/helm/uptimehub \
             --set master.existingSecret=my-master \
             --set postgresql.existingSecret=my-db > /dev/null
+      - name: Render with Prometheus and Grafana
+        run: |
+          helm template t deploy/helm/uptimehub \
+            --set metrics.serviceMonitor.enabled=true \
+            --set metrics.prometheusRule.enabled=true \
+            --set metrics.grafanaDashboard.enabled=true > /tmp/monitoring.yaml
+          grep -A1 'name: METRICS_SERVICES' /tmp/monitoring.yaml | grep -q '"true"'
+          # The files arrive whole and valid
+          yq -e 'select(.kind == "PrometheusRule") | .spec.groups[0].rules | length == 4' /tmp/monitoring.yaml
+          yq -e 'select(.kind == "ConfigMap") | .data["uptimehub.json"] | from_json | .uid == "uptimehub"' /tmp/monitoring.yaml
+      - name: Private service names stay out of /metrics by default
+        run: |
+          ! helm template t deploy/helm/uptimehub | grep -q METRICS_SERVICES
+      - name: Upgrade from 0.1.1 with --reuse-values
+        # Helm then renders with the old values, which lack newer keys
+        run: |
+          yq 'del(.metrics.perService, .metrics.prometheusRule, .metrics.grafanaDashboard, .master.publicUrl)' \
+            deploy/helm/uptimehub/values.yaml > /tmp/old-values.yaml
+          cp -r deploy/helm/uptimehub /tmp/old-chart && cp /tmp/old-values.yaml /tmp/old-chart/values.yaml
+          helm template t /tmp/old-chart > /dev/null
       - name: Validate manifests against Kubernetes schemas
         run: |
           curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar xz kubeconform
           helm template t deploy/helm/uptimehub \
             --set ingress.enabled=true --set ingress.host=status.example.com \
             --set agent.enabled=true --set agent.enrollmentToken=x \
+            --set metrics.grafanaDashboard.enabled=true \
             | ./kubeconform -strict -summary

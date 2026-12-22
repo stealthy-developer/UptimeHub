@@ -25,6 +25,9 @@ master:
   env: production       # APP_ENV; "development" relaxes security checks
   port: 8080
   corsOrigins: ""       # defaults to the Ingress host when ingress is enabled
+  # Where people open UptimeHub, such as https://status.example.com. Alerts
+  # link to it. Defaults to the Ingress host when ingress is enabled.
+  publicUrl: ""
   checkRetentionDays: 90
   agentOfflineAfter: 180  # seconds without a heartbeat before an agent is marked offline
 
@@ -75,12 +78,30 @@ master:
     port: 8080
 
 # ─── Prometheus ─────────────────────────────────────────────────────
+# /metrics always has totals. Figures for every service and agent, by name,
+# are added when one of the options below is on or master.metricsToken is
+# set. Everyone who can reach the master inside the cluster can then read the
+# names of private services, unless you set a token. See
+# docs/prometheus-grafana.md in the repository.
 metrics:
+  # true or false decides it yourself; empty follows the options below
+  perService: ""
   serviceMonitor:
     # Needs the Prometheus Operator CRDs (monitoring.coreos.com/v1)
     enabled: false
     interval: 30s
-    labels: {}
+    labels: {}          # such as { release: kube-prometheus-stack }
+  prometheusRule:
+    # Alerts for services that are down, agents that are offline and
+    # UptimeHub itself. Needs the Prometheus Operator CRDs.
+    enabled: false
+    labels: {}          # such as { release: kube-prometheus-stack }
+  grafanaDashboard:
+    # A ConfigMap that Grafana's dashboard sidecar picks up (part of
+    # kube-prometheus-stack and the Grafana chart)
+    enabled: false
+    labels: { grafana_dashboard: "1" }
+    annotations: {}     # such as { grafana_folder: Monitoring }
 
 # ─── Frontend (status page + admin UI) ─────────────────────────────
 frontend:

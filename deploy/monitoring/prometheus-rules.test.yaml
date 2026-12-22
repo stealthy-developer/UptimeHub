@@ -1,0 +1,78 @@
+# Run with: promtool test rules deploy/monitoring/prometheus-rules.test.yaml
+rule_files:
+  - ../helm/uptimehub/files/prometheus-rules.yaml
+
+evaluation_interval: 1m
+
+tests:
+  - name: A service goes down, another is down for planned work
+    interval: 1m
+    input_series:
+      - series: 'uptimehub_build_info{version="0.2.0"}'
+        values: '1x30'
+      - series: 'uptimehub_service_up{service_id="1",service_name="Checkout",agent="eu",agent_group="production"}'
+        values: '1 1 1 0x10 1x10'
+      - series: 'uptimehub_service_in_maintenance{service_id="1",service_name="Checkout",agent="eu",agent_group="production"}'
+        values: '0x30'
+      - series: 'uptimehub_service_up{service_id="2",service_name="Orders",agent="eu",agent_group="production"}'
+        values: '0x30'
+      - series: 'uptimehub_service_in_maintenance{service_id="2",service_name="Orders",agent="eu",agent_group="production"}'
+        values: '1x30'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: UptimeHubServiceDown
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: UptimeHubServiceDown
+        exp_alerts:
+          - exp_labels: { severity: critical, service_id: "1", service_name: Checkout, agent: eu, agent_group: production }
+            exp_annotations:
+              summary: "Checkout is down"
+              description: "UptimeHub's agent eu gets no good answer from Checkout. Its page in the UptimeHub admin says why."
+      - eval_time: 20m
+        alertname: UptimeHubServiceDown
+        exp_alerts: []
+      - eval_time: 20m
+        alertname: UptimeHubDown
+        exp_alerts: []
+
+  - name: One alert for an offline agent, not one per service
+    interval: 1m
+    input_series:
+      - series: 'uptimehub_agent_up{agent="staging",agent_group="staging"}'
+        values: '0x30'
+      - series: 'uptimehub_agent_up{agent="eu",agent_group="production"}'
+        values: '1x30'
+      - series: 'uptimehub_service_status{service_id="3",service_name="Staging shop",agent="staging",agent_group="staging",status="unknown"}'
+        values: '1x30'
+      - series: 'uptimehub_service_status{service_id="4",service_name="Forgotten",agent="",agent_group="",status="unknown"}'
+        values: '1x30'
+      - series: 'uptimehub_service_status{service_id="1",service_name="Checkout",agent="eu",agent_group="production",status="unknown"}'
+        values: '0x30'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: UptimeHubAgentOffline
+        exp_alerts:
+          - exp_labels: { severity: critical, agent: staging, agent_group: staging }
+            exp_annotations:
+              summary: "UptimeHub agent staging is offline"
+              description: "The agent stopped sending heartbeats, so nobody checks the services in its cluster."
+      - eval_time: 20m
+        alertname: UptimeHubServiceNotChecked
+        exp_alerts:
+          - exp_labels: { severity: warning, service_id: "4", service_name: Forgotten, status: unknown }
+            exp_annotations:
+              summary: "Nobody checks Forgotten"
+              description: "Forgotten has had no check result for 15 minutes. Check that it has an agent in the UptimeHub admin."
+
+  - name: UptimeHub itself is gone
+    interval: 1m
+    input_series: []
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: UptimeHubDown
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations:
+              summary: "UptimeHub itself is not answering"
+              description: "Prometheus gets no metrics from the UptimeHub master, so no service is being watched."

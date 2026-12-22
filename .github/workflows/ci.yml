@@ -134,10 +134,55 @@ jobs:
             --set master.url=https://uptime.example.com \
             --set master.enrollmentToken=ci-lint-token
 
+  monitoring:
+    name: Prometheus and Grafana (demo stack)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test the alert rules
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src --entrypoint promtool \
+            "$(yq '.services.prometheus.image' docker-compose.yml)" \
+            test rules deploy/monitoring/prometheus-rules.test.yaml
+      - name: Start the demo with Prometheus and Grafana
+        run: make demo-grafana
+      - name: Wait for the demo data and the first scrape
+        run: |
+          for i in $(seq 1 90); do
+            n=$(curl -fsS 'http://localhost:9090/api/v1/query?query=count(uptimehub_service_up)' 2> /dev/null | jq -r '.data.result[0].value[1] // 0')
+            [ "${n:-0}" -ge 12 ] && exit 0
+            sleep 4
+          done
+          echo "::error::Prometheus has no per-service metrics"; exit 1
+      - name: The metrics are well-formed
+        run: |
+          curl -fsS http://localhost:8080/metrics > /tmp/metrics.txt
+          grep '^uptimehub_service_' /tmp/metrics.txt | head -20
+          docker run --rm -i --entrypoint promtool "$(yq '.services.prometheus.image' docker-compose.yml)" check metrics < /tmp/metrics.txt
+      - name: The alert rules are loaded, and the offline demo agent fires one
+        run: |
+          for i in $(seq 1 40); do
+            firing=$(curl -fsS http://localhost:9090/api/v1/alerts | jq -r '.data.alerts[] | select(.state == "firing") | "\(.labels.alertname) \(.labels.agent)"')
+            echo "$firing" | grep -qx "UptimeHubAgentOffline staging-eu" && break
+            sleep 5
+          done
+          echo "$firing"
+          test "$firing" = "UptimeHubAgentOffline staging-eu"
+      - name: Every dashboard query finds data
+        run: python3 scripts/check-grafana-dashboard.py http://localhost:9090
+      - name: Grafana has the dashboard and reaches Prometheus
+        run: |
+          curl -fsS http://localhost:3001/api/dashboards/uid/uptimehub | jq -e '.dashboard.panels | length == 10'
+          uid=$(curl -fsS -u admin:admin http://localhost:3001/api/datasources/name/Prometheus | jq -r .uid)
+          curl -fsS -u admin:admin "http://localhost:3001/api/datasources/uid/$uid/health" | jq -e '.status == "OK"'
+      - name: Show logs
+        if: failure()
+        run: docker compose --profile demo --profile monitoring logs --tail 100
+
   docker:
     name: Docker image (${{ matrix.component }})
     runs-on: ubuntu-latest
-    needs: [go, frontend]
+    needs: [go, frontend, monitoring]
     permissions:
       contents: read
       packages: write

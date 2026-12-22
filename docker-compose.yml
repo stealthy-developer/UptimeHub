@@ -38,6 +38,10 @@ services:
       - DB_SSLMODE=disable
       - JWT_SECRET=dev-jwt-secret-change-in-production
       - CORS_ORIGINS=http://localhost:3000
+      - PUBLIC_URL=http://localhost:3000
+      # Adds every service by name to /metrics, which anyone who can reach
+      # port 8080 can read. `make demo-grafana` turns it on.
+      - METRICS_SERVICES=${METRICS_SERVICES:-false}
     depends_on:
       postgres:
         condition: service_healthy
@@ -98,6 +102,43 @@ services:
       postgres:
         condition: service_healthy
 
+  # Prometheus and Grafana with the UptimeHub dashboard: `make demo-grafana`,
+  # or METRICS_SERVICES=true docker compose --profile monitoring up. Both are
+  # reachable from this machine only.
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    profiles: ["monitoring"]
+    container_name: uptimehub-prometheus
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./deploy/monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./deploy/helm/uptimehub/files/prometheus-rules.yaml:/etc/prometheus/uptimehub-rules.yaml:ro
+      - promdata:/prometheus
+    depends_on:
+      - master
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    profiles: ["monitoring"]
+    container_name: uptimehub-grafana
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:3001:3000"
+    environment:
+      # Look without signing in; changing things needs admin / admin
+      - GF_AUTH_ANONYMOUS_ENABLED=true
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH=/var/lib/grafana/dashboards/uptimehub.json
+    volumes:
+      - ./deploy/monitoring/grafana/datasource.yaml:/etc/grafana/provisioning/datasources/uptimehub.yaml:ro
+      - ./deploy/monitoring/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/uptimehub.yaml:ro
+      - ./deploy/helm/uptimehub/files/grafana-dashboard.json:/var/lib/grafana/dashboards/uptimehub.json:ro
+    depends_on:
+      - prometheus
+
 volumes:
   pgdata:
   gocache:
+  promdata:

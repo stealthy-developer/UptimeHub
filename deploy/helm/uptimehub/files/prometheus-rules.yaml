@@ -1,0 +1,47 @@
+# Alert rules for Prometheus. The Helm chart installs them as a
+# PrometheusRule (metrics.prometheusRule.enabled=true); without the
+# Prometheus Operator, list this file under rule_files.
+#
+# They need per-service metrics, see docs/prometheus-grafana.md.
+# Tests: deploy/monitoring/prometheus-rules.test.yaml
+groups:
+  - name: uptimehub
+    rules:
+      - alert: UptimeHubServiceDown
+        # The master has already waited for several failed checks in a row
+        expr: uptimehub_service_up == 0 unless on (service_id) uptimehub_service_in_maintenance == 1
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.service_name }} is down"
+          description: "UptimeHub's agent {{ $labels.agent }} gets no good answer from {{ $labels.service_name }}. Its page in the UptimeHub admin says why."
+
+      - alert: UptimeHubAgentOffline
+        expr: uptimehub_agent_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "UptimeHub agent {{ $labels.agent }} is offline"
+          description: "The agent stopped sending heartbeats, so nobody checks the services in its cluster."
+
+      - alert: UptimeHubServiceNotChecked
+        # An offline agent has its own alert, which covers all its services
+        expr: >-
+          uptimehub_service_status{status="unknown"} == 1
+          unless on (agent, agent_group) uptimehub_agent_up == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Nobody checks {{ $labels.service_name }}"
+          description: "{{ $labels.service_name }} has had no check result for 15 minutes. Check that it has an agent in the UptimeHub admin."
+
+      - alert: UptimeHubDown
+        expr: absent(uptimehub_build_info)
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "UptimeHub itself is not answering"
+          description: "Prometheus gets no metrics from the UptimeHub master, so no service is being watched."
