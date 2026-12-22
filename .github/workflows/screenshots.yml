@@ -62,16 +62,16 @@ jobs:
       # signing in at http://127.0.0.1:8080 below shows that the portal works
       # at an address the master doesn't know
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The branch's own commit (not the merge commit), so images can be
           # committed on top of it
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: master/go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
@@ -149,12 +149,12 @@ jobs:
           pngquant --force --ext .png --skip-if-larger --quality 80-95 docs/images/*.png || true
           ls -la docs/images
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: docs/images/*.png
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: screenshot-debug
