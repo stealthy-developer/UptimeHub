@@ -1,16 +1,20 @@
 'use client';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getNotificationChannels, createNotificationChannel, updateNotificationChannel, deleteNotificationChannel, testNotificationChannel } from '@/lib/api';
-import type { NotificationChannel } from '@/types';
+import { getNotificationChannels, createNotificationChannel, updateNotificationChannel, deleteNotificationChannel, testNotificationChannel, apiErrorMessage } from '@/lib/api';
+import { channelConfig, channelKinds, channelTarget, channelTypes } from '@/lib/channels';
+import type { ChannelType, NotificationChannel } from '@/types';
 import { useState } from 'react';
 import { Bell, Plus, Trash2, CheckCircle, AlertTriangle, Send, Pencil, X } from 'lucide-react';
 
 export default function AlertsPage() {
     const queryClient = useQueryClient();
     const [showForm, setShowForm] = useState(false);
-    const [channelType, setChannelType] = useState<'email' | 'slack' | 'webhook'>('email');
+    const [channelType, setChannelType] = useState<ChannelType>('email');
     const [editingChannel, setEditingChannel] = useState<NotificationChannel | null>(null);
+
+    const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+    const onError = (err: unknown) => setMessage({ ok: false, text: apiErrorMessage(err) });
 
     const { data: channels, isLoading } = useQuery<NotificationChannel[]>({
         queryKey: ['admin-channels'],
@@ -23,7 +27,9 @@ export default function AlertsPage() {
             queryClient.invalidateQueries({ queryKey: ['admin-channels'] });
             setShowForm(false);
             setEditingChannel(null);
+            setMessage(null);
         },
+        onError,
     });
 
     const updateMutation = useMutation({
@@ -32,7 +38,9 @@ export default function AlertsPage() {
             queryClient.invalidateQueries({ queryKey: ['admin-channels'] });
             setShowForm(false);
             setEditingChannel(null);
+            setMessage(null);
         },
+        onError,
     });
 
     const deleteMutation = useMutation({
@@ -40,12 +48,13 @@ export default function AlertsPage() {
         onSuccess: () => {
             queryClient.invalidateQueries({ queryKey: ['admin-channels'] });
         },
+        onError,
     });
 
     const testMutation = useMutation({
-        mutationFn: testNotificationChannel,
-        onSuccess: () => alert('Test alert sent!'),
-        onError: (err) => alert('Test failed: ' + err),
+        mutationFn: (channel: NotificationChannel) => testNotificationChannel(channel.id),
+        onSuccess: (_, channel) => setMessage({ ok: true, text: `Sent a test alert to ${channel.name}.` }),
+        onError,
     });
 
     const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -53,26 +62,7 @@ export default function AlertsPage() {
         const formData = new FormData(e.currentTarget);
         const name = formData.get('name') as string;
 
-        let config = {};
-        if (channelType === 'email') {
-            config = {
-                host: formData.get('host'),
-                port: Number(formData.get('port')),
-                user: formData.get('user'),
-                password: formData.get('password'),
-                from: formData.get('from'),
-                to: (formData.get('to') as string).split(',').map(s => s.trim()),
-            };
-        } else if (channelType === 'slack') {
-            config = {
-                webhook_url: formData.get('webhook_url'),
-                channel: formData.get('channel'),
-            };
-        } else if (channelType === 'webhook') {
-            config = {
-                url: formData.get('url'),
-            };
-        }
+        let config = channelConfig(channelType, formData);
 
         // When editing, keep settings this form doesn't show (such as webhook
         // headers). Hidden secrets come back masked and the server keeps them.
@@ -96,7 +86,7 @@ export default function AlertsPage() {
 
     const handleEdit = (channel: NotificationChannel) => {
         setEditingChannel(channel);
-        setChannelType(channel.type as any);
+        setChannelType(channel.type);
         setShowForm(true);
         window.scrollTo({ top: 0, behavior: 'smooth' });
     };
@@ -107,9 +97,11 @@ export default function AlertsPage() {
         setShowForm(true);
     };
 
+    const kind = channelKinds[channelType];
+
     return (
         <div className="space-y-6 animate-fade-in">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-white flex items-center gap-3">
                         <Bell className="w-7 h-7 text-brand-400" />
@@ -122,6 +114,15 @@ export default function AlertsPage() {
                     New Channel
                 </button>
             </div>
+
+            {message && (
+                <div role="status" className={`text-sm rounded-xl px-4 py-3 border ${message.ok
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                    : 'bg-red-500/10 border-red-500/30 text-red-400'}`}
+                >
+                    {message.text}
+                </div>
+            )}
 
             {/* Create Form */}
             {showForm && (
@@ -138,20 +139,21 @@ export default function AlertsPage() {
                         </button>
                     </div>
 
-                    <div className="flex gap-4 mb-6">
-                        {['email', 'slack', 'webhook'].map((t) => (
+                    <div className="flex flex-wrap gap-2 mb-4">
+                        {channelTypes.map((t) => (
                             <button
                                 key={t}
                                 type="button"
-                                onClick={() => setChannelType(t as any)}
+                                onClick={() => setChannelType(t)}
                                 disabled={editingChannel !== null}
-                                className={`px-4 py-2 rounded-lg text-sm font-medium capitalize transition-colors ${channelType === t ? 'bg-brand-500 text-white' : 'bg-slate-800 text-slate-400 hover:text-white'
+                                className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${channelType === t ? 'bg-brand-600 text-white' : 'bg-slate-800 text-slate-300 hover:text-white'
                                     } ${editingChannel !== null && channelType !== t ? 'opacity-50 cursor-not-allowed' : ''}`}
                             >
-                                {t}
+                                {channelKinds[t].label}
                             </button>
                         ))}
                     </div>
+                    {kind.help && <p className="text-sm text-slate-400 mb-6">{kind.help}</p>}
 
                     <form key={editingChannel ? editingChannel.id : 'new-form'} onSubmit={handleSubmit} className="space-y-4">
                         <div className="flex flex-col md:flex-row md:items-start gap-4">
@@ -165,58 +167,33 @@ export default function AlertsPage() {
                             </div>
                         </div>
 
-                        {channelType === 'email' && (
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-slate-300 mb-1">SMTP Host</label>
-                                    <input name="host" className="input-field" placeholder="smtp.gmail.com" defaultValue={(editingChannel?.config as any)?.host} required />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-slate-300 mb-1">SMTP Port</label>
-                                    <input name="port" type="number" className="input-field" placeholder="587" defaultValue={(editingChannel?.config as any)?.port} required />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-slate-300 mb-1">Username</label>
-                                    <input name="user" className="input-field" placeholder="user@example.com" defaultValue={(editingChannel?.config as any)?.user} />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-slate-300 mb-1">Password</label>
-                                    <input name="password" type="password" className="input-field" placeholder="password" defaultValue={(editingChannel?.config as any)?.password} />
-                                    {editingChannel && <p className="text-xs text-slate-500 mt-1">The saved value is hidden. Leave it as is to keep it.</p>}
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-slate-300 mb-1">From Email</label>
-                                    <input name="from" className="input-field" placeholder="alerts@uptimehub.com" defaultValue={(editingChannel?.config as any)?.from} required />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-slate-300 mb-1">To Email(s)</label>
-                                    <input name="to" className="input-field" placeholder="team@example.com, oncall@example.com" defaultValue={(editingChannel?.config as any)?.to?.join(', ')} required />
-                                    <p className="text-xs text-slate-500 mt-1">Comma separated</p>
-                                </div>
-                            </div>
-                        )}
-
-                        {channelType === 'slack' && (
-                            <div className="grid grid-cols-1 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-slate-300 mb-1">Webhook URL</label>
-                                    <input name="webhook_url" className="input-field" placeholder="https://hooks.slack.com/services/..." defaultValue={(editingChannel?.config as any)?.webhook_url} required />
-                                    {editingChannel && <p className="text-xs text-slate-500 mt-1">The saved value is hidden. Leave it as is to keep it.</p>}
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-slate-300 mb-1">Channel (Optional)</label>
-                                    <input name="channel" className="input-field" placeholder="#alerts" defaultValue={(editingChannel?.config as any)?.channel} />
-                                </div>
-                            </div>
-                        )}
-
-                        {channelType === 'webhook' && (
-                            <div>
-                                <label className="block text-sm font-medium text-slate-300 mb-1">Target URL</label>
-                                <input name="url" className="input-field" placeholder="https://api.pagerduty.com/..." defaultValue={(editingChannel?.config as any)?.url} required />
-                                {editingChannel && <p className="text-xs text-slate-500 mt-1">The saved value is hidden. Leave it as is to keep it.</p>}
-                            </div>
-                        )}
+                        <div key={channelType} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            {kind.fields.map((field) => {
+                                const saved = editingChannel?.config?.[field.name];
+                                return (
+                                    <div key={field.name} className={kind.fields.length === 1 ? 'md:col-span-2' : ''}>
+                                        <label htmlFor={`channel-${field.name}`} className="block text-sm font-medium text-slate-300 mb-1">
+                                            {field.label}{field.optional && <span className="text-slate-500"> (optional)</span>}
+                                        </label>
+                                        <input
+                                            id={`channel-${field.name}`}
+                                            name={field.name}
+                                            type={field.type === 'number' || field.type === 'password' ? field.type : 'text'}
+                                            autoComplete="off"
+                                            className="input-field"
+                                            placeholder={field.placeholder}
+                                            defaultValue={Array.isArray(saved) ? saved.join(', ') : saved ?? ''}
+                                            required={!field.optional}
+                                        />
+                                        {(field.hint || (editingChannel && field.secret && saved)) && (
+                                            <p className="text-xs text-slate-400 mt-1">
+                                                {editingChannel && field.secret && saved ? 'The saved value is hidden. Leave it as is to keep it.' : field.hint}
+                                            </p>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
 
                         <div className="flex justify-end pt-4">
                             <button type="submit" className="btn-primary" disabled={createMutation.isPending || updateMutation.isPending}>
@@ -232,30 +209,31 @@ export default function AlertsPage() {
                 {isLoading ? (
                     <div className="col-span-full h-32 flex items-center justify-center text-slate-400">Loading...</div>
                 ) : channels?.map((channel) => (
-                    <div key={channel.id} className="glass-card p-6 flex flex-col justify-between group">
+                    <div key={channel.id} className="glass-card p-6 flex flex-col justify-between">
                         <div>
                             <div className="flex items-center justify-between mb-2">
-                                <span className={`text-xs font-mono px-2 py-1 rounded bg-slate-800 text-slate-300 uppercase`}>
-                                    {channel.type}
+                                <span className="text-xs px-2 py-1 rounded bg-slate-800 text-slate-300">
+                                    {channelKinds[channel.type]?.label ?? channel.type}
                                 </span>
-                                <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                <div className="flex -mr-2">
                                     <button
                                         onClick={() => handleEdit(channel)}
-                                        className="text-slate-400 hover:text-blue-400 transition-colors"
+                                        className="p-2 text-slate-400 hover:text-blue-400 transition-colors"
                                         title="Edit"
                                       >
                                           <Pencil className="w-4 h-4" />
                                       </button>
                                     <button
-                                        onClick={() => testMutation.mutate(channel.id)}
-                                        className="text-slate-400 hover:text-brand-400 transition-colors"
-                                        title="Test Alert"
+                                        onClick={() => testMutation.mutate(channel)}
+                                        disabled={testMutation.isPending}
+                                        className="p-2 text-slate-400 hover:text-brand-400 transition-colors"
+                                        title="Send a test alert"
                                     >
                                         <Send className="w-4 h-4" />
                                     </button>
                                     <button
-                                        onClick={() => { if (confirm('Delete?')) deleteMutation.mutate(channel.id); }}
-                                        className="text-slate-400 hover:text-red-400 transition-colors"
+                                        onClick={() => { if (confirm(`Delete ${channel.name}?`)) deleteMutation.mutate(channel.id); }}
+                                        className="p-2 text-slate-400 hover:text-red-400 transition-colors"
                                         title="Delete"
                                     >
                                         <Trash2 className="w-4 h-4" />
@@ -264,9 +242,7 @@ export default function AlertsPage() {
                             </div>
                             <h3 className="text-lg font-semibold text-white mb-1">{channel.name}</h3>
                             <div className="text-sm text-slate-400 truncate">
-                                {channel.type === 'email' && (channel.config.to as string[]).join(', ')}
-                                {channel.type === 'slack' && (channel.config.channel || 'Webhook')}
-                                {channel.type === 'webhook' && channel.config.url}
+                                {channelTarget(channel.type, channel.config)}
                             </div>
                         </div>
                         <div className="mt-4 pt-4 border-t border-slate-700/50 flex items-center gap-2">

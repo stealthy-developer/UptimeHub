@@ -11,7 +11,7 @@
 // .github/workflows/screenshots.yml runs the same script.
 
 import { chromium } from 'playwright';
-import { copyFile, mkdir, rm } from 'node:fs/promises';
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -103,6 +103,26 @@ async function main() {
     await page.getByRole('img', { name: /Response time over the last 24 hours/ }).waitFor({ timeout: 30_000 });
     await shot(page, 'admin-service.png', { fullPage: true });
 
+    // Containers that nobody is watching: only where the master has a DOCKER_HOST
+    const unwatched = page.getByRole('region', { name: /Nobody is watching/ });
+    await page.goto(`${BASE_URL}/admin/services`);
+    await settle(page, 'Grafana');
+    if (await unwatched.count()) {
+        await shot(unwatched, 'admin-containers.png');
+    } else if (process.env.CI) {
+        throw new Error('The list of unwatched containers is missing');
+    }
+
+    // The new-channel form with one of the chat apps
+    await page.goto(`${BASE_URL}/admin/settings/alerts`);
+    await settle(page, '#ops-alerts');
+    await page.getByRole('button', { name: 'New Channel' }).click();
+    await page.getByRole('button', { name: 'ntfy' }).click();
+    await settle(page, 'Push messages on your phone');
+    await shot(page, 'admin-new-channel.png');
+
+    await capturePhone(await context.storageState());
+
     if (GRAFANA_URL) {
         // Fixed times: the history ends when the workflow made it
         const now = Date.now();
@@ -127,6 +147,67 @@ async function main() {
     }
 
     await browser.close();
+}
+
+// The admin pages on a phone. Fails when a page is wider than the screen,
+// because it would then slide around under the thumb.
+async function capturePhone(storageState) {
+    const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        deviceScaleFactor: 2,
+        isMobile: true,
+        hasTouch: true,
+        colorScheme: 'dark',
+        locale: 'en-US',
+        timezoneId: 'UTC',
+        reducedMotion: 'reduce',
+        storageState,
+    });
+    const desktop = page;
+    page = await context.newPage(); // the one main() leaves a picture of when this fails
+    const pages = [
+        { path: '/', wait: 'Product Search' },
+        { path: '/admin', wait: 'prod-eu-west-1', shot: 'phone-dashboard.png' },
+        { path: '/admin/services', wait: 'Grafana', shot: 'phone-services.png' },
+        { path: '/admin/incidents', wait: 'Slow search results', shot: 'phone-incidents.png' },
+        { path: '/admin/maintenance', wait: 'Orders database upgrade' },
+        { path: '/admin/agents', wait: 'prod-eu-west-1' },
+        { path: '/admin/settings/alerts', wait: '#ops-alerts' },
+        { path: '/admin/users', wait: 'viewers can only look' },
+        { path: '/admin/account', wait: 'Current password' },
+    ];
+    // Waits for words that aren't in the menu, which is hidden here
+    for (const p of pages) {
+        await page.goto(`${BASE_URL}${p.path}`);
+        await settle(page, p.wait);
+        const extra = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        if (extra > 0) throw new Error(`${p.path} is ${extra}px wider than a phone`);
+        if (p.shot) await shot(page, p.shot);
+    }
+
+    // The menu
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    await page.getByRole('link', { name: 'Services' }).click();
+    await page.waitForURL(`${BASE_URL}/admin/services`);
+    await page.getByRole('button', { name: 'Open menu' }).click();
+    await shot(page, 'phone-menu.png');
+    await context.close();
+
+    // Side by side, for the README
+    page = desktop;
+    const sheet = await browser.newPage({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 1 });
+    const files = ['phone-dashboard.png', 'phone-services.png', 'phone-incidents.png'];
+    const html = path.join(OUT_DIR, '_phones.html');
+    await writeFile(html, `<body style="margin:0;height:860px;display:flex;gap:40px;justify-content:center;align-items:center;background:#0b1120">
+        ${files.map((f) => `<img src="${f}" style="width:370px;border-radius:32px;border:1px solid #334155">`).join('')}</body>`);
+    try {
+        await sheet.goto(`file://${html}`);
+        await sheet.waitForLoadState('load');
+        await shot(sheet, 'admin-phone.png');
+    } finally {
+        for (const f of ['_phones.html', 'phone-menu.png', ...files]) await rm(path.join(OUT_DIR, f), { force: true });
+        await sheet.close();
+    }
 }
 
 main().catch(async (err) => {

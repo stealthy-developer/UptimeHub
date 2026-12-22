@@ -64,6 +64,9 @@ export const updateService = (id: string, data: Record<string, unknown>) =>
 export const deleteService = (id: string) =>
     adminApi.delete(`/api/admin/services/${id}`);
 
+// Admin — Docker containers that nobody is watching
+export const getContainers = () => adminApi.get('/api/admin/containers');
+
 // Admin — Agents & Groups
 export const getAdminAgents = () => adminApi.get('/api/admin/agents');
 export const getAgentGroups = () => adminApi.get('/api/admin/agent-groups');

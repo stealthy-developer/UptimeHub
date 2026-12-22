@@ -101,7 +101,7 @@ export default function AgentsPage() {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             {agents.map((agent) => (
                                 <div key={agent.id} className="glass-card-hover p-6">
-                                    <div className="flex items-start justify-between mb-4">
+                                    <div className="flex items-start justify-between gap-3 mb-4">
                                         <div className="flex items-center gap-3">
                                             <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${agent.status === 'active' ? 'bg-emerald-500/15' : 'bg-slate-700/50'
                                                 }`}>
@@ -160,7 +160,7 @@ export default function AgentsPage() {
                     <div className="flex justify-end">
                         <button
                             onClick={() => setIsCreatingGroup(!isCreatingGroup)}
-                            className="btn-primary"
+                            className="btn-primary flex items-center"
                         >
                             <Plus className="w-4 h-4 mr-2" />
                             Create Group
@@ -173,7 +173,7 @@ export default function AgentsPage() {
                             <h3 className="text-lg font-medium text-white mb-4">Create New Agent Group</h3>
                             
                             {!createdToken ? (
-                                <div className="flex gap-3">
+                                <div className="flex flex-col sm:flex-row gap-3">
                                     <input
                                         type="text"
                                         placeholder="Group Name (e.g. us-east-production)"
@@ -222,9 +222,9 @@ export default function AgentsPage() {
                             <table className="w-full text-left">
                                 <thead>
                                     <tr className="border-b border-slate-700/50 bg-slate-800/30">
-                                        <th className="px-6 py-4 text-sm font-semibold text-slate-300">Group Name</th>
-                                        <th className="px-6 py-4 text-sm font-semibold text-slate-300">Created Date</th>
-                                        <th className="px-6 py-4 text-right text-sm font-semibold text-slate-300">Actions</th>
+                                        <th className="px-4 sm:px-6 py-4 text-sm font-semibold text-slate-300">Group Name</th>
+                                        <th className="px-4 sm:px-6 py-4 text-sm font-semibold text-slate-300">Created Date</th>
+                                        <th className="px-4 sm:px-6 py-4 text-right text-sm font-semibold text-slate-300">Actions</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-700/50">
@@ -235,16 +235,16 @@ export default function AgentsPage() {
                                     ) : groups && groups.length > 0 ? (
                                         groups.map((group) => (
                                             <tr key={group.id} className="hover:bg-slate-800/30 transition-colors">
-                                                <td className="px-6 py-4">
+                                                <td className="px-4 sm:px-6 py-4">
                                                     <div className="flex items-center gap-3">
                                                         <Key className="w-4 h-4 text-sky-400" />
                                                         <span className="font-medium text-white">{group.name}</span>
                                                     </div>
                                                 </td>
-                                                <td className="px-6 py-4 text-sm text-slate-400">
+                                                <td className="px-4 sm:px-6 py-4 text-sm text-slate-400">
                                                     {new Date(group.created_at).toLocaleDateString()}
                                                 </td>
-                                                <td className="px-6 py-4 text-right">
+                                                <td className="px-4 sm:px-6 py-4 text-right">
                                                     <button
                                                         onClick={() => {
                                                             if (confirm(`Are you sure you want to delete ${group.name}? Its agents stop working at once and their discovered services are removed. Services you added by hand stay, without an agent, until you move them to another one.`)) {

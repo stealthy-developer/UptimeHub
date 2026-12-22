@@ -75,9 +75,9 @@ export default function AdminDashboard() {
             </div>
 
             {/* Stats Grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
                 {stats.map((stat) => (
-                    <div key={stat.label} className="glass-card p-5">
+                    <div key={stat.label} className="glass-card p-4 sm:p-5">
                         <div className="flex items-center gap-3 mb-3">
                             <div className={`w-10 h-10 ${stat.bg} rounded-xl flex items-center justify-center`}>
                                 <stat.icon className={`w-5 h-5 ${stat.color}`} />
@@ -92,12 +92,12 @@ export default function AdminDashboard() {
             {/* Recent Activity */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {/* Recent Incidents */}
-                <div className="glass-card p-6">
+                <div className="glass-card p-4 sm:p-6">
                     <h3 className="text-lg font-semibold text-white mb-4">Recent Incidents</h3>
                     {incidents && incidents.length > 0 ? (
                         <div className="space-y-3">
                             {incidents.slice(0, 5).map((incident) => (
-                                <div key={incident.id} className="flex items-center justify-between p-3 bg-slate-900/40 rounded-xl">
+                                <div key={incident.id} className="flex items-center justify-between gap-3 p-3 bg-slate-900/40 rounded-xl">
                                     <div>
                                         <p className="text-sm font-medium text-white">{incident.title}</p>
                                         <p className="text-xs text-slate-500">{new Date(incident.started_at).toLocaleDateString()}</p>
@@ -114,12 +114,12 @@ export default function AdminDashboard() {
                 </div>
 
                 {/* Agents Status */}
-                <div className="glass-card p-6">
+                <div className="glass-card p-4 sm:p-6">
                     <h3 className="text-lg font-semibold text-white mb-4">Agents</h3>
                     {agents && agents.length > 0 ? (
                         <div className="space-y-3">
                             {agents.map((agent) => (
-                                <div key={agent.id} className="flex items-center justify-between p-3 bg-slate-900/40 rounded-xl">
+                                <div key={agent.id} className="flex items-center justify-between gap-3 p-3 bg-slate-900/40 rounded-xl">
                                     <div>
                                         <p className="text-sm font-medium text-white">{agent.name}</p>
                                         <p className="text-xs text-slate-500">{agent.built_in ? 'Checks from this UptimeHub server' : agent.group?.name || 'Unknown Group'}</p>

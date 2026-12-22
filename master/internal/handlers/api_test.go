@@ -599,7 +599,7 @@ func TestContainerServicesNeedThisServer(t *testing.T) {
 		want  int
 	}{
 		{"shop-db-1", nil, http.StatusBadRequest},
-		{"shop-db-1", remote.ID, http.StatusBadRequest},
+		{"shop-db-1", remote.AgentID, http.StatusBadRequest},
 		{"http://shop-db-1", builtin.ID, http.StatusBadRequest},
 		{"../other", builtin.ID, http.StatusBadRequest},
 		{"shop-db-1", builtin.ID, http.StatusCreated},
@@ -610,7 +610,7 @@ func TestContainerServicesNeedThisServer(t *testing.T) {
 	}
 
 	path := "/api/admin/services/" + svc.ID.String()
-	if code := a.do("PUT", path, tok, map[string]interface{}{"agent_id": remote.ID}, nil); code != http.StatusBadRequest {
+	if code := a.do("PUT", path, tok, map[string]interface{}{"agent_id": remote.AgentID}, nil); code != http.StatusBadRequest {
 		t.Errorf("moving a container check to an agent elsewhere: %d", code)
 	}
 	if code := a.do("PUT", path, tok, map[string]interface{}{"name": "Database"}, nil); code != http.StatusOK {

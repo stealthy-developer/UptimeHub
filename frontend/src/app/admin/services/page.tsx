@@ -1,17 +1,25 @@
 'use client';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getAdminServices, getAdminAgents, createService, updateService, deleteService, apiErrorMessage } from '@/lib/api';
-import type { Service, Agent } from '@/types';
+import { getAdminServices, getAdminAgents, getContainers, createService, updateService, deleteService, apiErrorMessage } from '@/lib/api';
+import type { Service, ServiceType, Agent, ContainersResponse } from '@/types';
 import { useState } from 'react';
 import Link from 'next/link';
+import UnwatchedContainers from '@/components/UnwatchedContainers';
 import { Server, Plus, Trash2, Pencil, Eye, EyeOff, X } from 'lucide-react';
+
+// What the address of each type of check looks like
+const addressFields: Record<ServiceType, { label: string; placeholder: string }> = {
+    http: { label: 'URL', placeholder: 'https://api.example.com/health' },
+    tcp: { label: 'Address (Host:Port)', placeholder: 'redis.default.svc:6379' },
+    container: { label: 'Container name', placeholder: 'postgres' },
+};
 
 export default function ServicesPage() {
     const queryClient = useQueryClient();
     const [showForm, setShowForm] = useState(false);
     const [editing, setEditing] = useState<Service | null>(null);
-    const [checkType, setCheckType] = useState<'http' | 'tcp'>('http');
+    const [checkType, setCheckType] = useState<ServiceType>('http');
     const [error, setError] = useState('');
 
     const { data: services, isLoading } = useQuery<Service[]>({
@@ -24,12 +32,21 @@ export default function ServicesPage() {
         queryFn: () => getAdminAgents().then((r) => r.data),
     });
 
+    const { data: containers } = useQuery<ContainersResponse>({
+        queryKey: ['admin-containers'],
+        queryFn: () => getContainers().then((r) => r.data),
+    });
+
+    const refresh = () => {
+        queryClient.invalidateQueries({ queryKey: ['admin-services'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-containers'] });
+    };
     const closeForm = () => {
         setShowForm(false);
         setEditing(null);
     };
     const onSaved = () => {
-        queryClient.invalidateQueries({ queryKey: ['admin-services'] });
+        refresh();
         closeForm();
         setError('');
     };
@@ -50,7 +67,7 @@ export default function ServicesPage() {
     const deleteMutation = useMutation({
         mutationFn: (id: string) => deleteService(id),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['admin-services'] });
+            refresh();
         },
         onError,
     });
@@ -102,7 +119,7 @@ export default function ServicesPage() {
 
     return (
         <div className="space-y-6 animate-fade-in">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-white flex items-center gap-3">
                         <Server className="w-7 h-7 text-brand-400" />
@@ -131,7 +148,9 @@ export default function ServicesPage() {
                     </div>
                     {discovered && (
                         <p className="text-sm text-slate-400 mb-4">
-                            This service was discovered in the cluster, so its type and address come from Kubernetes.
+                            {editing?.discovery_key?.startsWith('docker/')
+                                ? 'This service was found in Docker, so its type and address come from the container’s labels.'
+                                : 'This service was discovered in the cluster, so its type and address come from Kubernetes.'}
                         </p>
                     )}
                     <form key={editing?.id ?? 'new'} onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -141,12 +160,13 @@ export default function ServicesPage() {
                                 name="type"
                                 className="input-field appearance-none"
                                 value={checkType}
-                                onChange={(e) => setCheckType(e.target.value as 'http' | 'tcp')}
+                                onChange={(e) => setCheckType(e.target.value as ServiceType)}
                                 disabled={discovered}
                                 required
                             >
                                 <option value="http">HTTP / HTTPS</option>
                                 <option value="tcp">TCP Port</option>
+                                {(containers?.connected || checkType === 'container') && <option value="container">Docker container</option>}
                             </select>
                         </div>
                         <div>
@@ -155,12 +175,12 @@ export default function ServicesPage() {
                         </div>
                         <div>
                             <label className="block text-sm font-medium text-slate-300 mb-1">
-                                {checkType === 'http' ? 'URL' : 'Address (Host:Port)'}
+                                {addressFields[checkType].label}
                             </label>
                             <input
                                 name="url"
                                 className="input-field"
-                                placeholder={checkType === 'http' ? 'https://api.example.com/health' : 'redis.default.svc:6379'}
+                                placeholder={addressFields[checkType].placeholder}
                                 defaultValue={editing?.url}
                                 disabled={discovered}
                                 required
@@ -186,7 +206,9 @@ export default function ServicesPage() {
                                     ))}
                                 </select>
                                 <p className="text-xs text-slate-400 mt-1">
-                                    Pick an agent for an address that only its cluster can reach.
+                                    {checkType === 'container'
+                                        ? 'Up while it runs and its health check, if it has one, passes. Only this server can check it.'
+                                        : 'Pick an agent for an address that only its cluster can reach.'}
                                 </p>
                             </div>
                         )}
@@ -229,6 +251,10 @@ export default function ServicesPage() {
                 </div>
             )}
 
+            {containers && containers.unwatched.length > 0 && builtIn && (
+                <UnwatchedContainers containers={containers.unwatched} agentId={builtIn.id} onWatched={refresh} />
+            )}
+
             {/* Services Table */}
             <div className="glass-card overflow-hidden">
                 {isLoading ? (
@@ -237,20 +263,20 @@ export default function ServicesPage() {
                     <table className="w-full">
                         <thead>
                             <tr className="border-b border-slate-700/50">
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Service</th>
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">URL</th>
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Group</th>
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Status</th>
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Interval</th>
-                                <th className="text-right py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Actions</th>
+                                <th className="text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Service</th>
+                                <th className="hidden md:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">URL</th>
+                                <th className="hidden md:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Group</th>
+                                <th className="hidden sm:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Status</th>
+                                <th className="hidden md:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Interval</th>
+                                <th className="text-right py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Actions</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-700/30">
                             {services.map((svc) => (
                                 <tr key={svc.id} className="hover:bg-slate-800/30 transition-colors">
-                                    <td className="py-4 px-6">
-                                        <div className="flex items-center gap-3">
-                                            <span className={`status-dot-${svc.status}`} />
+                                    <td className="py-4 px-4 lg:px-6">
+                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                            <span className={`status-dot-${svc.status} shrink-0`} title={svc.status} />
                                             <Link href={`/admin/services/detail?id=${svc.id}`} className="font-medium text-white hover:text-brand-300 hover:underline underline-offset-4">
                                                 {svc.name}
                                             </Link>
@@ -261,19 +287,22 @@ export default function ServicesPage() {
                                                 <span className="text-[10px] uppercase tracking-wide text-amber-400 border border-amber-500/30 rounded px-1.5 py-0.5" title="No agent checks this service. Edit it to pick one.">no agent</span>
                                             )}
                                         </div>
+                                        <p className="sm:hidden text-xs text-slate-400 mt-1 pl-[1.375rem]">
+                                            {svc.status}{svc.group_name && ` · ${svc.group_name}`}
+                                        </p>
                                     </td>
-                                    <td className="py-4 px-6 text-sm text-slate-400">
+                                    <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400">
                                         <span className="px-2 py-0.5 bg-slate-700/50 rounded text-xs uppercase mr-2 border border-slate-600/50">
                                             {svc.type || 'http'}
                                         </span>
                                         {svc.url.length > 40 ? svc.url.slice(0, 40) + '...' : svc.url}
                                     </td>
-                                    <td className="py-4 px-6 text-sm text-slate-400">{svc.group_name || '—'}</td>
-                                    <td className="py-4 px-6">
+                                    <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400">{svc.group_name || '—'}</td>
+                                    <td className="hidden sm:table-cell py-4 px-4 lg:px-6">
                                         <span className={`status-badge status-${svc.status}`}>{svc.status}</span>
                                     </td>
-                                    <td className="py-4 px-6 text-sm text-slate-400 font-mono">{svc.check_interval}s</td>
-                                    <td className="py-4 px-6 text-right whitespace-nowrap">
+                                    <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400 font-mono">{svc.check_interval}s</td>
+                                    <td className="py-4 px-4 lg:px-6 text-right whitespace-nowrap">
                                         <button
                                             onClick={() => updateMutation.mutate({ id: svc.id, data: { is_public: !svc.is_public } })}
                                             className={`p-2 rounded-lg transition-colors ${svc.is_public ? 'text-brand-400 hover:bg-brand-500/10' : 'text-slate-500 hover:text-white hover:bg-slate-700/50'}`}

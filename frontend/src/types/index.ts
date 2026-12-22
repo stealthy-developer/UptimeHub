@@ -75,11 +75,13 @@ export interface Agent {
     created_at: string;
 }
 
+export type ServiceType = 'http' | 'tcp' | 'container';
+
 export interface Service {
     id: string;
     agent_id: string | null;
     name: string;
-    type: 'http' | 'tcp';
+    type: ServiceType;
     source: 'manual' | 'discovered';
     url: string;
     check_interval: number;
@@ -89,9 +91,24 @@ export interface Service {
     status: string;
     is_public: boolean;
     group_name: string;
+    discovery_key?: string; // starts with docker/ for a container
     created_at: string;
     updated_at: string;
     agent?: Agent;
+}
+
+// A running Docker container that no service checks
+export interface UnwatchedContainer {
+    name: string;
+    title: string; // what to call its service
+    group: string;
+    image: string;
+    status: string; // such as "Up 2 hours (healthy)"
+}
+
+export interface ContainersResponse {
+    connected: boolean; // the server has a DOCKER_HOST
+    unwatched: UnwatchedContainer[];
 }
 
 export type AdminRole = 'admin' | 'viewer';
@@ -111,10 +128,12 @@ export interface AdminUser {
     created_at: string;
 }
 
+export type ChannelType = 'email' | 'slack' | 'discord' | 'telegram' | 'teams' | 'ntfy' | 'webhook';
+
 export interface NotificationChannel {
     id: string;
     name: string;
-    type: 'email' | 'slack' | 'webhook';
+    type: ChannelType;
     config: Record<string, any>;
     enabled: boolean;
     created_at: string;
