@@ -244,27 +244,33 @@ described in [docs/openapi.yaml](docs/openapi.yaml).
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
 
-**Follow Kubernetes more closely**
+**v0.3: light**
 
-- [ ] More discovery annotations: name, group, interval, HTTPS, public, ignore
-- [ ] Discover Gateway API routes (HTTPRoute)
-- [ ] Optional: show pod restarts and CrashLoopBackOff next to a "down" service
+- [ ] The master serves the web pages itself, without a Node.js container
+- [ ] Checks built into the master, so a small setup needs no separate agent
+- [ ] Old check results are summed up, so the database stays small
+
+**v0.4: one server is enough**
+
+- [ ] One container with its data in one file; PostgreSQL stays available
+- [ ] Find Docker containers by themselves, and list what runs but isn't watched
+- [ ] Alert channels: Discord, Telegram, Microsoft Teams
 - [ ] Admin pages that work well on phones
 
-**Reach more people, see more problems**
+**v0.5: smarter about outages**
 
-- [ ] Alert channels: Discord, Microsoft Teams, Telegram, PagerDuty
-- [ ] Checks from outside the cluster, next to the ones from inside
+- [ ] What changed just before: a new version, a restart, a certificate
+- [ ] One alert when many services fail for the same reason
+- [ ] Fire drill: play an outage and see which alerts arrive, and how fast
+- [ ] A copy of the status page that stays up when the server doesn't
 - [ ] TLS certificate expiry warnings
-- [ ] More check options: expected status code, body contains, maximum response time
 
-**Automate and make it yours**
+**v0.6: for teams**
 
 - [ ] API keys, so scripts and pipelines can use the API
-- [ ] Status page branding: title, logo, custom domain
-- [ ] Status page subscriptions (email, RSS) and status badges
+- [ ] More discovery annotations (name, group, interval, public, ignore) and Gateway API routes
+- [ ] Status page branding, subscriptions and badges
 - [ ] Single sign-on
-- [ ] An `UptimeCheck` custom resource for GitOps setups
 
 ## Contributing
 
