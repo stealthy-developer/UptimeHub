@@ -281,7 +281,7 @@ export default function ServicesPage() {
                                                 {svc.name}
                                             </Link>
                                             {svc.source === 'discovered' && (
-                                                <span className="text-[10px] uppercase tracking-wide text-slate-500 border border-slate-700 rounded px-1.5 py-0.5">discovered</span>
+                                                <span className="hidden sm:inline text-[10px] uppercase tracking-wide text-slate-500 border border-slate-700 rounded px-1.5 py-0.5">discovered</span>
                                             )}
                                             {!svc.agent_id && (
                                                 <span className="text-[10px] uppercase tracking-wide text-amber-400 border border-amber-500/30 rounded px-1.5 py-0.5" title="No agent checks this service. Edit it to pick one.">no agent</span>
