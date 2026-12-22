@@ -2,7 +2,7 @@
 
 # ─── Web pages ───────────────────────────────────────────────────────
 # Plain files, so one build serves every platform
-FROM --platform=$BUILDPLATFORM node:22 AS web
+FROM --platform=$BUILDPLATFORM node:24 AS web
 
 WORKDIR /app
 
