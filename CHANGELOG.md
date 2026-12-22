@@ -7,6 +7,63 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-22
+
+Smarter about outages. One failing server or network is one alert instead of
+twenty, the alert says what changed just before, and certificates that forgot to
+renew are noticed while there is still time.
+
+### Upgrade notes
+
+- **Services that fail together now share one alert.** Services of the same
+  agent that go down within 10 minutes of each other are one outage: "5 services
+  are down", with their names and reasons, and one more alert when they are back.
+  A single service that fails is told about right away, as before. An alert only
+  waits, 45 seconds at most, while other services of that agent have begun to
+  fail too. `ALERT_GROUPING=false` (Helm: `master.alertGrouping=false`) goes back
+  to one alert for every service.
+- **Webhooks still get one message for every service**, in the form they had,
+  with a few more fields. So scripts and ticket systems keep working.
+- **Certificates of https addresses get a warning** 14 days before they run out,
+  and again 7, 3 and 1 days before. After the upgrade, one that is already that
+  close is told about within the hour. `CERT_WARN_DAYS=0` turns this off.
+- An alert that a channel doesn't accept is sent again after 10 seconds, 1 minute
+  and 5 minutes. Until now it was lost.
+- Deleting a service closes its open incident, and so does removing its label in
+  Kubernetes. Until now it stayed open for good.
+- The database gets a few more columns and a table (`changes`). Nothing is
+  removed, and going back to 0.4.0 works. No alert is sent twice for incidents
+  from before the upgrade.
+- Agents of older versions keep working. Upgrade them too to get certificate
+  warnings for the services they check.
+
+### Added
+
+- **What changed just before.** Alerts, incidents and the service's page name a
+  new version, a restart, new settings, a new certificate or another address:
+  "Changed 4m before: New version: shop:1.4 → shop:1.5".
+  - Docker: nothing to set up, for containers next to UptimeHub that it checks.
+  - Kubernetes: turn it on with `agent.watchChanges=true`. The agent may then
+    also list Deployments, StatefulSets and DaemonSets, which is why it is off
+    until you ask. Only the names of images and a hash of the other settings leave
+    the cluster.
+- **Fire drill.** Under **Alerting**, play an outage of a service: every enabled
+  channel gets the alert, marked as a drill, and the page shows which ones took
+  it, how fast, and how long a real outage would take to be noticed.
+- **Hint when everything is down.** When nothing an agent checks works any more,
+  the alert points at the agent's own network.
+- **Certificates on each service's page**, and in the metrics as
+  `uptimehub_service_certificate_expiry_timestamp_seconds`, with an alert rule.
+- Alerts that were due when UptimeHub was restarted are sent after the restart.
+
+### Changed
+
+- The master waits up to 40 seconds for a PostgreSQL server that is still
+  starting. On a fresh Helm install it restarted a few times instead.
+- The incidents page shows services that failed together as one group.
+- Checks open a new connection at least every 10 minutes, so that a renewed
+  certificate, or one that ran out, is noticed.
+
 ## [0.4.0] - 2026-12-22
 
 One server is enough. UptimeHub now runs as a single container with its data in
@@ -239,7 +296,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.1.1...v0.2.0

@@ -29,7 +29,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 func TestBuiltinChecks(t *testing.T) {
 	db := dbtest.New(t, "uptimehub_services_builtin")
 	n := notifier.NewService(db)
-	b := NewBuiltinChecks(db, NewMonitorService(db, n), NewAgentHealthService(db, n, 3*time.Minute), nil)
+	b := NewBuiltinChecks(db, NewMonitorService(db, NewOutageAlerts(db, n, true)), NewAgentHealthService(db, n, 3*time.Minute), nil)
 	b.sync = 100 * time.Millisecond
 
 	var broken atomic.Bool
@@ -82,7 +82,7 @@ func TestBuiltinChecks(t *testing.T) {
 	b.Wait()
 
 	// A restart uses the same agent; turning the checks off keeps it
-	b2 := NewBuiltinChecks(db, NewMonitorService(db, n), nil, nil)
+	b2 := NewBuiltinChecks(db, NewMonitorService(db, NewOutageAlerts(db, n, true)), nil, nil)
 	if again, err := b2.ensureAgent(); err != nil || again.ID != agent.ID {
 		t.Errorf("after a restart: agent %v, %v; want %v", again.ID, err, agent.ID)
 	}

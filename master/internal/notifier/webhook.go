@@ -23,6 +23,18 @@ type WebhookPayload struct {
 	StartedAt  time.Time       `json:"started_at"`
 	ResolvedAt *time.Time      `json:"resolved_at"`
 	Service    *WebhookService `json:"service,omitempty"`
+	// OutageID is the same for incidents that belong to one outage
+	OutageID string `json:"outage_id,omitempty"`
+	// Changes are what happened to the service just before, newest first
+	Changes []WebhookChange `json:"changes,omitempty"`
+	// Drill is true for a fire drill: nothing is wrong
+	Drill bool `json:"drill,omitempty"`
+}
+
+type WebhookChange struct {
+	Kind       string    `json:"kind"`
+	Summary    string    `json:"summary"`
+	HappenedAt time.Time `json:"happened_at"`
 }
 
 type WebhookService struct {
@@ -42,6 +54,13 @@ func newWebhookPayload(incident *models.Incident) WebhookPayload {
 		Cause:       incident.Cause,
 		StartedAt:   incident.StartedAt,
 		ResolvedAt:  incident.ResolvedAt,
+		Drill:       incident.Drill,
+	}
+	if incident.OutageID != nil {
+		p.OutageID = incident.OutageID.String()
+	}
+	for _, change := range incident.Changes {
+		p.Changes = append(p.Changes, WebhookChange{Kind: change.Kind, Summary: change.Text(), HappenedAt: change.HappenedAt})
 	}
 	if incident.Service != nil {
 		p.Service = &WebhookService{

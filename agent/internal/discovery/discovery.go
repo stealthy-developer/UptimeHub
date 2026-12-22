@@ -57,18 +57,21 @@ type DiscoveredService struct {
 	URL       string // host:port for TCP checks
 	Path      string
 	Port      string
+	Release   *Release // what runs behind it; nil when unknown
 }
 
 // Discovery handles Kubernetes service discovery
 type Discovery struct {
 	client    kubernetes.Interface
 	namespace string
-	mu        sync.RWMutex
-	services  []DiscoveredService
+	// watchChanges looks up what runs behind the services
+	watchChanges bool
+	mu           sync.RWMutex
+	services     []DiscoveredService
 }
 
 // NewDiscovery creates a new Discovery instance
-func NewDiscovery(inCluster bool, namespace string) (*Discovery, error) {
+func NewDiscovery(inCluster bool, namespace string, watchChanges bool) (*Discovery, error) {
 	var cfg *rest.Config
 	var err error
 
@@ -95,8 +98,9 @@ func NewDiscovery(inCluster bool, namespace string) (*Discovery, error) {
 	}
 
 	return &Discovery{
-		client:    clientset,
-		namespace: namespace,
+		client:       clientset,
+		namespace:    namespace,
+		watchChanges: watchChanges,
 	}, nil
 }
 
@@ -122,6 +126,7 @@ func (d *Discovery) Discover(ctx context.Context) ([]DiscoveredService, bool, er
 	complete := true
 
 	var discovered []DiscoveredService
+	releases := newReleases(d.client, d.watchChanges)
 
 	for _, svc := range svcList.Items {
 		path := "/health"
@@ -154,6 +159,7 @@ func (d *Discovery) Discover(ctx context.Context) ([]DiscoveredService, bool, er
 			URL:       url,
 			Path:      path,
 			Port:      port,
+			Release:   releases.behind(ctx, svc.Namespace, svc.Spec.Selector),
 		})
 	}
 
@@ -186,6 +192,7 @@ func (d *Discovery) Discover(ctx context.Context) ([]DiscoveredService, bool, er
 						Type:      TypeHTTP,
 						URL:       url,
 						Path:      path,
+						Release:   releases.behindRule(ctx, ing.Namespace, rule),
 					})
 				}
 			}

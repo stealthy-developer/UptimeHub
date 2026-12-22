@@ -11,7 +11,7 @@ image=ghcr.io/stealthy-developer/uptimehub-master:one-container
 export UPTIMEHUB_VERSION=one-container UPTIMEHUB_PORT=18083
 compose() { docker compose -p uh-watch -f deploy/docker/compose.containers.yaml "$@"; }
 cleanup() {
-  docker rm -f uh-one uh-one-blog uh-one-db uh-one-cache > /dev/null 2>&1 || true
+  docker rm -f uh-one uh-one-blog uh-one-db uh-one-inbox > /dev/null 2>&1 || true
   docker volume rm uh-one-data > /dev/null 2>&1 || true
   compose down -v > /dev/null 2>&1 || true
 }
@@ -106,6 +106,27 @@ service_is Database down || fail "the stopped container is not down" uh-watch-up
 api "$base/api/admin/incidents" | jq -e '.[0].cause == "Container stopped (exit code 137)"' > /dev/null || fail "the incident does not say why" uh-watch-uptimehub-1
 docker start uh-one-db > /dev/null
 service_is Database up || fail "the container is not up again" uh-watch-uptimehub-1
+
+echo "── A new version that stops right away"
+docker pull -q busybox > /dev/null
+docker rm -f uh-one-db > /dev/null
+docker run -d --name uh-one-db busybox sh -c 'exit 3' > /dev/null
+service_is Database down || fail "the broken version is not down" uh-watch-uptimehub-1
+for i in $(seq 1 30); do
+  latest=$(api "$base/api/admin/incidents" | jq -c '.[0] | {cause, changes: [.changes[]?.summary]}')
+  grep -q "New version: nginx:alpine → busybox" <<< "$latest" && break
+  sleep 1
+done
+echo "$latest"
+jq -e '.cause == "Container stopped (exit code 3)" and (.changes | index("New version: nginx:alpine → busybox") != null)' <<< "$latest" > /dev/null || fail "the incident does not name the new version" uh-watch-uptimehub-1
+
+echo "── Fire drill"
+docker run -d --name uh-one-inbox --network uh-watch_default traefik/whoami > /dev/null
+api "$base/api/admin/alerts/channels" -o /dev/null -d '{"name":"Inbox","type":"webhook","enabled":true,"config":{"url":"http://uh-one-inbox/"}}'
+api "$base/api/admin/alerts/channels" -o /dev/null -d '{"name":"Broken","type":"webhook","enabled":true,"config":{"url":"http://nowhere.invalid/"}}'
+drill=$(api "$base/api/admin/alerts/drill" -d "$(api "$base/api/admin/services" | jq -c '{service_id: .[0].id}')")
+echo "$drill" | jq -c .
+jq -e '[.channels[] | .channel + " " + (.sent | tostring)] | sort == ["Broken false", "Inbox true"]' <<< "$drill" > /dev/null || fail "the drill is wrong" uh-watch-uptimehub-1
 
 echo "── UptimeHub can only read"
 code=$(docker run --rm --network uh-watch_docker curlimages/curl -s -o /dev/null -w '%{http_code}' -X POST http://docker-reader:2375/containers/uh-one-db/stop)

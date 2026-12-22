@@ -54,25 +54,29 @@ func New(host string) (*Client, error) {
 
 // Container is one container, running or not
 type Container struct {
-	ID     string
-	Name   string
-	Image  string
-	State  string // created, running, paused, restarting, exited, removing or dead
-	Status string // for people: "Up 2 hours (healthy)"
-	Labels map[string]string
-	Ports  []int // TCP ports the image opens
+	ID    string
+	Name  string
+	Image string
+	// ImageID tells apart images with the same name, such as two builds of
+	// app:latest
+	ImageID string
+	State   string // created, running, paused, restarting, exited, removing or dead
+	Status  string // for people: "Up 2 hours (healthy)"
+	Labels  map[string]string
+	Ports   []int // TCP ports the image opens
 }
 
 // Containers lists all containers, stopped ones too
 func (c *Client) Containers(ctx context.Context) ([]Container, error) {
 	var rows []struct {
-		ID     string `json:"Id"`
-		Names  []string
-		Image  string
-		State  string
-		Status string
-		Labels map[string]string
-		Ports  []struct {
+		ID      string `json:"Id"`
+		Names   []string
+		Image   string
+		ImageID string
+		State   string
+		Status  string
+		Labels  map[string]string
+		Ports   []struct {
 			PrivatePort int
 			Type        string
 		}
@@ -82,7 +86,7 @@ func (c *Client) Containers(ctx context.Context) ([]Container, error) {
 	}
 	out := make([]Container, 0, len(rows))
 	for _, r := range rows {
-		item := Container{ID: r.ID, Name: containerName(r.Names), Image: r.Image, State: r.State, Status: r.Status, Labels: r.Labels}
+		item := Container{ID: r.ID, Name: containerName(r.Names), Image: r.Image, ImageID: r.ImageID, State: r.State, Status: r.Status, Labels: r.Labels}
 		if item.Name == "" {
 			continue
 		}
@@ -116,6 +120,7 @@ type State struct {
 	ExitCode  int
 	OOMKilled bool
 	Health    string // healthy, unhealthy or starting; empty without a health check
+	StartedAt time.Time
 }
 
 // State returns the state of the container with this name
@@ -126,13 +131,14 @@ func (c *Client) State(ctx context.Context, name string) (State, error) {
 			Running   bool
 			ExitCode  int
 			OOMKilled bool
+			StartedAt time.Time
 			Health    *struct{ Status string }
 		}
 	}
 	if err := c.get(ctx, "/containers/"+url.PathEscape(name)+"/json", &answer); err != nil {
 		return State{}, err
 	}
-	s := State{Status: answer.State.Status, Running: answer.State.Running, ExitCode: answer.State.ExitCode, OOMKilled: answer.State.OOMKilled}
+	s := State{Status: answer.State.Status, Running: answer.State.Running, ExitCode: answer.State.ExitCode, OOMKilled: answer.State.OOMKilled, StartedAt: answer.State.StartedAt}
 	if h := answer.State.Health; h != nil && h.Status != "none" {
 		s.Health = h.Status
 	}

@@ -99,6 +99,8 @@ export const deleteNotificationChannel = (id: string) =>
     adminApi.delete(`/api/admin/alerts/channels/${id}`);
 export const testNotificationChannel = (id: string) =>
     adminApi.post(`/api/admin/alerts/channels/${id}/test`);
+export const runFireDrill = (serviceId: string) =>
+    adminApi.post('/api/admin/alerts/drill', { service_id: serviceId });
 
 // Admin — Users and own account
 export const getMe = () => adminApi.get('/api/admin/me');

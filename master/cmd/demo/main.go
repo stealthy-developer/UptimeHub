@@ -99,7 +99,7 @@ func main() {
 // tables), keeping the schema
 func resetData(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		for _, table := range []string{"alert_logs", "notification_channels", "incident_updates", "incidents",
+		for _, table := range []string{"alert_logs", "notification_channels", "incident_updates", "incidents", "changes",
 			"maintenance_windows", "uptime_aggregations", "check_summaries", "check_results", "services", "agents", "agent_groups"} {
 			if err := tx.Exec("DELETE FROM " + table).Error; err != nil {
 				return err
@@ -122,6 +122,8 @@ type demoService struct {
 	Status   string // current status
 	Latency  int    // typical response time in ms
 	Interval int    // check interval in seconds
+	Version  string // what runs behind it
+	CertDays int    // days until its TLS certificate runs out, 0 without one
 	// BadDays maps "days ago" to that day's uptime percentage, for days that
 	// were not a clean 100%
 	BadDays map[int]float64
@@ -131,15 +133,19 @@ var demoServices = []demoService{
 	// Storefront: what customers see
 	{Name: "Web App", Group: "Storefront", Agent: "eu", Type: "http", URL: "http://storefront.shop.svc.cluster.local:3000/health",
 		Public: true, Source: "discovered", Key: "svc/shop/storefront", Status: "up", Latency: 84, Interval: 30,
+		Version: "demo-shop/storefront:5.12.0",
 		BadDays: map[int]float64{41: 99.62, 17: 99.89}},
 	{Name: "Checkout API", Group: "Storefront", Agent: "eu", Type: "http", URL: "http://checkout.shop.svc.cluster.local:8080/healthz",
 		Public: true, Source: "discovered", Key: "svc/shop/checkout", Status: "up", Latency: 121, Interval: 30,
+		Version: "demo-shop/checkout:2.8.1",
 		BadDays: map[int]float64{63: 98.40, 6: 97.92}},
 	{Name: "Product Search", Group: "Storefront", Agent: "eu", Type: "http", URL: "http://search.shop.svc.cluster.local:9200/_cluster/health",
 		Public: true, Source: "discovered", Key: "svc/shop/search", Status: "degraded", Latency: 640, Interval: 30,
+		Version: "demo-shop/search:4.2.0",
 		BadDays: map[int]float64{52: 99.31, 23: 96.70, 1: 98.95, 0: 94.80}},
 	{Name: "Image CDN", Group: "Storefront", Agent: "us", Type: "http", URL: "https://images.demo-shop.example/health",
-		Public: true, Source: "discovered", Key: "ing/media/images/images.demo-shop.example", Status: "up", Latency: 38, Interval: 60},
+		Public: true, Source: "discovered", Key: "ing/media/images/images.demo-shop.example", Status: "up", Latency: 38, Interval: 60,
+		CertDays: 9},
 
 	// Platform: shared backend services
 	{Name: "Auth Service", Group: "Platform", Agent: "eu", Type: "http", URL: "http://auth.platform.svc.cluster.local:8080/health",
@@ -151,7 +157,7 @@ var demoServices = []demoService{
 	{Name: "Notifications", Group: "Platform", Agent: "us", Type: "http", URL: "http://notifications.platform.svc.cluster.local:8080/health",
 		Public: true, Source: "discovered", Key: "svc/platform/notifications", Status: "up", Latency: 72, Interval: 60},
 	{Name: "Public API", Group: "Platform", Agent: "us", Type: "http", URL: "https://api.demo-shop.example/v1/health",
-		Public: true, Source: "manual", Status: "up", Latency: 133, Interval: 30,
+		Public: true, Source: "manual", Status: "up", Latency: 133, Interval: 30, CertDays: 71,
 		BadDays: map[int]float64{70: 99.10, 12: 99.72}},
 
 	// Data: databases and caches, checked over TCP
@@ -207,7 +213,7 @@ func newDemo(db *gorm.DB, now time.Time) *demo {
 }
 
 func (d *demo) seed() error {
-	steps := []func() error{d.seedAgents, d.seedServices, d.seedHistory, d.seedIncidents, d.seedMaintenance, d.seedChannels}
+	steps := []func() error{d.seedAgents, d.seedServices, d.seedHistory, d.seedIncidents, d.seedChanges, d.seedMaintenance, d.seedChannels}
 	for _, step := range steps {
 		if err := step(); err != nil {
 			return err
@@ -253,7 +259,7 @@ func (d *demo) seedAgents() error {
 			Token:         randomTokenHash(),
 			Status:        status,
 			LastHeartbeat: &heartbeat,
-			Metadata:      models.JSON{"version": "0.4.0", "cluster": a.Cluster},
+			Metadata:      models.JSON{"version": "0.5.0", "cluster": a.Cluster},
 			CreatedAt:     d.now.AddDate(0, -4, 2),
 		}
 		if err := d.db.Create(&agent).Error; err != nil {
@@ -283,7 +289,13 @@ func (d *demo) seedServices() error {
 			GroupName:        s.Group,
 			Source:           s.Source,
 			DiscoveryKey:     s.Key,
+			Version:          s.Version,
 			CreatedAt:        d.now.AddDate(0, -3, 0),
+		}
+		if s.CertDays > 0 {
+			expires := d.now.AddDate(0, 0, s.CertDays).Add(5 * time.Hour)
+			svc.CertExpiresAt = &expires
+			svc.CertWarned = 14 // the first warning went out already
 		}
 		if err := d.db.Create(&svc).Error; err != nil {
 			return fmt.Errorf("service %s: %w", s.Name, err)
@@ -427,6 +439,7 @@ func (d *demo) seedIncidents() error {
 		duration time.Duration // 0 = still open
 		status   string
 		updates  []update
+		outage   int // the same for services that failed together
 	}{
 		{
 			service: "Product Search", title: "Slow search results",
@@ -438,11 +451,19 @@ func (d *demo) seedIncidents() error {
 			},
 		},
 		{
-			service: "Checkout API", title: "Checkout API is experiencing issues", cause: "Connection refused",
+			service: "Checkout API", title: "Checkout API is experiencing issues", cause: "Connection refused", outage: 1,
 			severity: "major", started: 6*24*time.Hour + 3*time.Hour, duration: 31 * time.Minute, status: "resolved",
 			updates: []update{
 				{6*24*time.Hour + 3*time.Hour, "investigating", "Service Checkout API was detected as down. Investigating the issue."},
 				{6*24*time.Hour + 2*time.Hour + 29*time.Minute, "resolved", "Service Checkout API has recovered and is operational."},
+			},
+		},
+		{
+			service: "Session Cache", title: "Session Cache is experiencing issues", cause: "Connection refused", outage: 1,
+			severity: "major", started: 6*24*time.Hour + 3*time.Hour - 20*time.Second, duration: 5 * time.Minute, status: "resolved",
+			updates: []update{
+				{6*24*time.Hour + 3*time.Hour - 20*time.Second, "investigating", "Service Session Cache was detected as down. Investigating the issue."},
+				{6*24*time.Hour + 2*time.Hour + 55*time.Minute - 20*time.Second, "resolved", "Service Session Cache has recovered and is operational."},
 			},
 		},
 		{
@@ -465,6 +486,7 @@ func (d *demo) seedIncidents() error {
 		},
 	}
 
+	outages := map[int]uuid.UUID{}
 	for _, inc := range incidents {
 		serviceID := d.services[inc.service]
 		started := d.now.Add(-inc.started)
@@ -481,6 +503,15 @@ func (d *demo) seedIncidents() error {
 			resolved := started.Add(inc.duration)
 			row.ResolvedAt = &resolved
 		}
+		if !inc.manual {
+			outage, ok := outages[inc.outage]
+			if !ok || inc.outage == 0 {
+				outage = uuid.New()
+				outages[inc.outage] = outage
+			}
+			// Nobody has to be told about these any more
+			row.OutageID, row.AlertedAt, row.RecoveryAlertedAt = &outage, &row.StartedAt, row.ResolvedAt
+		}
 		if err := d.db.Create(&row).Error; err != nil {
 			return fmt.Errorf("incident %q: %w", inc.title, err)
 		}
@@ -490,6 +521,30 @@ func (d *demo) seedIncidents() error {
 			if err := d.db.Create(&upd).Error; err != nil {
 				return fmt.Errorf("incident update: %w", err)
 			}
+		}
+	}
+	return nil
+}
+
+// seedChanges writes what happened to services before their incidents
+func (d *demo) seedChanges() error {
+	const day = 24 * time.Hour
+	for _, c := range []struct {
+		service, kind, summary string
+		times                  int
+		ago                    time.Duration
+	}{
+		{"Checkout API", services.ChangeVersion, "New version: demo-shop/checkout:2.7.4 → demo-shop/checkout:2.8.0", 1, 6*day + 3*time.Hour + 4*time.Minute},
+		{"Checkout API", services.ChangeVersion, "New version: demo-shop/checkout:2.8.0 → demo-shop/checkout:2.8.1", 1, 6*day + 2*time.Hour + 30*time.Minute},
+		{"Product Search", services.ChangeVersion, "New version: demo-shop/search:4.1.3 → demo-shop/search:4.2.0", 1, 23*day + 9*time.Hour + 6*time.Minute},
+		{"Product Search", services.ChangeRestart, "Restarted", 3, 23*day + 8*time.Hour + 20*time.Minute},
+		{"Product Search", services.ChangeRestart, "Started again with new settings", 1, 26 * time.Hour},
+		{"Public API", services.ChangeCertificate, "New TLS certificate, valid until " + d.now.AddDate(0, 0, 71).Format("Jan 2, 2006"), 1, 19 * day},
+	} {
+		at := d.now.Add(-c.ago)
+		change := models.Change{ID: uuid.New(), ServiceID: d.services[c.service], Kind: c.kind, Summary: c.summary, Times: c.times, HappenedAt: at, CreatedAt: at}
+		if err := d.db.Create(&change).Error; err != nil {
+			return fmt.Errorf("change of %s: %w", c.service, err)
 		}
 	}
 	return nil

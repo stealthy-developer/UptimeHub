@@ -11,6 +11,7 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
+	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
 type AlertHandler struct {
@@ -138,4 +139,26 @@ func (h *AlertHandler) TestChannel(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "Test alert sent successfully"})
+}
+
+// Drill handles POST /api/admin/alerts/drill: it plays an outage of a service
+// and returns which channels took the alert, and how fast
+func (h *AlertHandler) Drill(c *gin.Context) {
+	var req dto.DrillRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Pick a service for the fire drill"})
+		return
+	}
+	var service models.Service
+	if err := h.db.First(&service, "id = ?", req.ServiceID).Error; err != nil {
+		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Service not found"})
+		return
+	}
+	from, to := services.NoticedAfter(service)
+	c.JSON(http.StatusOK, dto.DrillResponse{
+		Service:     service.Name,
+		Channels:    h.notifier.Drill(service),
+		NoticedFrom: int(from.Seconds()),
+		NoticedTo:   int(to.Seconds()),
+	})
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 )
 
 // ─── Agent DTOs ─────────────────────────────────────────────────────
@@ -30,6 +31,8 @@ type CheckResultItem struct {
 	IsUp         bool      `json:"is_up"`
 	ErrorMessage string    `json:"error_message"`
 	CheckedAt    time.Time `json:"checked_at" binding:"required"`
+	// CertExpiresAt is when the TLS certificate runs out, for https
+	CertExpiresAt *time.Time `json:"cert_expires_at"`
 }
 
 type AgentStatusRequest struct {
@@ -73,6 +76,15 @@ type DiscoveredServiceItem struct {
 	Namespace string `json:"namespace"`
 	Type      string `json:"type" binding:"omitempty,oneof=http tcp"` // empty means http
 	URL       string `json:"url" binding:"required"`
+	// Release is what runs behind it, when the agent may look (WATCH_CHANGES)
+	Release *DiscoveredRelease `json:"release"`
+}
+
+// DiscoveredRelease is the workload behind a discovered service
+type DiscoveredRelease struct {
+	Version string `json:"version"` // its images
+	Setup   string `json:"setup"`   // changes with the rest of the pod template
+	Started string `json:"started"` // changes with kubectl rollout restart
 }
 
 type AgentDiscoveryRequest struct {
@@ -183,6 +195,7 @@ type ServiceDetail struct {
 	StepSecs  int               `json:"step_seconds"` // time one point covers
 	Points    []CheckPoint      `json:"points"`       // steps without checks are left out
 	Incidents []models.Incident `json:"incidents"`    // newest first
+	Changes   []models.Change   `json:"changes"`      // newest first
 }
 
 // CheckDetail is one check with the reason it failed
@@ -217,6 +230,19 @@ type CreateChannelRequest struct {
 	Type    string                 `json:"type"`
 	Config  map[string]interface{} `json:"config"`
 	Enabled *bool                  `json:"enabled"` // defaults to true
+}
+
+// DrillRequest picks the service whose outage is played
+type DrillRequest struct {
+	ServiceID uuid.UUID `json:"service_id" binding:"required"`
+}
+
+type DrillResponse struct {
+	Service  string                 `json:"service"`
+	Channels []notifier.DrillResult `json:"channels"`
+	// How long it takes to notice a real outage of the service, in seconds
+	NoticedFrom int `json:"noticed_from"`
+	NoticedTo   int `json:"noticed_to"`
 }
 
 type CreateIncidentRequest struct {

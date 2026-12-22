@@ -82,6 +82,13 @@ async function main() {
         await shot(page, p.file);
     }
 
+    // Services that failed together, with what changed just before
+    await page.goto(`${BASE_URL}/admin/incidents`);
+    const outage = page.locator('section', { hasText: '2 services failed together' });
+    await outage.waitFor({ timeout: 30_000 });
+    await settle(page, 'services failed together');
+    await shot(outage, 'admin-outage.png');
+
     // Adding a service: the server itself checks it unless you pick an agent
     await page.goto(`${BASE_URL}/admin/services`);
     await settle(page, 'Grafana');
@@ -120,6 +127,11 @@ async function main() {
     await page.getByRole('button', { name: 'ntfy' }).click();
     await settle(page, 'Push messages on your phone');
     await shot(page, 'admin-new-channel.png');
+
+    // The fire drill, before it starts
+    await page.goto(`${BASE_URL}/admin/settings/alerts`);
+    await settle(page, 'Start fire drill');
+    await shot(page.locator('section', { hasText: 'Fire drill' }), 'admin-fire-drill.png');
 
     await capturePhone(await context.storageState());
 

@@ -145,7 +145,7 @@ func ReleaseAgentServices(tx *gorm.DB, agentIDs []uuid.UUID) error {
 		return err
 	}
 	if len(discovered) > 0 {
-		if err := removeServices(tx, discovered); err != nil {
+		if err := RemoveServices(tx, discovered); err != nil {
 			return err
 		}
 	}
@@ -154,12 +154,12 @@ func ReleaseAgentServices(tx *gorm.DB, agentIDs []uuid.UUID) error {
 		Updates(map[string]interface{}{"agent_id": nil, "status": "unknown"}).Error
 }
 
-// removeServices deletes services and closes their open automatic incidents,
+// RemoveServices deletes services and closes their open automatic incidents,
 // which nothing would close any more
-func removeServices(tx *gorm.DB, ids []uuid.UUID) error {
+func RemoveServices(tx *gorm.DB, ids []uuid.UUID) error {
 	if err := tx.Model(&models.Incident{}).
 		Where("service_id IN ? AND is_manual = false AND resolved_at IS NULL", ids).
-		Updates(map[string]interface{}{"status": "resolved", "resolved_at": time.Now()}).Error; err != nil {
+		Updates(map[string]interface{}{"status": "resolved", "resolved_at": time.Now(), "recovery_alerted_at": time.Now()}).Error; err != nil {
 		return err
 	}
 	return tx.Where("id IN ?", ids).Delete(&models.Service{}).Error

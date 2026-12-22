@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"k8s.io/client-go/kubernetes"
@@ -11,16 +12,25 @@ import (
 )
 
 // fakeCluster answers the Kubernetes API calls discovery makes
-func fakeCluster(t *testing.T) *Discovery {
+func fakeCluster(t *testing.T) *Discovery { return fakeClusterWith(t, "live") }
+
+// fakeClusterWith is a fakeCluster whose web pods run with this MODE
+func fakeClusterWith(t *testing.T, mode string) *Discovery {
 	t.Helper()
 	answers := map[string]string{
 		"/api/v1/namespaces/default/services/kubernetes": `{"kind":"Service","apiVersion":"v1","metadata":{"name":"kubernetes","namespace":"default","uid":"cluster-uid"}}`,
 		"/api/v1/services": `{"kind":"ServiceList","apiVersion":"v1","metadata":{},"items":[
-			{"metadata":{"name":"web","namespace":"shop"},"spec":{"ports":[{"port":8080}]}},
+			{"metadata":{"name":"web","namespace":"shop"},"spec":{"selector":{"app":"web"},"ports":[{"port":8080}]}},
 			{"metadata":{"name":"db","namespace":"data"},"spec":{"ports":[{"port":5432}]}},
 			{"metadata":{"name":"queue","namespace":"data","annotations":{"monitoring.type":"tcp","monitoring.port":"7000"}},"spec":{"ports":[{"port":80}]}}]}`,
 		"/apis/networking.k8s.io/v1/ingresses": `{"kind":"IngressList","apiVersion":"networking.k8s.io/v1","metadata":{},"items":[
-			{"metadata":{"name":"site","namespace":"shop"},"spec":{"tls":[{"hosts":["shop.example.com"]}],"rules":[{"host":"shop.example.com"}]}}]}`,
+			{"metadata":{"name":"site","namespace":"shop"},"spec":{"tls":[{"hosts":["shop.example.com"]}],"rules":[{"host":"shop.example.com","http":{"paths":[{"backend":{"service":{"name":"web"}}}]}}]}}]}`,
+		"/api/v1/namespaces/shop/services/web": `{"kind":"Service","apiVersion":"v1","metadata":{"name":"web","namespace":"shop"},"spec":{"selector":{"app":"web"}}}`,
+		"/apis/apps/v1/namespaces/shop/deployments": `{"kind":"DeploymentList","apiVersion":"apps/v1","metadata":{},"items":[
+			{"metadata":{"name":"worker"},"spec":{"template":{"metadata":{"labels":{"app":"worker"}},"spec":{"containers":[{"name":"w","image":"shop/worker:9"}]}}}},
+			{"metadata":{"name":"web"},"spec":{"template":{"metadata":{"labels":{"app":"web","tier":"front"},"annotations":{"kubectl.kubernetes.io/restartedAt":"2026-12-22T10:00:00Z"}},"spec":{"containers":[{"name":"web","image":"shop/web:1.4","env":[{"name":"MODE","value":"` + mode + `"}]},{"name":"proxy","image":"envoy:1.36"}]}}}}]}`,
+		"/apis/apps/v1/namespaces/shop/statefulsets": `{"kind":"StatefulSetList","apiVersion":"apps/v1","metadata":{},"items":[]}`,
+		"/apis/apps/v1/namespaces/shop/daemonsets":   `{"kind":"DaemonSetList","apiVersion":"apps/v1","metadata":{},"items":[]}`,
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, ok := answers[r.URL.Path]
@@ -58,6 +68,46 @@ func TestDiscoverPicksCheckType(t *testing.T) {
 		if got := [2]string{s.Type, s.URL}; got != want[s.Key] {
 			t.Errorf("%s = %v, want %v", s.Key, got, want[s.Key])
 		}
+	}
+}
+
+func TestDiscoverReadsReleases(t *testing.T) {
+	releases := func(d *Discovery) map[string]*Release {
+		found, _, err := d.Discover(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]*Release{}
+		for _, s := range found {
+			out[s.Key] = s.Release
+		}
+		return out
+	}
+
+	d := fakeCluster(t)
+	if got := releases(d); got["svc/shop/web"] != nil {
+		t.Fatalf("workloads were read without WATCH_CHANGES: %+v", got["svc/shop/web"])
+	}
+
+	d.watchChanges = true
+	before := releases(d)
+	web := before["svc/shop/web"]
+	if web == nil || web.Version != "shop/web:1.4, envoy:1.36" || web.Setup == "" || web.Started != "2026-12-22T10:00:00Z" {
+		t.Fatalf("release behind web = %+v", web)
+	}
+	if site := before["ing/shop/site/shop.example.com"]; site == nil || *site != *web {
+		t.Errorf("release behind the ingress = %+v, want the same as its service", site)
+	}
+	// The data namespace answers 404: its services are still found
+	if db, ok := before["svc/data/db"]; !ok || db != nil {
+		t.Errorf("release behind db = %+v (found: %v), want none", db, ok)
+	}
+
+	changed := fakeClusterWith(t, "test")
+	changed.watchChanges = true
+	after := releases(changed)["svc/shop/web"]
+	if after.Setup == web.Setup || after.Version != web.Version || strings.Contains(after.Setup, "test") {
+		t.Errorf("other settings gave %+v after %+v", after, web)
 	}
 }
 

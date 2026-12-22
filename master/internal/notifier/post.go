@@ -84,6 +84,11 @@ func shorten(s string, limit int) string {
 // headline says what happened in one line, for channels that show little
 // else on a locked phone
 func headline(incident *models.Incident) string {
+	if incident.Drill {
+		played := *incident
+		played.Drill = false
+		return DrillPrefix + headline(&played)
+	}
 	resolved := incident.Status == "resolved"
 	if incident.Service != nil && incident.Service.Name != "" && !incident.IsManual {
 		if resolved {
@@ -91,7 +96,7 @@ func headline(incident *models.Incident) string {
 		}
 		return incident.Service.Name + " is down"
 	}
-	if resolved && !strings.Contains(incident.Title, "again") {
+	if resolved && incident.Link == "" && !strings.Contains(incident.Title, "again") {
 		return "Resolved: " + incident.Title
 	}
 	return incident.Title

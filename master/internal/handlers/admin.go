@@ -3,6 +3,7 @@ package handlers
 import (
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -345,8 +346,19 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 		updates["group_name"] = *req.GroupName
 	}
 
+	moved := (req.URL != nil && *req.URL != service.URL) || (req.Type != nil && *req.Type != service.Type)
+	if moved {
+		// What was known about the old address says nothing about the new one
+		updates["version"], updates["release_state"], updates["cert_expires_at"], updates["cert_warned"] = "", "", nil, 0
+	}
+
 	h.db.Model(&service).Updates(updates)
 	h.db.First(&service, id)
+	if moved {
+		if err := services.RecordChange(h.db, service.ID, services.ChangeSettings, "Checked at another address", time.Now()); err != nil {
+			log.Printf("⚠️  Recording a change of %s failed: %v", service.Name, err)
+		}
+	}
 
 	c.JSON(http.StatusOK, service)
 }
@@ -359,7 +371,8 @@ func (h *AdminHandler) DeleteService(c *gin.Context) {
 		return
 	}
 
-	if err := h.db.Delete(&models.Service{}, id).Error; err != nil {
+	// Its open incidents end with it
+	if err := h.db.Transaction(func(tx *gorm.DB) error { return services.RemoveServices(tx, []uuid.UUID{id}) }); err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to delete service"})
 		return
 	}
@@ -373,6 +386,9 @@ func (h *AdminHandler) DeleteService(c *gin.Context) {
 func (h *AdminHandler) ListIncidents(c *gin.Context) {
 	var incidents []models.Incident
 	h.db.Preload("Updates").Preload("Service").Order("created_at DESC").Find(&incidents)
+	if err := services.AttachChanges(h.db, incidents); err != nil {
+		log.Printf("⚠️  Loading what changed before incidents failed: %v", err)
+	}
 	c.JSON(http.StatusOK, incidents)
 }
 
@@ -434,6 +450,8 @@ func (h *AdminHandler) UpdateIncident(c *gin.Context) {
 	if req.Status == "resolved" {
 		now := time.Now()
 		updates["resolved_at"] = now
+		// Whoever resolves it by hand knows, so no alert says so
+		updates["recovery_alerted_at"] = now
 	}
 
 	h.db.Model(&incident).Updates(updates)

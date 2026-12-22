@@ -87,8 +87,8 @@ sequenceDiagram
     M->>M: N failures in a row → down
 
     alt service went down, no maintenance window
-        M->>DB: open incident, with the reason
-        M->>N: alert
+        M->>DB: open incident, with the reason and its outage
+        M->>N: one alert per outage, with what changed before
     else service is up again
         M->>DB: resolve incident
         M->>N: recovery alert
@@ -120,6 +120,46 @@ While a service is inside a maintenance window, going down opens no incident
 and sends no alert. If it is still down when the window ends, the incident is
 opened then.
 
+## Outages
+
+Services of one agent that go down within 10 minutes of each other are one
+**outage**. Each keeps an incident of its own, with the same `outage_id`, but
+people hear about it once:
+
+- When a service goes down, the alert goes out at once, unless other services
+  of that agent are `degraded`: those may be part of the same outage. Then it
+  waits until they have recovered or failed, 45 seconds at most.
+- Services that fail later in the same outage are told about in one more alert.
+- The alert that they are back waits up to 2 minutes for the last ones.
+- When nothing that an agent checks works any more, the alert says so, because
+  the agent's own network is then the first place to look.
+
+What still has to be told is stored with the incident (`alerted_at`,
+`recovery_alerted_at`), so an alert that is due isn't lost when the master
+restarts. Webhooks get one message for every incident, because programs read
+them; `outage_id` tells which belong together.
+
+### What changed before an outage
+
+Most outages follow a change. The master keeps a list of changes for each
+service, and alerts and incidents name those from 30 minutes before the outage
+until 2 minutes after it began:
+
+| Change | Known from |
+|--------|------------|
+| New version, new build, restart | The Docker server at `DOCKER_HOST`: the image, its ID and the start time of the containers with the name in the service's address |
+| New version, new settings, restart | An agent with `WATCH_CHANGES=true` (Helm: `agent.watchChanges`): the pod template of the Deployment, StatefulSet or DaemonSet that a Service selects, or that an Ingress leads to |
+| New TLS certificate | The checks of https addresses |
+| Another address | The admin |
+
+Containers are compared every minute, and once more right before an alert goes
+out. In Kubernetes the agent looks at every config sync. It needs permission to
+list workloads for that, so it is off by default. Their settings may hold
+passwords, so only the names of images, the time of a `kubectl rollout restart`
+and a hash of the rest are sent to the master.
+
+A service that keeps restarting is one entry with a count.
+
 ## Data
 
 | Table | Holds | Kept for |
@@ -128,6 +168,7 @@ opened then.
 | `check_summaries` | Older checks, added up in steps of 15 minutes: how many, how many failed, response times | `CHECK_RETENTION_DAYS` (90) |
 | `uptime_aggregations` | Hourly and daily uptime % (share of the checked time a service was up) and average response time | Forever |
 | `incidents`, `incident_updates` | Automatic and manual incidents with their timeline, and why the check failed (admins only) | Forever |
+| `changes` | New versions, restarts, certificates and addresses of services | `CHECK_RETENTION_DAYS` (90) |
 | `services`, `agents`, `agent_groups` | What is monitored, and by whom | Until deleted |
 | `maintenance_windows`, `notification_channels`, `alert_logs`, `admin_users` | Admin data | Until deleted |
 
@@ -188,6 +229,8 @@ changes in the admin stay.
 |------|------|
 | API routes | [`master/cmd/server/main.go`](../master/cmd/server/main.go) |
 | Status, incidents | [`master/internal/services/monitor.go`](../master/internal/services/monitor.go) |
+| Outages and their alerts | [`master/internal/services/outage.go`](../master/internal/services/outage.go) |
+| Changes, certificates | [`changes.go`](../master/internal/services/changes.go), [`certificates.go`](../master/internal/services/certificates.go) |
 | Offline agents | [`master/internal/services/agent_health.go`](../master/internal/services/agent_health.go) |
 | Uptime history | [`master/internal/services/aggregator.go`](../master/internal/services/aggregator.go) |
 | Alerts | [`master/internal/notifier`](../master/internal/notifier) |

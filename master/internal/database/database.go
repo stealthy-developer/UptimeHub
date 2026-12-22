@@ -3,6 +3,7 @@ package database
 import (
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/config"
@@ -33,7 +34,7 @@ func Connect(cfg *config.Config) (*gorm.DB, error) {
 		return db, nil
 	}
 
-	db, err := gorm.Open(postgres.Open(cfg.DSN()), gormCfg)
+	db, err := openPostgres(cfg.DSN(), gormCfg)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
@@ -59,4 +60,32 @@ func Connect(cfg *config.Config) (*gorm.DB, error) {
 
 	log.Println("✅ Database connected and migrations applied")
 	return db, nil
+}
+
+// How long to wait for a PostgreSQL server that is still starting. A
+// liveness probe allows a little more than that.
+const (
+	connectFor   = 40 * time.Second
+	connectPause = 2 * time.Second
+)
+
+// openPostgres connects, and waits while the server is starting, as it is when
+// both are installed together
+func openPostgres(dsn string, cfg *gorm.Config) (*gorm.DB, error) {
+	deadline := time.Now().Add(connectFor)
+	for {
+		db, err := gorm.Open(postgres.Open(dsn), cfg)
+		if err == nil || !worthWaiting(err) || time.Now().After(deadline) {
+			return db, err
+		}
+		log.Printf("⏳ Waiting for the database: %v", err)
+		time.Sleep(connectPause)
+	}
+}
+
+// worthWaiting is false for a wrong password or a database that doesn't
+// exist: waiting won't change those
+func worthWaiting(err error) bool {
+	text := err.Error()
+	return !strings.Contains(text, "SQLSTATE 28") && !strings.Contains(text, "SQLSTATE 3D")
 }

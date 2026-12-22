@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,7 +26,8 @@ import (
 const ContainerCheck = "container"
 
 const (
-	dockerSync = 15 * time.Second // how often containers are listed
+	dockerSync  = 15 * time.Second // how often containers are listed
+	dockerTrack = time.Minute      // how often their versions are compared
 	// dockerGone is how long a watched container may be missing before its
 	// service is removed. An update takes it away for a moment.
 	dockerGone    = 10 * time.Minute
@@ -33,6 +35,7 @@ const (
 	labelPrefix   = "uptimehub."
 	composeName   = "com.docker.compose.service"
 	composeGroup  = "com.docker.compose.project"
+	composeOneoff = "com.docker.compose.oneoff"
 	dockerTimeout = 10 * time.Second
 )
 
@@ -49,6 +52,9 @@ type Docker struct {
 
 	missing map[string]time.Time // since when a watched container is gone
 	failing bool                 // the last sync failed, so don't repeat the log line
+
+	tracking sync.Mutex // one comparison of versions at a time
+	tracked  time.Time  // when versions were last compared
 }
 
 // NewDocker creates a Docker for a server at host, in the form of DOCKER_HOST
@@ -154,6 +160,14 @@ func (d *Docker) discover(ctx context.Context, agentID uuid.UUID, now time.Time)
 		byKey[svc.DiscoveryKey] = svc
 	}
 
+	if now.Sub(d.tracked) >= dockerTrack {
+		d.tracked = now
+		if err := d.track(ctx, containers, now); err != nil && ctx.Err() == nil {
+			// Not worth stopping for: the services are checked all the same
+			log.Printf("⚠️  Looking at the versions of containers failed: %v", err)
+		}
+	}
+
 	present := map[string]bool{}
 	for _, c := range containers {
 		if !labelTrue(c.Labels[labelPrefix+"enable"]) {
@@ -203,7 +217,89 @@ func (d *Docker) discover(ctx context.Context, agentID uuid.UUID, now time.Time)
 	if len(remove) == 0 {
 		return nil
 	}
-	return d.db.Transaction(func(tx *gorm.DB) error { return removeServices(tx, remove) })
+	return d.db.Transaction(func(tx *gorm.DB) error { return RemoveServices(tx, remove) })
+}
+
+// LookForChanges notices new versions and restarts right away instead of
+// within dockerTrack. It is for the moment before an alert goes out.
+func (d *Docker) LookForChanges(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, dockerTimeout)
+	defer cancel()
+	containers, err := d.client.Containers(ctx)
+	if err != nil {
+		return err
+	}
+	return d.track(ctx, containers, time.Now())
+}
+
+// track notices new versions and restarts of the containers behind services
+func (d *Docker) track(ctx context.Context, containers []docker.Container, now time.Time) error {
+	d.tracking.Lock()
+	defer d.tracking.Unlock()
+
+	var svcs []models.Service
+	if err := d.db.Where("agent_id IN (?)", d.db.Model(&models.Agent{}).Select("id").Where("built_in")).Find(&svcs).Error; err != nil {
+		return err
+	}
+	// Containers on one network reach each other by the name of their service
+	// in the Compose file too, and several containers can share that
+	byName, byService := map[string][]docker.Container{}, map[string][]docker.Container{}
+	for _, c := range containers {
+		if strings.EqualFold(c.Labels[composeOneoff], "true") {
+			continue // from docker compose run
+		}
+		name, service := strings.ToLower(c.Name), strings.ToLower(c.Labels[composeName])
+		byName[name] = append(byName[name], c)
+		if service != "" {
+			byService[service] = append(byService[service], c)
+		}
+	}
+	for _, svc := range svcs {
+		host := hostOf(svc)
+		if name, ok := strings.CutPrefix(svc.DiscoveryKey, dockerKeys); ok {
+			host = strings.ToLower(name) // its address may be a public one
+		}
+		behind := byName[host]
+		if len(behind) == 0 {
+			behind = byService[host]
+		}
+		release, err := d.release(ctx, behind)
+		if err != nil {
+			return err
+		}
+		if err := TrackRelease(d.db, svc, release, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// release describes what these containers run. It has no version when there
+// are none.
+func (d *Docker) release(ctx context.Context, containers []docker.Container) (Release, error) {
+	var images, contents, starts []string
+	var release Release
+	for _, c := range containers {
+		state, err := d.client.State(ctx, c.Name)
+		if errors.Is(err, docker.ErrNotFound) {
+			return Release{}, nil // removed a moment ago; the next look is better
+		}
+		if err != nil {
+			return Release{}, err
+		}
+		images = append(images, c.Image)
+		contents = append(contents, c.ImageID)
+		starts = append(starts, c.ID+" "+state.StartedAt.UTC().Format(time.RFC3339))
+		if state.StartedAt.After(release.At) {
+			release.At = state.StartedAt
+		}
+	}
+	join := func(list []string) string {
+		slices.Sort(list)
+		return strings.Join(slices.Compact(list), ", ")
+	}
+	release.Version, release.Content, release.Started = join(images), join(contents), join(starts)
+	return release, nil
 }
 
 // containerService returns the service a labelled container asks for

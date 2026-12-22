@@ -54,8 +54,8 @@ func TestHumanDuration(t *testing.T) {
 		3*time.Hour + 5*time.Minute:     "3h5m",
 		59*time.Minute + 50*time.Second: "1h",
 	} {
-		if got := humanDuration(d); got != want {
-			t.Errorf("humanDuration(%s) = %q, want %q", d, got, want)
+		if got := HumanDuration(d); got != want {
+			t.Errorf("HumanDuration(%s) = %q, want %q", d, got, want)
 		}
 	}
 }

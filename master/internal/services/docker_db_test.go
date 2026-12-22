@@ -20,6 +20,16 @@ import (
 type fakeDocker struct {
 	mu         sync.Mutex
 	containers []docker.Container
+	started    map[string]time.Time // by name
+}
+
+func (f *fakeDocker) start(name string, at time.Time) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.started == nil {
+		f.started = map[string]time.Time{}
+	}
+	f.started[name] = at
 }
 
 func (f *fakeDocker) set(containers ...docker.Container) {
@@ -34,14 +44,14 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/containers/json" {
 		rows := []map[string]interface{}{}
 		for _, c := range f.containers {
-			rows = append(rows, map[string]interface{}{"Id": c.ID, "Names": []string{"/" + c.Name}, "Image": c.Image, "State": c.State, "Status": c.Status, "Labels": c.Labels})
+			rows = append(rows, map[string]interface{}{"Id": c.ID, "Names": []string{"/" + c.Name}, "Image": c.Image, "ImageID": c.ImageID, "State": c.State, "Status": c.Status, "Labels": c.Labels})
 		}
 		json.NewEncoder(w).Encode(rows)
 		return
 	}
 	for _, c := range f.containers {
 		if r.URL.Path == "/containers/"+c.Name+"/json" {
-			json.NewEncoder(w).Encode(map[string]interface{}{"State": map[string]interface{}{"Status": c.State, "Running": c.State == "running", "ExitCode": 1}})
+			json.NewEncoder(w).Encode(map[string]interface{}{"State": map[string]interface{}{"Status": c.State, "Running": c.State == "running", "ExitCode": 1, "StartedAt": f.started[c.Name]}})
 			return
 		}
 	}
@@ -153,6 +163,92 @@ func TestContainersBecomeServices(t *testing.T) {
 	}
 	if n := count(t, db, &models.Service{}, "source = 'manual'"); n != 1 {
 		t.Error("the manual service is gone")
+	}
+}
+
+func TestContainerVersions(t *testing.T) {
+	db := dbtest.New(t, "uptimehub_services_docker_versions")
+	fake, host := newFakeDocker(t)
+	d, err := NewDocker(db, host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent, err := NewBuiltinChecks(db, nil, nil, d).ensureAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	add := func(name, kind, url string) models.Service {
+		svc := models.Service{Name: name, Type: kind, URL: url, AgentID: &agent.ID}
+		if err := db.Create(&svc).Error; err != nil {
+			t.Fatal(err)
+		}
+		return svc
+	}
+	shop := add("Shop", "http", "http://web:8080/health") // the Compose name of two containers
+	wiki := add("Wiki", ContainerCheck, "wiki")
+	add("Elsewhere", "http", "https://example.com")
+
+	container := func(name, service, image, id string) docker.Container {
+		c := running(name, map[string]string{composeName: service})
+		c.Image, c.ImageID, c.ID = image, id, name+id
+		return c
+	}
+	oneoff := container("shop-web-run-1", "web", "shop:9", "z")
+	oneoff.Labels[composeOneoff] = "True"
+	now := time.Now().UTC().Truncate(time.Second)
+	look := func() string {
+		t.Helper()
+		if err := d.LookForChanges(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		var changes []models.Change
+		db.Order("created_at").Find(&changes)
+		var out []string
+		for _, c := range changes {
+			name := map[bool]string{true: "shop", false: "wiki"}[c.ServiceID == shop.ID]
+			out = append(out, name+": "+c.Text())
+		}
+		return strings.Join(out, " / ")
+	}
+
+	for _, name := range []string{"shop-web-1", "shop-web-2", "wiki"} {
+		fake.start(name, now.Add(-time.Hour))
+	}
+	fake.set(container("shop-web-1", "web", "shop:1.4", "a"), container("shop-web-2", "web", "shop:1.4", "a"), container("wiki", "", "wiki:latest", "w"), oneoff)
+	for range 2 {
+		if got := look(); got != "" {
+			t.Fatalf("changes without a change: %s", got)
+		}
+	}
+	db.First(&shop, "id = ?", shop.ID)
+	if shop.Version != "shop:1.4" {
+		t.Errorf("version = %q", shop.Version)
+	}
+
+	// The new version stops right away: that is when it matters most
+	broken := container("shop-web-1", "web", "shop:1.5", "b")
+	broken.State = "restarting"
+	fake.start("shop-web-1", now.Add(-time.Minute))
+	fake.start("wiki", now.Add(-2*time.Minute))
+	fake.set(broken, container("shop-web-2", "web", "shop:1.5", "b"), container("wiki", "", "wiki:latest", "w"), oneoff)
+	got := look()
+	for _, want := range []string{"shop: New version: shop:1.4 → shop:1.5", "wiki: Restarted"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("changes = %q, want %q", got, want)
+		}
+	}
+	var change models.Change
+	db.First(&change, "service_id = ?", wiki.ID)
+	if !change.HappenedAt.Equal(now.Add(-2 * time.Minute)) {
+		t.Errorf("restarted at %v, want %v", change.HappenedAt, now.Add(-2*time.Minute))
+	}
+
+	// Another build with the same name, and a moment without any container
+	fake.set()
+	look()
+	fake.set(container("shop-web-1", "web", "shop:1.5", "b"), container("shop-web-2", "web", "shop:1.5", "b"), container("wiki", "", "wiki:latest", "w2"))
+	if got := look(); !strings.HasSuffix(got, "wiki: New build of wiki:latest") || strings.Count(got, "/") != 2 {
+		t.Errorf("changes = %q, want one more: a new build", got)
 	}
 }
 

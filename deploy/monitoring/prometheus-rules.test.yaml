@@ -65,6 +65,23 @@ tests:
               summary: "Nobody checks Forgotten"
               description: "Forgotten has had no check result for 15 minutes. Check that it has an agent in the UptimeHub admin."
 
+  - name: A certificate that wasn't renewed
+    interval: 1m
+    input_series:
+      # Ten days left, sixty days left
+      - series: 'uptimehub_service_certificate_expiry_timestamp_seconds{service_id="1",service_name="Shop",agent="eu"}'
+        values: '864000x130'
+      - series: 'uptimehub_service_certificate_expiry_timestamp_seconds{service_id="2",service_name="Blog",agent="eu"}'
+        values: '5184000x130'
+    alert_rule_test:
+      - eval_time: 2h
+        alertname: UptimeHubCertificateExpiring
+        exp_alerts:
+          - exp_labels: { severity: warning, service_id: "1", service_name: Shop, agent: eu }
+            exp_annotations:
+              summary: "The TLS certificate of Shop runs out in 9d 22h 0m 0s"
+              description: "Certificates usually renew themselves well before this. Check what renews this one."
+
   - name: UptimeHub itself is gone
     interval: 1m
     input_series: []

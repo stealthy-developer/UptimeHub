@@ -17,29 +17,55 @@ type Service struct {
 	db *gorm.DB
 	// publicURL is where people open UptimeHub; empty sends no links
 	publicURL string
+	// retries are the pauses before an alert that failed is sent again
+	retries []time.Duration
 }
 
 // NewService creates a new notification service
 func NewService(db *gorm.DB) *Service {
-	return &Service{db: db}
+	return &Service{db: db, retries: []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute}}
 }
 
 // SetPublicURL makes alerts link to the service's page in the admin UI at
 // url. Call it before the first alert is sent.
 func (s *Service) SetPublicURL(url string) { s.publicURL = url }
 
-// Notify sends alerts for a given incident to all enabled channels and
-// records each attempt in the alert log
-func (s *Service) Notify(incident *models.Incident) {
+// Notify sends an alert to all enabled channels and records in the alert log
+// how that went. about are the incidents the alert tells people about: often
+// only the alert itself, or several that are one outage. Webhooks get each of
+// those in a message of its own, because programs read them. A nil alert is
+// news for programs only.
+func (s *Service) Notify(alert *models.Incident, about []*models.Incident) {
 	channels := s.enabledChannels()
 	if len(channels) == 0 {
 		return
 	}
 
-	log.Printf("📢 Sending alerts for incident %s (%s) to %d channels", incident.Title, incident.Status, len(channels))
+	if alert != nil {
+		log.Printf("📢 Sending alerts for %q (%s) to %d channels", alert.Title, alert.Status, len(channels))
+	}
 
 	for _, channel := range channels {
-		go s.sendToChannel(channel, incident)
+		if channel.Type != "webhook" {
+			if alert == nil {
+				continue
+			}
+			go s.sendToChannel(channel, alert, about)
+			continue
+		}
+		go func(channel models.NotificationChannel) {
+			for _, incident := range about {
+				s.sendToChannel(channel, incident, []*models.Incident{incident})
+			}
+		}(channel)
+	}
+}
+
+// NotifyOnce sends an alert that no incident is stored for, such as a warning
+// about a certificate, to all enabled channels
+func (s *Service) NotifyOnce(alert *models.Incident) {
+	for _, channel := range s.enabledChannels() {
+		go s.sendToChannel(channel, alert, nil)
 	}
 }
 
@@ -48,19 +74,7 @@ func (s *Service) Notify(incident *models.Incident) {
 // of services that agent checks. These alerts are not stored as incidents, so
 // they never appear on the public status page.
 func (s *Service) NotifyAgentStatus(agentName string, online bool, services int64, silence time.Duration) {
-	channels := s.enabledChannels()
-	if len(channels) == 0 {
-		return
-	}
-
-	alert := agentStatusAlert(agentName, online, services, silence, time.Now())
-	for _, channel := range channels {
-		go func(ch models.NotificationChannel) {
-			if err := s.deliver(ch, alert); err != nil {
-				log.Printf("❌ Failed to send agent alert to channel %s: %v", ch.Name, err)
-			}
-		}(channel)
-	}
+	s.NotifyOnce(agentStatusAlert(agentName, online, services, silence, time.Now()))
 }
 
 // agentStatusAlert builds the alert sent when an agent goes offline or
@@ -96,9 +110,18 @@ func (s *Service) enabledChannels() []models.NotificationChannel {
 	return channels
 }
 
-// sendToChannel delivers an incident alert and records the attempt
-func (s *Service) sendToChannel(channel models.NotificationChannel, incident *models.Incident) {
-	err := s.deliver(channel, incident)
+// sendToChannel delivers an alert, again after a pause when that fails, and
+// records the result for the incidents it is about
+func (s *Service) sendToChannel(channel models.NotificationChannel, alert *models.Incident, about []*models.Incident) {
+	err := s.deliver(channel, alert)
+	for _, pause := range s.retries {
+		if err == nil {
+			break
+		}
+		log.Printf("⚠️  Alert to channel %s failed, trying again in %s: %v", channel.Name, pause, err)
+		time.Sleep(pause)
+		err = s.deliver(channel, alert)
+	}
 
 	status := "sent"
 	errorMsg := ""
@@ -110,15 +133,17 @@ func (s *Service) sendToChannel(channel models.NotificationChannel, incident *mo
 		log.Printf("✅ Alert sent to %s", channel.Name)
 	}
 
-	alertLog := models.AlertLog{
-		ChannelID:  channel.ID,
-		IncidentID: incident.ID,
-		Status:     status,
-		Error:      errorMsg,
-		CreatedAt:  time.Now(),
-	}
-	if err := s.db.Create(&alertLog).Error; err != nil {
-		log.Printf("Failed to record alert log: %v", err)
+	for _, incident := range about {
+		alertLog := models.AlertLog{
+			ChannelID:  channel.ID,
+			IncidentID: incident.ID,
+			Status:     status,
+			Error:      errorMsg,
+			CreatedAt:  time.Now(),
+		}
+		if err := s.db.Create(&alertLog).Error; err != nil {
+			log.Printf("Failed to record alert log: %v", err)
+		}
 	}
 }
 

@@ -3,24 +3,28 @@ package services
 import (
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
-	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 )
 
 // MonitorService handles business logic for check results and service status
 type MonitorService struct {
-	db       *gorm.DB
-	notifier *notifier.Service
+	db     *gorm.DB
+	alerts *OutageAlerts
+	// opening keeps two services that fail at the same moment from starting
+	// an outage each
+	opening sync.Mutex
 }
 
-// NewMonitorService creates a new MonitorService
-func NewMonitorService(db *gorm.DB, notifier *notifier.Service) *MonitorService {
-	return &MonitorService{db: db, notifier: notifier}
+// NewMonitorService creates a new MonitorService. alerts tells people about
+// the incidents it opens and resolves.
+func NewMonitorService(db *gorm.DB, alerts *OutageAlerts) *MonitorService {
+	return &MonitorService{db: db, alerts: alerts}
 }
 
 // ProcessCheckResults stores a batch of check results from an agent and
@@ -62,6 +66,7 @@ func (s *MonitorService) ProcessCheckResults(agentID uuid.UUID, results []models
 	// double-create incidents
 	serviceIDs := uniqueServiceIDs(valid)
 	go func() {
+		s.trackCertificates(valid)
 		for _, id := range serviceIDs {
 			s.updateServiceStatus(id)
 		}
@@ -176,6 +181,9 @@ func computeStatus(recentChecks []models.CheckResult, threshold int) string {
 
 // createAutoIncident automatically creates an incident when a service goes down
 func (s *MonitorService) createAutoIncident(service *models.Service) {
+	s.opening.Lock()
+	defer s.opening.Unlock()
+
 	var open int64
 	s.db.Model(&models.Incident{}).
 		Where("service_id = ? AND is_manual = false AND resolved_at IS NULL", service.ID).
@@ -184,14 +192,17 @@ func (s *MonitorService) createAutoIncident(service *models.Service) {
 		return
 	}
 
+	now := time.Now()
+	outage := s.alerts.outageFor(service, now)
 	incident := models.Incident{
 		ServiceID:   &service.ID,
+		OutageID:    &outage,
 		Title:       fmt.Sprintf("%s is experiencing issues", service.Name),
 		Description: AutoIncidentDescription(service.Name),
 		Status:      "investigating",
 		Severity:    "major",
 		Cause:       s.lastFailureReason(service.ID),
-		StartedAt:   time.Now(),
+		StartedAt:   now,
 		IsManual:    false,
 	}
 
@@ -199,9 +210,6 @@ func (s *MonitorService) createAutoIncident(service *models.Service) {
 		log.Printf("Error creating auto-incident for service %s: %v", service.ID, err)
 		return
 	}
-
-	// Load service details for notification context
-	incident.Service = service
 
 	// Create initial update
 	update := models.IncidentUpdate{
@@ -213,8 +221,7 @@ func (s *MonitorService) createAutoIncident(service *models.Service) {
 
 	log.Printf("🔴 Auto-incident created for service %s: %s (%s)", service.Name, incident.ID, incident.Cause)
 
-	// Trigger Alert
-	go s.notifier.Notify(&incident)
+	s.alerts.Wake()
 }
 
 // AutoIncidentDescription is the description used for automatically created
@@ -232,15 +239,12 @@ func (s *MonitorService) resolveAutoIncidents(service *models.Service) {
 	s.db.Where("service_id = ? AND is_manual = false AND resolved_at IS NULL", service.ID).Find(&incidents)
 
 	for _, incident := range incidents {
-		s.db.Model(&incident).Updates(map[string]interface{}{
-			"status":      "resolved",
-			"resolved_at": now,
-		})
-
-		// Load service details for notification context
-		incident.Service = service
-		incident.Status = "resolved"
-		incident.ResolvedAt = &now
+		changes := map[string]interface{}{"status": "resolved", "resolved_at": now}
+		if incident.OutageID == nil {
+			// From a version before 0.5, which has sent its alert
+			changes["outage_id"], changes["alerted_at"] = incident.ID, incident.StartedAt
+		}
+		s.db.Model(&incident).Updates(changes)
 
 		update := models.IncidentUpdate{
 			IncidentID: incident.ID,
@@ -250,8 +254,22 @@ func (s *MonitorService) resolveAutoIncidents(service *models.Service) {
 		s.db.Create(&update)
 
 		log.Printf("🟢 Auto-incident resolved for service %s: %s", service.Name, incident.ID)
-
-		// Trigger Alert
-		go s.notifier.Notify(&incident)
 	}
+	if len(incidents) > 0 {
+		s.alerts.Wake()
+	}
+}
+
+// recheckPause is how soon a failing service is checked again, see
+// scheduler.Options
+const recheckPause = 10 * time.Second
+
+// NoticedAfter returns how long it takes until an outage of a service opens
+// an incident, at best and at worst. A check that has to time out first adds
+// that to every step.
+func NoticedAfter(service models.Service) (from, to time.Duration) {
+	interval := time.Duration(service.CheckInterval) * time.Second
+	recheck := min(recheckPause, interval)
+	from = time.Duration(max(service.FailureThreshold, 1)-1) * recheck
+	return from, from + interval
 }
