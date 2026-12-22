@@ -16,6 +16,8 @@ else
   containers="uptimehub"
   file=deploy/docker/compose.containers.yaml
   max_memory_mb=30
+  # Copying the status page every minute is part of what is measured
+  export STATUS_COPY_TO=/data
 fi
 main="${containers%% *}"
 max_image_mb=60   # the master's image, unpacked
@@ -51,6 +53,12 @@ up=$(curl -fsS "$base/api/status" | jq '[.[] | select(.status == "up")] | length
 [ "$up" = "$services" ] || { echo "::error::only $up of $services services are up"; compose logs --tail 40 "$main"; exit 1; }
 # As with visitors around
 for path in / /admin/login /api/status; do curl -fsS -o /dev/null -w "$path answered in %{time_total}s\n" "$base$path"; done
+
+if [ "$data" = sqlite ]; then
+  copy=$(api "$base/api/admin/status-copy" | jq -c '{bytes, problem}')
+  echo "copy of the status page: $copy"
+  jq -e '.bytes > 0 and .problem == ""' <<< "$copy" > /dev/null || { echo "::error::the status page is not copied"; exit 1; }
+fi
 
 stat_dir() { echo "/sys/fs/cgroup/system.slice/docker-$(compose ps -q --no-trunc "$1").scope"; }
 cpu() { awk '/^usage_usec/ {print $2}' "$(stat_dir "$1")/cpu.stat"; }

@@ -16,7 +16,7 @@ main p{color:#94a3b8;white-space:pre-line;overflow-wrap:anywhere}
 main .about{color:#cbd5e1;text-align:center}
 .card{background:#172033;border:1px solid #29364b;border-radius:16px;padding:20px}
 .card+.card{margin-top:12px}
-.card p,.card ul{margin-top:4px;font-size:14px}
+.card p{margin-top:4px;font-size:14px}
 main .small{font-size:12px;color:#94a3b8;font-variant-numeric:tabular-nums}
 .top{text-align:center;padding:32px}
 .top h2{font-size:24px}
@@ -33,7 +33,7 @@ main .top p{font-size:14px}
 .edge-degraded{border-left:4px solid #f59e0b}
 .edge-planned{border-left:4px solid #3b82f6}
 .row{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
-article ul{list-style:none;padding:12px 0 0;border-top:1px solid #29364b;color:#cbd5e1}
+article ul{list-style:none;margin-top:12px;padding:12px 0 0;font-size:14px;border-top:1px solid #29364b;color:#cbd5e1}
 article li+li{margin-top:8px}
 .list{list-style:none;padding:0}
 .list li{display:flex;align-items:center;gap:16px;padding:20px}

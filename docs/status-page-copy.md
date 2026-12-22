@@ -5,7 +5,7 @@ people want to read it. UptimeHub can keep a copy somewhere else: in the cloud
 storage of any provider, or in a folder. It is one small page, renewed every
 minute, and it stays readable when your server isn't.
 
-![A copy of the status page 25 minutes after the server went down. It says that it is out of date, and since when](images/status-copy-old.png)
+![A copy of the status page 20 minutes after the server went down. It says that it is out of date, and since when](images/status-copy-old.png)
 
 The copy knows its own age. When it hasn't been renewed for 5 minutes, it says
 that it is out of date and since when, and "Current status unknown" takes the
@@ -106,6 +106,8 @@ docker run ... -v /mnt/share/status:/copy -e STATUS_COPY_TO=/copy ...
 ```
 
 ## What is in it
+
+![The whole copy, while the server is up](images/status-copy.png)
 
 What the public status page shows, and nothing else: the public services with their
 90 days, open incidents, the last 10 resolved ones, planned maintenance, and your

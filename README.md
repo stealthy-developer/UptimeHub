@@ -92,7 +92,7 @@ Give the status page your own name, logo and color:
 And keep a copy of it somewhere else, which people can still read when your server
 is down ([how](docs/status-page-copy.md)):
 
-<img src="docs/images/status-copy-old.png" alt="The copy 25 minutes after the server went down. It says that it is out of date, and since when" width="800">
+<img src="docs/images/status-copy-old.png" alt="The copy 20 minutes after the server went down. It says that it is out of date, and since when" width="800">
 
 ## Quick start
 

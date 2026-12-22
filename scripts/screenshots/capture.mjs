@@ -202,7 +202,10 @@ async function main() {
 // old, so this also checks that it does, and only then.
 async function captureCopy() {
     await page.goto(`${BASE_URL}/admin/settings/status-page`);
+    const copied = page.waitForResponse((r) => r.url().endsWith('/api/admin/status-copy') && r.request().method() === 'POST');
     await page.getByRole('button', { name: 'Copy now' }).click();
+    const state = await (await copied).json();
+    if (state.problem || state.address_problem) throw new Error(`Copying failed: ${JSON.stringify(state)}`);
     await page.getByText('Copied less than a minute ago').waitFor({ timeout: 30_000 });
 
     const open = async (options = {}) => {
@@ -222,12 +225,13 @@ async function captureCopy() {
     // A new copy, in the reader's own time zone
     let { context, copy } = await open();
     await copy.goto(COPY_URL);
+    await copy.getByRole('heading', { name: 'Northsea Shop' }).waitFor();
     await copy.getByText('less than 2 minutes ago').waitFor();
     if (await copy.getByText('If that is more than').isVisible()) throw new Error('The copy leaves it to people to judge its age');
     await copy.getByText('Partial Service Degradation').waitFor();
     if (await copy.locator('time', { hasText: 'UTC' }).count()) throw new Error('The copy shows UTC');
     await isOld(copy, false, 'when it is new');
-    await shot(copy, 'status-copy.png');
+    await shot(copy, 'status-copy.png', { fullPage: true, scale: 'css' });
 
     // The storage service can't be reached any more: the page grows old
     await copy.clock.install();
@@ -250,17 +254,17 @@ async function captureCopy() {
     await isOld(copy, false, 'on a device whose clock is ahead');
     await context.close();
 
-    // The server went down 25 minutes ago
+    // The server went down 20 minutes ago
     const outage = async (route) => {
         const response = await route.fetch();
-        const then = new Date(Date.now() - 25 * 60_000).toISOString().slice(0, 19) + 'Z';
+        const then = new Date(Date.now() - 20 * 60_000).toISOString().slice(0, 19) + 'Z';
         const made = /data-copied="([^"]+)"/.exec(await response.text())[1];
         await route.fulfill({ response, body: (await response.text()).replaceAll(made, then) });
     };
     ({ context, copy } = await open());
     await copy.route(COPY_URL, outage);
     await copy.goto(COPY_URL);
-    await isOld(copy, true, 'after 25 minutes');
+    await isOld(copy, true, 'after 20 minutes');
     await copy.getByText('Current status unknown').waitFor();
     if (await copy.getByText('Partial Service Degradation').isVisible()) throw new Error('An old copy still says how things are');
     await shot(copy, 'status-copy-old.png');
@@ -275,7 +279,7 @@ async function captureCopy() {
     await copy.goto(COPY_URL);
     const extra = await copy.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (extra > 0) throw new Error(`The copy is ${extra}px wider than a phone`);
-    await shot(copy, 'status-copy-phone.png');
+    await shot(copy, 'status-copy-phone.png', { fullPage: true, scale: 'css' });
     await context.close();
 }
 
