@@ -110,6 +110,8 @@ Open http://localhost:8080/admin/login, sign in as `admin@uptimehub.local` with
 the password from the last command, and add an address under **Services**. It is
 checked within seconds.
 
+<img src="docs/images/admin-add-service.png" alt="Form to add a service: type, name, address, and who checks it" width="800">
+
 ### Run it in your cluster
 
 1. Install UptimeHub and PostgreSQL with Helm:

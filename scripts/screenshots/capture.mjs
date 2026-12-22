@@ -82,6 +82,20 @@ async function main() {
         await shot(page, p.file);
     }
 
+    // Adding a service: the server itself checks it unless you pick an agent
+    await page.goto(`${BASE_URL}/admin/services`);
+    await settle(page, 'Grafana');
+    await page.getByRole('button', { name: 'Add Service' }).click();
+    const checkedBy = page.locator('select[name="agent_id"]');
+    await checkedBy.locator('option', { hasText: 'This server (built-in)' }).waitFor({ state: 'attached', timeout: 30_000 });
+    const chosen = await checkedBy.evaluate((select) => select.selectedOptions[0]?.textContent);
+    if (chosen !== 'This server (built-in)') throw new Error(`New services are checked by "${chosen}"`);
+    await page.locator('input[name="name"]').fill('Company website');
+    await page.locator('input[name="url"]').fill('https://www.example.com');
+    await page.locator('input[name="group_name"]').fill('Websites');
+    await settle(page, 'New Service');
+    await shot(page, 'admin-add-service.png');
+
     // One service, reached from the list like a user would
     await page.goto(`${BASE_URL}/admin/services`);
     await page.getByRole('link', { name: 'Product Search' }).click();
