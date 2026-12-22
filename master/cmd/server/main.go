@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -27,6 +28,14 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 {
+		if err := runCommand(os.Args[1], os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	// Load configuration
 	cfg := config.Load()
 	logging.Setup(cfg.LogFormat, cfg.LogLevel)
@@ -43,6 +52,13 @@ func main() {
 	db, err := database.Connect(cfg)
 	if err != nil {
 		log.Fatalf("❌ Database connection failed: %v", err)
+	}
+
+	if cfg.JWTSecret == "" {
+		// Only with a database file: kept there, so sessions outlive a restart
+		if cfg.JWTSecret, err = database.StoredSecret(db, "jwt_secret"); err != nil {
+			log.Fatalf("❌ Reading the session secret failed: %v", err)
+		}
 	}
 
 	// Seed default admin user

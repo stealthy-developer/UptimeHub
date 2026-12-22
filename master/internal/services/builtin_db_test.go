@@ -1,5 +1,3 @@
-//go:build integration
-
 package services
 
 import (
@@ -12,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/stealthy-developer/UptimeHub/master/internal/database/dbtest"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 )
@@ -28,7 +27,7 @@ func eventually(t *testing.T, what string, cond func() bool) {
 }
 
 func TestBuiltinChecks(t *testing.T) {
-	db := testDB(t, "uptimehub_services_builtin")
+	db := dbtest.New(t, "uptimehub_services_builtin")
 	n := notifier.NewService(db)
 	b := NewBuiltinChecks(db, NewMonitorService(db, n), NewAgentHealthService(db, n, 3*time.Minute))
 	b.sync = 100 * time.Millisecond

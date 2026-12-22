@@ -1,9 +1,7 @@
-//go:build integration
-
-// Run with a disposable PostgreSQL:
+// Tests of the PostgreSQL migrations. They need a disposable server:
 //
 //	DATABASE_URL='host=localhost user=postgres password=postgres dbname=postgres sslmode=disable' \
-//	  go test -tags=integration ./internal/database/
+//	  go test ./internal/database/
 package database
 
 import (

@@ -1,9 +1,4 @@
-//go:build integration
-
-// End-to-end tests of the HTTP API against a real PostgreSQL. Run with:
-//
-//	DATABASE_URL='host=localhost user=postgres password=postgres sslmode=disable' \
-//	  go test -tags=integration ./internal/handlers/
+// End-to-end tests of the HTTP API against a real database, see package dbtest
 package handlers_test
 
 import (
@@ -11,18 +6,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/bcrypt"
-	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"gorm.io/gorm/logger"
 
-	"github.com/stealthy-developer/UptimeHub/master/internal/database"
+	"github.com/stealthy-developer/UptimeHub/master/internal/database/dbtest"
 	"github.com/stealthy-developer/UptimeHub/master/internal/handlers"
 	"github.com/stealthy-developer/UptimeHub/master/internal/metrics"
 	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
@@ -41,32 +33,7 @@ type api struct {
 
 func newAPI(t *testing.T, dbName string) *api {
 	t.Helper()
-	dsn := os.Getenv("DATABASE_URL")
-	if dsn == "" {
-		t.Skip("DATABASE_URL not set")
-	}
-	quiet := &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)}
-	admin, err := gorm.Open(postgres.Open(dsn), quiet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin.Exec("DROP DATABASE IF EXISTS " + dbName)
-	if err := admin.Exec("CREATE DATABASE " + dbName).Error; err != nil {
-		t.Fatal(err)
-	}
-	db, err := gorm.Open(postgres.Open(dsn+" dbname="+dbName), quiet)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if sqlDB, err := db.DB(); err == nil {
-			sqlDB.Close()
-		}
-		admin.Exec("DROP DATABASE IF EXISTS " + dbName)
-	})
-	if err := database.Migrate(db); err != nil {
-		t.Fatal(err)
-	}
+	db := dbtest.New(t, dbName)
 
 	gin.SetMode(gin.TestMode)
 	n := notifier.NewService(db)

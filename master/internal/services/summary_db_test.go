@@ -1,5 +1,3 @@
-//go:build integration
-
 package services
 
 import (
@@ -10,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/stealthy-developer/UptimeHub/master/internal/database/dbtest"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
@@ -24,8 +23,8 @@ func recorded(t *testing.T, db *gorm.DB, id uuid.UUID) totals {
 	t.Helper()
 	var out totals
 	if err := db.Raw(`
-		SELECT SUM(checks) AS checks, SUM(failures) AS failures, SUM(total_ms)::bigint AS total_ms, MAX(max_ms) AS max_ms FROM (
-			SELECT 1 AS checks, (NOT is_up)::int AS failures, CASE WHEN is_up THEN response_time ELSE 0 END AS total_ms,
+		SELECT SUM(checks) AS checks, SUM(failures) AS failures, CAST(SUM(total_ms) AS bigint) AS total_ms, MAX(max_ms) AS max_ms FROM (
+			SELECT 1 AS checks, CASE WHEN is_up THEN 0 ELSE 1 END AS failures, CASE WHEN is_up THEN response_time ELSE 0 END AS total_ms,
 			       CASE WHEN is_up THEN response_time END AS max_ms
 			FROM check_results WHERE service_id = @id
 			UNION ALL
@@ -47,7 +46,7 @@ func count(t *testing.T, db *gorm.DB, model interface{}, where string, args ...i
 
 // An install upgraded from an earlier version has 90 days of single results
 func TestOldChecksAreSummedUpWithoutLosingAny(t *testing.T) {
-	db := testDB(t, "uptimehub_services_summary")
+	db := dbtest.New(t, "uptimehub_services_summary")
 	now := time.Now().UTC()
 	today := startOfDay(now)
 	oldDay := today.AddDate(0, 0, -20)
@@ -130,7 +129,7 @@ func TestOldChecksAreSummedUpWithoutLosingAny(t *testing.T) {
 }
 
 func TestSummingUpCanBeTurnedOff(t *testing.T) {
-	db := testDB(t, "uptimehub_services_summary_off")
+	db := dbtest.New(t, "uptimehub_services_summary_off")
 	now := time.Now().UTC()
 	svc := models.Service{Name: "svc", Type: "http", URL: "http://x", CheckInterval: 300}
 	if err := db.Create(&svc).Error; err != nil {
@@ -147,7 +146,7 @@ func TestSummingUpCanBeTurnedOff(t *testing.T) {
 }
 
 func TestOldSummariesArePruned(t *testing.T) {
-	db := testDB(t, "uptimehub_services_summary_prune")
+	db := dbtest.New(t, "uptimehub_services_summary_prune")
 	now := time.Now().UTC()
 	for _, days := range []int{91, 89} {
 		if err := db.Create(&models.CheckSummary{ServiceID: uuid.New(), PeriodStart: now.AddDate(0, 0, -days), Checks: 1}).Error; err != nil {

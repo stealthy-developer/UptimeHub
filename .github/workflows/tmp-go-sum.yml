@@ -1,0 +1,31 @@
+# Temporary, only on this branch: writes go.mod and go.sum for the new SQLite
+# modules. Removed before merging.
+name: Temporary go.sum
+on:
+  push:
+    branches: [feat/v0.4.0]
+permissions:
+  contents: write
+jobs:
+  tidy:
+    if: contains(github.event.head_commit.message, '[go get]')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache: false
+      - working-directory: master
+        run: |
+          go get gorm.io/driver/sqlite@latest modernc.org/sqlite@latest
+          go mod tidy
+          git diff go.mod
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add master/go.mod master/go.sum
+          git commit -m "chore: add the SQLite modules"
+          git push origin HEAD:refs/heads/feat/v0.4.0
+      - working-directory: master
+        run: CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test ./...

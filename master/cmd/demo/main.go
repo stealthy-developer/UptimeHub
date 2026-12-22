@@ -8,7 +8,7 @@
 //	go run ./cmd/demo -reset    # delete existing data first, then seed
 //	go run ./cmd/demo -live     # seed, then keep writing fresh check results
 //
-// It reads the same DB_* environment variables as the master and refuses to
+// It reads the same database settings as the master and refuses to
 // run unless APP_ENV is "development". Every name, URL and address it writes
 // is made up.
 package main
@@ -98,8 +98,15 @@ func main() {
 // resetData deletes every row the demo writes (and anything else in those
 // tables), keeping the schema
 func resetData(db *gorm.DB) error {
-	return db.Exec(`TRUNCATE alert_logs, notification_channels, incident_updates, incidents,
-		maintenance_windows, uptime_aggregations, check_summaries, check_results, services, agents, agent_groups`).Error
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, table := range []string{"alert_logs", "notification_channels", "incident_updates", "incidents",
+			"maintenance_windows", "uptime_aggregations", "check_summaries", "check_results", "services", "agents", "agent_groups"} {
+			if err := tx.Exec("DELETE FROM " + table).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // demoService describes one sample service and how it behaves
@@ -355,12 +362,22 @@ func (d *demo) seedHistory() error {
 
 	// Today's daily row, matching the check results just written, so the
 	// status page is complete before the aggregator's first run
-	return d.db.Exec(`
-		INSERT INTO uptime_aggregations (id, service_id, period_start, period_end, period_type, total_checks, successful, uptime_pct, avg_response_ms)
-		SELECT gen_random_uuid(), service_id, ?::timestamptz, ?::timestamptz, 'daily', COUNT(*), COUNT(*) FILTER (WHERE is_up),
-		       ROUND(100.0 * COUNT(*) FILTER (WHERE is_up) / COUNT(*), 2), ROUND(AVG(response_time))
-		FROM check_results WHERE checked_at >= ? GROUP BY service_id`,
-		today, today.AddDate(0, 0, 1), today).Error
+	var days []models.UptimeAggregation
+	if err := d.db.Raw(`
+		SELECT service_id, COUNT(*) AS total_checks, COUNT(*) FILTER (WHERE is_up) AS successful,
+		       CAST(AVG(response_time) AS integer) AS avg_response_ms
+		FROM check_results WHERE checked_at >= ? GROUP BY service_id`, today).Scan(&days).Error; err != nil {
+		return err
+	}
+	for i := range days {
+		day := &days[i]
+		day.PeriodType, day.PeriodStart, day.PeriodEnd = "daily", today, today.AddDate(0, 0, 1)
+		day.UptimePct = math.Round(float64(day.Successful)/float64(day.TotalChecks)*10000) / 100
+	}
+	if len(days) == 0 { // just after midnight
+		return nil
+	}
+	return d.db.Create(&days).Error
 }
 
 // checkResult makes one check result for a service whose day has the given

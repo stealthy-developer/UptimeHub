@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -25,11 +26,60 @@ func TestValidate(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg := &Config{AppEnv: tt.env, JWTSecret: tt.secret}
+			cfg := &Config{AppEnv: tt.env, DBDriver: Postgres, JWTSecret: tt.secret}
 			err := cfg.Validate()
 			if (err != nil) != tt.wantErr {
 				t.Errorf("Validate() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestDatabase(t *testing.T) {
+	keys := []string{"DB_DRIVER", "DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME", "DB_SSLMODE", "APP_ENV", "JWT_SECRET", "SQLITE_PATH"}
+	secret := strings.Repeat("s", 32)
+	for _, tt := range []struct {
+		name       string
+		env        map[string]string
+		driver     string
+		production bool
+		wantErr    bool
+	}{
+		{"as before", nil, Postgres, false, false},
+		{"as before, in production without a secret", map[string]string{"APP_ENV": "production"}, Postgres, true, true},
+		{"image without settings", map[string]string{"DB_DRIVER": "auto"}, SQLite, true, false},
+		{"image with a database server", map[string]string{"DB_DRIVER": "auto", "DB_HOST": "postgres"}, Postgres, false, false},
+		{"image with only a database password", map[string]string{"DB_DRIVER": "auto", "DB_PASSWORD": "x"}, Postgres, false, false},
+		{"image in Compose with empty settings", map[string]string{"DB_DRIVER": "auto", "DB_HOST": "", "JWT_SECRET": ""}, SQLite, true, false},
+		{"file with a weak secret", map[string]string{"DB_DRIVER": "sqlite", "JWT_SECRET": "short"}, SQLite, true, true},
+		{"file with a strong secret", map[string]string{"DB_DRIVER": "SQLite", "JWT_SECRET": secret}, SQLite, true, false},
+		{"file in development", map[string]string{"DB_DRIVER": "sqlite", "APP_ENV": "development"}, SQLite, false, false},
+		{"unknown", map[string]string{"DB_DRIVER": "mysql"}, "mysql", false, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, key := range keys {
+				if value, ok := tt.env[key]; ok {
+					t.Setenv(key, value)
+				} else {
+					unsetenv(t, key)
+				}
+			}
+			cfg := Load()
+			if cfg.DBDriver != tt.driver || cfg.IsDevelopment() == tt.production {
+				t.Errorf("driver %q in %s, want %q with production=%v", cfg.DBDriver, cfg.AppEnv, tt.driver, tt.production)
+			}
+			if err := cfg.Validate(); (err != nil) != tt.wantErr {
+				t.Errorf("Validate() = %v, want an error: %v", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// unsetenv removes a variable for the rest of the test
+func unsetenv(t *testing.T, key string) {
+	t.Helper()
+	t.Setenv(key, "") // puts the old value back afterwards
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatal(err)
 	}
 }
