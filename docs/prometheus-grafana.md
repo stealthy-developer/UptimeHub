@@ -1,9 +1,9 @@
 # Prometheus and Grafana
 
 UptimeHub keeps its data in PostgreSQL and works fully on its own; nothing on
-this page is needed. If you already Prometheus, Alertmanager or
-Grafana, it can feed them too: every service's status, response time and uptime as metrics, a ready-made dashboard, and alert
-rules.
+this page is needed. If you already run Prometheus, Alertmanager or Grafana, it
+can feed them too: every service's status, response time and uptime as metrics,
+a ready-made dashboard, and alert rules.
 
 ![The UptimeHub dashboard in Grafana](images/grafana-dashboard.png)
 
