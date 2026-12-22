@@ -32,6 +32,7 @@ const (
 	recentFailures    = 20 // at most this many...
 	failureDays       = 7  // ...from the last week
 	recentIncidents   = 10
+	recentChanges     = 10
 )
 
 // checkPointsSQL groups a service's checks into equal steps of time. Older
@@ -118,6 +119,7 @@ func (h *AdminHandler) serviceDetail(service models.Service, hours int, step tim
 		Points:    []dto.CheckPoint{},
 		Failures:  []dto.CheckDetail{},
 		Incidents: []models.Incident{},
+		Changes:   []models.Change{},
 	}
 
 	var last []models.CheckResult
@@ -164,6 +166,13 @@ func (h *AdminHandler) serviceDetail(service models.Service, hours int, step tim
 
 	if err := h.db.Where("service_id = ?", service.ID).
 		Order("started_at DESC").Limit(recentIncidents).Find(&out.Incidents).Error; err != nil {
+		return nil, err
+	}
+	if err := services.AttachChanges(h.db, out.Incidents); err != nil {
+		return nil, err
+	}
+	if err := h.db.Where("service_id = ?", service.ID).
+		Order("happened_at DESC").Limit(recentChanges).Find(&out.Changes).Error; err != nil {
 		return nil, err
 	}
 	return out, nil

@@ -1,6 +1,7 @@
 package models
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,14 +51,23 @@ type Service struct {
 	FailureThreshold int        `gorm:"default:3" json:"failure_threshold"`
 	Status           string     `gorm:"size:20;default:'unknown'" json:"status"` // up, down, degraded, unknown
 	// No gorm default: GORM would replace an explicit false with it
-	IsPublic     bool           `gorm:"not null" json:"is_public"`
-	GroupName    string         `gorm:"size:255" json:"group_name"`
-	Source       string         `gorm:"size:20;not null;default:'manual'" json:"source"` // manual, discovered
-	DiscoveryKey string         `gorm:"size:512;index" json:"discovery_key,omitempty"`
-	CreatedAt    time.Time      `json:"created_at"`
-	UpdatedAt    time.Time      `json:"updated_at"`
-	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
-	Agent        *Agent         `gorm:"foreignKey:AgentID" json:"agent,omitempty"`
+	IsPublic     bool   `gorm:"not null" json:"is_public"`
+	GroupName    string `gorm:"size:255" json:"group_name"`
+	Source       string `gorm:"size:20;not null;default:'manual'" json:"source"` // manual, discovered
+	DiscoveryKey string `gorm:"size:512;index" json:"discovery_key,omitempty"`
+	// Version is what runs behind the service, such as its image. Empty when
+	// nobody can tell. ReleaseState holds the parts that are compared to notice
+	// restarts, see services.Release.
+	Version      string `gorm:"type:text;not null;default:''" json:"version,omitempty"`
+	ReleaseState string `gorm:"type:text;not null;default:''" json:"-"`
+	// CertExpiresAt is when the TLS certificate runs out, for https addresses
+	CertExpiresAt *time.Time `json:"cert_expires_at,omitempty"`
+	// CertWarned is the number of days of the last warning about it, 0 for none
+	CertWarned int            `gorm:"not null;default:0" json:"-"`
+	CreatedAt  time.Time      `json:"created_at"`
+	UpdatedAt  time.Time      `json:"updated_at"`
+	DeletedAt  gorm.DeletedAt `gorm:"index" json:"-"`
+	Agent      *Agent         `gorm:"foreignKey:AgentID" json:"agent,omitempty"`
 }
 
 // CheckResult stores an individual health check result
@@ -71,6 +81,29 @@ type CheckResult struct {
 	ErrorMessage string    `gorm:"type:text" json:"error_message,omitempty"`
 	CheckedAt    time.Time `gorm:"not null;index:idx_check_service_time" json:"checked_at"`
 	CreatedAt    time.Time `json:"created_at"`
+
+	// CertExpiresAt is kept with the service, not with every check
+	CertExpiresAt *time.Time `gorm:"-" json:"-"`
+}
+
+// Change is something that happened to a service and may explain an outage:
+// a new version, a restart, a new certificate or another address
+type Change struct {
+	ID         uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ServiceID  uuid.UUID `gorm:"type:uuid;not null" json:"service_id"`
+	Kind       string    `gorm:"size:20;not null" json:"kind"` // version, restart, certificate, settings
+	Summary    string    `gorm:"type:text;not null" json:"summary"`
+	Times      int       `gorm:"not null;default:1" json:"times"` // more than 1 when it kept happening
+	HappenedAt time.Time `gorm:"not null" json:"happened_at"`     // the last time
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// Text is the summary, with how often it happened
+func (c Change) Text() string {
+	if c.Times > 1 {
+		return fmt.Sprintf("%s (%d times)", c.Summary, c.Times)
+	}
+	return c.Summary
 }
 
 // CheckSummary adds up the checks of a service in 15 minutes. Check results
@@ -113,6 +146,21 @@ type Incident struct {
 	UpdatedAt   time.Time        `json:"updated_at"`
 	Updates     []IncidentUpdate `gorm:"foreignKey:IncidentID" json:"updates,omitempty"`
 	Service     *Service         `gorm:"foreignKey:ServiceID" json:"service,omitempty"`
+
+	// OutageID is the same for incidents that belong to one outage, which
+	// people get one alert about. Empty for incidents opened by hand.
+	OutageID *uuid.UUID `gorm:"type:uuid" json:"outage_id"`
+	// AlertedAt and RecoveryAlertedAt are when people were told that the
+	// service is down and back up; empty while that is still to be done
+	AlertedAt         *time.Time `json:"-"`
+	RecoveryAlertedAt *time.Time `json:"-"`
+
+	// Changes are what happened to the service just before, newest first
+	Changes []Change `gorm:"-" json:"changes,omitempty"`
+	// Link is a page for alerts that aren't about one service
+	Link string `gorm:"-" json:"-"`
+	// Drill marks the alerts of a fire drill
+	Drill bool `gorm:"-" json:"-"`
 }
 
 // IncidentUpdate represents a status update on an incident

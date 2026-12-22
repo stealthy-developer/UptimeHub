@@ -54,6 +54,14 @@ type Config struct {
 	// before it is marked offline and its services are set to "unknown"
 	AgentOfflineAfter time.Duration
 
+	// AlertGrouping sends one alert when several services of an agent fail
+	// together, instead of one for each
+	AlertGrouping bool
+
+	// CertWarnDays is how many days before a TLS certificate runs out the
+	// first warning goes out; 0 sends none
+	CertWarnDays int
+
 	// TrustedProxies are the proxy addresses/CIDRs allowed to set
 	// X-Forwarded-For. Empty keeps Gin's default.
 	TrustedProxies []string
@@ -105,6 +113,8 @@ func Load() *Config {
 		BuiltinChecks:      getEnvBool("BUILTIN_CHECKS", true),
 		DockerHost:         strings.TrimSpace(getEnv("DOCKER_HOST", "")),
 		AgentOfflineAfter:  time.Duration(getEnvInt("AGENT_OFFLINE_AFTER", 180)) * time.Second,
+		AlertGrouping:      getEnvBool("ALERT_GROUPING", true),
+		CertWarnDays:       getEnvInt("CERT_WARN_DAYS", 14),
 		TrustedProxies:     splitList(getEnv("TRUSTED_PROXIES", "")),
 		LogLevel:           getEnv("LOG_LEVEL", "info"),
 		MetricsToken:       getEnv("METRICS_TOKEN", ""),

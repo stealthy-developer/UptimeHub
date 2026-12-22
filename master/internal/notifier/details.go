@@ -17,15 +17,35 @@ func alertDetails(incident *models.Incident) []string {
 	if incident.Cause != "" && incident.Status != "resolved" {
 		lines = append(lines, "Reason: "+incident.Cause)
 	}
+	if incident.Status != "resolved" {
+		for i, change := range incident.Changes {
+			if i == maxChanges {
+				break
+			}
+			lines = append(lines, ChangeLine(change, incident.StartedAt))
+		}
+	}
 	if incident.Status == "resolved" && incident.ResolvedAt != nil && incident.Service != nil {
 		if d := incident.ResolvedAt.Sub(incident.StartedAt); d > 0 {
-			lines = append(lines, "Was down for: "+humanDuration(d))
+			lines = append(lines, "Was down for: "+HumanDuration(d))
 			if incident.Cause != "" {
 				lines = append(lines, "Reason it was down: "+incident.Cause)
 			}
 		}
 	}
 	return lines
+}
+
+// maxChanges is how many changes one alert mentions
+const maxChanges = 3
+
+// ChangeLine describes a change next to an outage that began at start
+func ChangeLine(change models.Change, start time.Time) string {
+	before := start.Sub(change.HappenedAt)
+	if before < time.Minute {
+		return "Changed at the same time: " + change.Text()
+	}
+	return "Changed " + HumanDuration(before) + " before: " + change.Text()
 }
 
 // alertBody is the incident's description followed by its details
@@ -57,17 +77,21 @@ func incidentTime(incident *models.Incident) time.Time {
 	return incident.StartedAt
 }
 
-// serviceLink returns the address of the service's page in the admin UI, or
-// "" when PUBLIC_URL isn't set or the alert isn't about one service
+// serviceLink returns the address of the page in the admin UI that shows more:
+// the service's, or the alert's own. It is "" when there is none or
+// PUBLIC_URL isn't set.
 func (s *Service) serviceLink(incident *models.Incident) string {
+	if s.publicURL != "" && incident.Link != "" {
+		return s.publicURL + incident.Link
+	}
 	if s.publicURL == "" || incident.Service == nil || incident.Service.ID == uuid.Nil {
 		return ""
 	}
 	return s.publicURL + "/admin/services/detail?id=" + incident.Service.ID.String()
 }
 
-// humanDuration writes a duration without needless parts: 45s, 12m, 2h, 3h5m
-func humanDuration(d time.Duration) string {
+// HumanDuration writes a duration without needless parts: 45s, 12m, 2h, 3h5m
+func HumanDuration(d time.Duration) string {
 	if d < time.Minute {
 		return d.Round(time.Second).String()
 	}

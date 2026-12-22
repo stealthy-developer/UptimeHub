@@ -218,6 +218,8 @@ func (b *BuiltinChecks) store(agentID uuid.UUID, results *scheduler.Buffer) {
 				IsUp:         r.IsUp,
 				ErrorMessage: r.ErrorMessage,
 				CheckedAt:    r.CheckedAt,
+
+				CertExpiresAt: r.CertExpiresAt,
 			})
 		}
 		if _, _, err := b.monitor.ProcessCheckResults(agentID, rows); err != nil {

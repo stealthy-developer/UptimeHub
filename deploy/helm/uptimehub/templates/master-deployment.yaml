@@ -113,6 +113,14 @@ spec:
             - name: BUILTIN_CHECKS
               value: {{ .Values.master.builtinChecks | quote }}
             {{- end }}
+            {{- if kindIs "bool" .Values.master.alertGrouping }}
+            - name: ALERT_GROUPING
+              value: {{ .Values.master.alertGrouping | quote }}
+            {{- end }}
+            {{- if not (kindIs "invalid" .Values.master.certWarnDays) }}
+            - name: CERT_WARN_DAYS
+              value: {{ .Values.master.certWarnDays | quote }}
+            {{- end }}
             - name: AGENT_OFFLINE_AFTER
               value: {{ .Values.master.agentOfflineAfter | quote }}
             - name: LOG_FORMAT

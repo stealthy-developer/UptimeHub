@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/database/dbtest"
+	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
 	"github.com/stealthy-developer/UptimeHub/master/internal/handlers"
 	"github.com/stealthy-developer/UptimeHub/master/internal/metrics"
 	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
@@ -37,7 +39,7 @@ func newAPI(t *testing.T, dbName string) *api {
 
 	gin.SetMode(gin.TestMode)
 	n := notifier.NewService(db)
-	monitor := services.NewMonitorService(db, n)
+	monitor := services.NewMonitorService(db, services.NewOutageAlerts(db, n, true))
 	health := services.NewAgentHealthService(db, n, 3*time.Minute)
 	adminH := handlers.NewAdminHandler(db, testSecret)
 	agentH := handlers.NewAgentHandler(db, monitor, health)
@@ -79,6 +81,10 @@ func newAPI(t *testing.T, dbName string) *api {
 	a.GET("/alerts/channels", alertH.ListChannels)
 	a.POST("/alerts/channels", alertH.CreateChannel)
 	a.PUT("/alerts/channels/:id", alertH.UpdateChannel)
+	a.POST("/alerts/drill", alertH.Drill)
+	a.GET("/incidents", adminH.ListIncidents)
+	a.PUT("/incidents/:id", adminH.UpdateIncident)
+	a.DELETE("/services/:id", adminH.DeleteService)
 
 	return &api{t: t, db: db, router: r}
 }
@@ -635,5 +641,124 @@ func TestChannelTypes(t *testing.T) {
 		if code := a.do("POST", "/api/admin/alerts/channels", tok, map[string]interface{}{"name": kind, "type": kind, "config": map[string]string{}}, nil); code != want {
 			t.Errorf("%q: %d, want %d", kind, code, want)
 		}
+	}
+}
+
+func TestChangesAndCertificatesOfServices(t *testing.T) {
+	a := newAPI(t, "uptimehub_api_changes")
+	a.createUser("admin@example.com", "correct-horse-1", "admin")
+	tok := a.login("admin@example.com", "correct-horse-1")
+	agent := a.register(a.createGroup(tok, "production"), "eu", "cluster-1")
+
+	item := func(version string) map[string]interface{} {
+		return map[string]interface{}{"key": "svc/shop/web", "name": "web", "namespace": "shop", "type": "http", "url": "https://web.example.com",
+			"release": map[string]string{"version": version, "setup": "hash", "started": ""}}
+	}
+	discover := func(items ...interface{}) {
+		t.Helper()
+		body := map[string]interface{}{"complete": true, "services": append([]interface{}{}, items...)}
+		if code := a.do("POST", "/api/agent/discovery", agent.Token, body, nil); code != http.StatusOK {
+			t.Fatalf("discovery: %d", code)
+		}
+	}
+	discover(item("shop/web:1.4"))
+	id := a.services(tok)["shop/web"].ID
+	path := "/api/admin/services/" + id
+
+	expires := time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)
+	a.report(agent, id, map[string]interface{}{"is_up": true, "status_code": 200, "cert_expires_at": expires})
+	a.waitForStatus(id, "up")
+	discover(item("shop/web:1.5"))
+	failed := map[string]interface{}{"is_up": false, "error_message": "unhealthy status code: 502", "status_code": 502}
+	a.db.Model(&models.Service{}).Where("id = ?", id).Update("failure_threshold", 1)
+	time.Sleep(20 * time.Millisecond)
+	a.report(agent, id, failed)
+
+	var detail dto.ServiceDetail
+	for i := 0; i < 100 && len(detail.Incidents) == 0; i++ {
+		time.Sleep(20 * time.Millisecond)
+		if code := a.do("GET", path, tok, nil, &detail); code != http.StatusOK {
+			t.Fatalf("detail: %d", code)
+		}
+	}
+	if len(detail.Incidents) != 1 || len(detail.Incidents[0].Changes) != 1 || detail.Incidents[0].Changes[0].Summary != "New version: shop/web:1.4 → shop/web:1.5" {
+		t.Fatalf("incidents = %+v", detail.Incidents)
+	}
+	if detail.Service.Version != "shop/web:1.5" || detail.Service.CertExpiresAt == nil || !detail.Service.CertExpiresAt.Equal(expires) {
+		t.Errorf("service = %+v", detail.Service)
+	}
+	if got := a.metrics(); !strings.Contains(got, "uptimehub_service_certificate_expiry_timestamp_seconds{") {
+		t.Error("the certificate is missing from the metrics")
+	}
+	var list []models.Incident
+	if code := a.do("GET", "/api/admin/incidents", tok, nil, &list); code != http.StatusOK || len(list) != 1 || len(list[0].Changes) != 1 || list[0].OutageID == nil {
+		t.Errorf("incidents: %d, %+v", code, list)
+	}
+
+	// The public pages say nothing about versions
+	a.db.Model(&models.Service{}).Where("id = ?", id).Update("is_public", true)
+	for _, public := range []string{"/api/status", "/api/incidents"} {
+		w := httptest.NewRecorder()
+		a.router.ServeHTTP(w, httptest.NewRequest("GET", public, nil))
+		if w.Code != http.StatusOK || strings.Contains(w.Body.String(), "shop/web:1") || strings.Contains(w.Body.String(), "cert") {
+			t.Errorf("%s: %d %s", public, w.Code, w.Body)
+		}
+	}
+
+	// Another address forgets what was behind the old one
+	if code := a.do("PUT", path, tok, map[string]string{"url": "https://other.example.com"}, nil); code != http.StatusOK {
+		t.Fatalf("update: %d", code)
+	}
+	if a.do("GET", path, tok, nil, &detail); len(detail.Changes) != 2 || detail.Changes[0].Kind != "settings" {
+		t.Errorf("changes = %+v", detail.Changes)
+	}
+	var svc models.Service
+	a.db.First(&svc, "id = ?", id)
+	if svc.Version != "" || svc.CertExpiresAt != nil {
+		t.Errorf("service still has version %q and certificate %v", svc.Version, svc.CertExpiresAt)
+	}
+
+	// Gone from the cluster: nothing would close its incident any more
+	discover()
+	var open int64
+	a.db.Model(&models.Incident{}).Where("resolved_at IS NULL").Count(&open)
+	if open != 0 {
+		t.Errorf("%d incidents of the removed service are still open", open)
+	}
+}
+
+func TestFireDrill(t *testing.T) {
+	a := newAPI(t, "uptimehub_api_drill")
+	a.createUser("admin@example.com", "correct-horse-1", "admin")
+	a.createUser("viewer@example.com", "correct-horse-2", "viewer")
+	tok := a.login("admin@example.com", "correct-horse-1")
+
+	var got atomic.Int32
+	receiver := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { got.Add(1) }))
+	defer receiver.Close()
+	if err := a.db.Create(&models.NotificationChannel{Name: "team", Type: "slack", Config: models.JSON{"webhook_url": receiver.URL}, Enabled: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc := models.Service{Name: "Shop", Type: "http", URL: "https://shop.example.com", CheckInterval: 30, FailureThreshold: 3}
+	if err := a.db.Create(&svc).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	body := map[string]string{"service_id": svc.ID.String()}
+	if code := a.do("POST", "/api/admin/alerts/drill", a.login("viewer@example.com", "correct-horse-2"), body, nil); code != http.StatusForbidden {
+		t.Errorf("a viewer's drill: %d, want 403", code)
+	}
+	var res dto.DrillResponse
+	if code := a.do("POST", "/api/admin/alerts/drill", tok, body, &res); code != http.StatusOK {
+		t.Fatalf("drill: %d", code)
+	}
+	if got.Load() != 2 || res.Service != "Shop" || len(res.Channels) != 1 || !res.Channels[0].Sent || res.NoticedFrom != 20 || res.NoticedTo != 50 {
+		t.Errorf("%d alerts, %+v", got.Load(), res)
+	}
+	if code := a.do("POST", "/api/admin/alerts/drill", tok, map[string]string{}, nil); code != http.StatusBadRequest {
+		t.Errorf("no service: %d, want 400", code)
+	}
+	if code := a.do("POST", "/api/admin/alerts/drill", tok, map[string]string{"service_id": "5f0c1a52-6f0e-4b7c-9f35-0d9b1f1f0a11"}, nil); code != http.StatusNotFound {
+		t.Errorf("unknown service: %d, want 404", code)
 	}
 }

@@ -67,7 +67,8 @@ func main() {
 	// Initialize services
 	notifierSvc := notifier.NewService(db)
 	notifierSvc.SetPublicURL(cfg.PublicURL)
-	monitorSvc := services.NewMonitorService(db, notifierSvc)
+	alerts := services.NewOutageAlerts(db, notifierSvc, cfg.AlertGrouping)
+	monitorSvc := services.NewMonitorService(db, alerts)
 	aggregatorSvc := services.NewAggregatorService(db, cfg.CheckRetentionDays, cfg.RawCheckDays)
 	agentHealthSvc := services.NewAgentHealthService(db, notifierSvc, cfg.AgentOfflineAfter)
 
@@ -78,12 +79,15 @@ func main() {
 	// Start background workers
 	aggregatorSvc.Start(ctx)
 	agentHealthSvc.Start(ctx)
+	services.NewCertificateWarnings(db, notifierSvc, cfg.CertWarnDays).Start(ctx)
 	var dockerSvc *services.Docker
 	if cfg.BuiltinChecks && cfg.DockerHost != "" {
 		if dockerSvc, err = services.NewDocker(db, cfg.DockerHost); err != nil {
 			log.Fatalf("❌ Invalid configuration: %v", err)
 		}
+		alerts.LookFirst(dockerSvc.LookForChanges)
 	}
+	alerts.Start(ctx)
 	builtinChecks := services.NewBuiltinChecks(db, monitorSvc, agentHealthSvc, dockerSvc)
 	if cfg.BuiltinChecks {
 		builtinChecks.Start(ctx)
@@ -193,13 +197,14 @@ func main() {
 
 		// ─── Alerts ─────────────────────────────────────────────────────
 		alertHandler := handlers.NewAlertHandler(db, notifierSvc)
-		alerts := admin.Group("/alerts")
+		alerting := admin.Group("/alerts")
 		{
-			alerts.GET("/channels", alertHandler.ListChannels)
-			alerts.POST("/channels", alertHandler.CreateChannel)
-			alerts.PUT("/channels/:id", alertHandler.UpdateChannel)
-			alerts.DELETE("/channels/:id", alertHandler.DeleteChannel)
-			alerts.POST("/channels/:id/test", alertHandler.TestChannel)
+			alerting.GET("/channels", alertHandler.ListChannels)
+			alerting.POST("/channels", alertHandler.CreateChannel)
+			alerting.PUT("/channels/:id", alertHandler.UpdateChannel)
+			alerting.DELETE("/channels/:id", alertHandler.DeleteChannel)
+			alerting.POST("/channels/:id/test", alertHandler.TestChannel)
+			alerting.POST("/drill", alertHandler.Drill)
 		}
 	}
 

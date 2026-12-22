@@ -174,6 +174,8 @@ func (h *AgentHandler) Status(c *gin.Context) {
 			IsUp:         r.IsUp,
 			ErrorMessage: r.ErrorMessage,
 			CheckedAt:    r.CheckedAt,
+
+			CertExpiresAt: r.CertExpiresAt,
 		})
 	}
 
@@ -270,6 +272,13 @@ func (h *AgentHandler) Discovery(c *gin.Context) {
 			}
 		default:
 			log.Printf("Error looking up discovered service %s: %v", item.Key, err)
+			continue
+		}
+		if r := item.Release; r != nil {
+			release := services.Release{Version: r.Version, Setup: r.Setup, Started: r.Started}
+			if err := services.TrackRelease(h.db, svc, release, time.Now()); err != nil {
+				log.Printf("Error tracking what runs behind %s: %v", item.Key, err)
+			}
 		}
 	}
 
@@ -282,8 +291,17 @@ func (h *AgentHandler) Discovery(c *gin.Context) {
 		if len(keys) > 0 {
 			q = q.Where("discovery_key NOT IN ?", keys)
 		}
-		result := q.Delete(&models.Service{})
-		pruned = int(result.RowsAffected)
+		var gone []uuid.UUID
+		if err := q.Model(&models.Service{}).Pluck("id", &gone).Error; err != nil {
+			log.Printf("Error looking up discovered services to remove: %v", err)
+		} else if len(gone) > 0 {
+			// Their open incidents end with them
+			if err := h.db.Transaction(func(tx *gorm.DB) error { return services.RemoveServices(tx, gone) }); err != nil {
+				log.Printf("Error removing discovered services: %v", err)
+			} else {
+				pruned = len(gone)
+			}
+		}
 		if pruned > 0 {
 			log.Printf("🧹 Pruned %d discovered services no longer present for agent %s", pruned, agentID)
 		}

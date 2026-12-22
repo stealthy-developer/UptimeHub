@@ -23,7 +23,7 @@ var serviceStatuses = []string{"up", "degraded", "down", "unknown"}
 var serviceLabels = []string{"service_id", "service_name", "service_group", "agent", "agent_group"}
 
 const serviceMetricsSQL = `
-SELECT CAST(s.id AS text) AS id, s.name, s.group_name AS "group", s.status, COALESCE(a.name, '') AS agent, COALESCE(g.name, '') AS agent_group,
+SELECT CAST(s.id AS text) AS id, s.name, s.group_name AS "group", s.status, s.cert_expires_at, COALESCE(a.name, '') AS agent, COALESCE(g.name, '') AS agent_group,
        (SELECT checked_at FROM check_results WHERE service_id = s.id ORDER BY checked_at DESC LIMIT 1) AS checked_at,
        (SELECT response_time FROM check_results WHERE service_id = s.id ORDER BY checked_at DESC LIMIT 1) AS response_time,
        EXISTS (
@@ -51,6 +51,7 @@ type serviceMetricsRow struct {
 	ID, Name, Group, Status string
 	Agent, AgentGroup       string
 	CheckedAt               *time.Time
+	CertExpiresAt           *time.Time
 	ResponseTime            *int
 	InMaintenance           bool
 	Week, Month, Quarter    *float64
@@ -94,6 +95,8 @@ func serviceGauges(rows []serviceMetricsRow) []metrics.Gauge {
 		Help: "When the service was last checked (Unix time)."}
 	maintenance := metrics.Gauge{Name: "uptimehub_service_in_maintenance", Labels: serviceLabels,
 		Help: "1 while the service is in a maintenance window."}
+	certificate := metrics.Gauge{Name: "uptimehub_service_certificate_expiry_timestamp_seconds", Labels: serviceLabels,
+		Help: "When the service's TLS certificate runs out (Unix time). Only for https addresses."}
 	uptime := metrics.Gauge{Name: "uptimehub_service_uptime_ratio", Labels: with(serviceLabels, "window"),
 		Help: "Average daily uptime from 0 to 1, as on the status page. Updated every hour."}
 
@@ -106,6 +109,9 @@ func serviceGauges(rows []serviceMetricsRow) []metrics.Gauge {
 
 		if r.CheckedAt != nil {
 			checked.Samples = append(checked.Samples, metrics.Sample{LabelValues: labels, Value: unixSeconds(*r.CheckedAt)})
+		}
+		if r.CertExpiresAt != nil {
+			certificate.Samples = append(certificate.Samples, metrics.Sample{LabelValues: labels, Value: unixSeconds(*r.CertExpiresAt)})
 		}
 		// An old answer says nothing about a service nobody checks now
 		if r.Status != "unknown" {
@@ -124,7 +130,7 @@ func serviceGauges(rows []serviceMetricsRow) []metrics.Gauge {
 			}
 		}
 	}
-	return []metrics.Gauge{up, status, response, checked, maintenance, uptime}
+	return []metrics.Gauge{up, status, response, checked, certificate, maintenance, uptime}
 }
 
 func agentGauges(rows []agentMetricsRow) []metrics.Gauge {

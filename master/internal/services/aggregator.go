@@ -92,6 +92,7 @@ func (s *AggregatorService) pruneCheckResults() {
 	}{
 		{&models.CheckResult{}, "checked_at < ?", "check results"},
 		{&models.CheckSummary{}, "period_start < ?", "check summaries"},
+		{&models.Change{}, "happened_at < ?", "changes"},
 	} {
 		result := s.db.Where(old.where, cutoff).Delete(old.model)
 		if result.Error != nil {
