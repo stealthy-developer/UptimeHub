@@ -162,15 +162,15 @@ func (h *PublicHandler) Maintenance(c *gin.Context) {
 	c.JSON(http.StatusOK, windows)
 }
 
-// averageUptime returns a service's average daily uptime over the last 90
-// days, or nil when it has no data yet
-func (h *PublicHandler) averageUptime(serviceID uuid.UUID) *float64 {
+// averageUptime returns the average daily uptime of one or more services over
+// the last 90 days, or nil when there is no data yet
+func (h *PublicHandler) averageUptime(serviceIDs ...uuid.UUID) *float64 {
 	var avg sql.NullFloat64
 	if err := h.db.Model(&models.UptimeAggregation{}).
-		Where("service_id = ? AND period_type = 'daily' AND period_start > ?", serviceID, time.Now().AddDate(0, 0, -90)).
+		Where("service_id IN ? AND period_type = 'daily' AND period_start > ?", serviceIDs, time.Now().AddDate(0, 0, -90)).
 		Select("AVG(uptime_pct)").
 		Row().Scan(&avg); err != nil {
-		log.Printf("Error reading uptime of service %s: %v", serviceID, err)
+		log.Printf("Error reading uptime of services %v: %v", serviceIDs, err)
 		return nil
 	}
 	if !avg.Valid {

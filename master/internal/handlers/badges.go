@@ -84,24 +84,21 @@ func statusBadge(svcs []models.Service) (value, color string) {
 }
 
 func (h *PublicHandler) uptimeBadge(svcs []models.Service) (value, color string) {
-	total, known := 0.0, 0
+	ids := make([]uuid.UUID, 0, len(svcs))
 	for _, svc := range svcs {
-		if pct := h.averageUptime(svc.ID); pct != nil {
-			total += *pct
-			known++
-		}
+		ids = append(ids, svc.ID)
 	}
-	if known == 0 {
+	pct := h.averageUptime(ids...)
+	if pct == nil {
 		return "no data yet", badgeGray
 	}
-	pct := total / float64(known)
 	color = badgeRed
-	if pct >= 99 {
+	if *pct >= 99 {
 		color = badgeGreen
-	} else if pct >= 95 {
+	} else if *pct >= 95 {
 		color = badgeAmber
 	}
-	return fmt.Sprintf("%.2f%%", pct), color
+	return fmt.Sprintf("%.2f%%", *pct), color
 }
 
 func sendBadge(c *gin.Context, status int, label, value, color string) {

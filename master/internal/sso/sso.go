@@ -31,6 +31,9 @@ const (
 	setupLasts = time.Hour
 	// keysEvery limits how often an unknown key makes us ask for new ones
 	keysEvery = time.Minute
+	// restAfter is how long nobody asks a provider that didn't answer, so
+	// that sign-ins fail at once instead of waiting in a line
+	restAfter = 5 * time.Second
 )
 
 // signingMethods are the ones an ID token may use. Never "none", and never
@@ -91,6 +94,8 @@ type Provider struct {
 	mu      sync.Mutex
 	setup   *setup
 	setupAt time.Time
+	failed  error // why the last try to get the setup failed
+	triedAt time.Time
 	keys    map[string]interface{}
 	keysAt  time.Time
 }
@@ -118,12 +123,27 @@ func (p *Provider) load(ctx context.Context) (*setup, error) {
 	if p.setup != nil && time.Since(p.setupAt) < setupLasts {
 		return p.setup, nil
 	}
+	if p.failed != nil && time.Since(p.triedAt) < restAfter {
+		return nil, p.failed
+	}
+	// Goes on when this person leaves: others may be waiting for it too
+	s, err := p.fetchSetup(context.WithoutCancel(ctx))
+	p.failed, p.triedAt = err, time.Now()
+	if err != nil {
+		if p.setup != nil {
+			p.failed = nil
+			return p.setup, nil // the one from before most likely still works
+		}
+		return nil, err
+	}
+	p.setup, p.setupAt = s, time.Now()
+	return s, nil
+}
+
+func (p *Provider) fetchSetup(ctx context.Context) (*setup, error) {
 	var s setup
 	address := strings.TrimSuffix(p.cfg.Issuer, "/") + "/.well-known/openid-configuration"
 	if err := p.get(ctx, address, "", &s); err != nil {
-		if p.setup != nil {
-			return p.setup, nil // the ones from before most likely still work
-		}
 		return nil, fmt.Errorf("read the provider's setup: %w", err)
 	}
 	if s.Issuer != p.cfg.Issuer {
@@ -132,8 +152,7 @@ func (p *Provider) load(ctx context.Context) (*setup, error) {
 	if s.Authorization == "" || s.Token == "" || s.Keys == "" {
 		return nil, errors.New("the provider's setup has no addresses for signing in")
 	}
-	p.setup, p.setupAt = &s, time.Now()
-	return p.setup, nil
+	return &s, nil
 }
 
 // SignInURL is where the person signs in

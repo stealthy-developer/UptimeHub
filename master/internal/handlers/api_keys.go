@@ -60,11 +60,11 @@ func (h *AdminHandler) CreateAPIKey(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to create the key"})
 		return
 	}
-	token := middleware.APIKeyPrefix + random
+	token := middleware.KeyPrefix + random
 	key := models.APIKey{
 		Name:   name,
 		Token:  security.HashToken(token),
-		Hint:   token[:len(middleware.APIKeyPrefix)+6],
+		Hint:   token[:len(middleware.KeyPrefix)+6],
 		Role:   req.Role,
 		UserID: user.ID,
 	}

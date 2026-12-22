@@ -46,7 +46,7 @@ func JWTAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 			return
 		}
 
-		if strings.HasPrefix(tokenString, APIKeyPrefix) {
+		if strings.HasPrefix(tokenString, KeyPrefix) {
 			apiKeyAuth(c, db, tokenString)
 			return
 		}
@@ -112,9 +112,9 @@ func SessionUser(db *gorm.DB, jwtSecret, tokenString string) (*models.AdminUser,
 	return &user, nil
 }
 
-// APIKeyPrefix starts every API key, which tells them from sessions and lets
+// KeyPrefix starts every API key, which tells them from sessions and lets
 // secret scanners find leaked ones
-const APIKeyPrefix = "uhk_"
+const KeyPrefix = "uhk_"
 
 // apiKeyUsedEvery is how precisely an API key's last use is kept
 const apiKeyUsedEvery = time.Minute
