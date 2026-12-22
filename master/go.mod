@@ -7,6 +7,7 @@ require (
 	github.com/gin-gonic/gin v1.12.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/uuid v1.6.0
+	github.com/stealthy-developer/UptimeHub/checks v0.0.0
 	golang.org/x/crypto v0.60.0
 	gorm.io/driver/postgres v1.6.3
 	gorm.io/gorm v1.31.2
@@ -49,3 +50,6 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 )
+
+// Part of this repository, shared by the master and the agent
+replace github.com/stealthy-developer/UptimeHub/checks => ../checks

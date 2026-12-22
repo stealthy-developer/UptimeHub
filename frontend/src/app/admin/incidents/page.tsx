@@ -138,7 +138,7 @@ export default function IncidentsPage() {
                                     )}
                                     {incident.service_id && incident.service && (
                                         <Link
-                                            href={`/admin/services/${incident.service_id}`}
+                                            href={`/admin/services/detail?id=${incident.service_id}`}
                                             className="inline-block text-sm text-brand-400 hover:text-brand-300 hover:underline underline-offset-4 mt-1"
                                         >
                                             Checks and response times

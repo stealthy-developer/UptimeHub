@@ -98,7 +98,7 @@ func TestUptimeCountsTimeNotChecks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	NewAggregatorService(db, 90).rebuildHistory(context.Background(), now)
+	NewAggregatorService(db, 90, 7).rebuildHistory(context.Background(), now)
 
 	for interval, id := range ids {
 		var agg models.UptimeAggregation
@@ -131,7 +131,7 @@ func TestUptimeLeavesOutTimeWithoutChecks(t *testing.T) {
 	if err := db.CreateInBatches(results, 500).Error; err != nil {
 		t.Fatal(err)
 	}
-	s := NewAggregatorService(db, 90)
+	s := NewAggregatorService(db, 90, 7)
 	if err := s.aggregateService(svc, "daily", day, day.AddDate(0, 0, 1)); err != nil {
 		t.Fatal(err)
 	}

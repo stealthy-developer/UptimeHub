@@ -9,13 +9,13 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/stealthy-developer/UptimeHub/agent/internal/checker"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/config"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/discovery"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/health"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/heartbeat"
 	"github.com/stealthy-developer/UptimeHub/agent/internal/reporter"
-	"github.com/stealthy-developer/UptimeHub/agent/internal/scheduler"
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
+	"github.com/stealthy-developer/UptimeHub/checks/scheduler"
 )
 
 // maxBatch is the most check results sent to the master in one request

@@ -48,7 +48,7 @@ WHERE s.deleted_at IS NULL`
 const agentMetricsSQL = `
 SELECT a.name, COALESCE(g.name, '') AS "group", a.status, a.last_heartbeat
 FROM agents a LEFT JOIN agent_groups g ON g.id = a.agent_group_id AND g.deleted_at IS NULL
-WHERE a.deleted_at IS NULL`
+WHERE a.deleted_at IS NULL AND a.status IS DISTINCT FROM 'inactive'`
 
 type serviceMetricsRow struct {
 	ID, Name, Group, Status string

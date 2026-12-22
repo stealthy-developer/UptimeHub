@@ -31,8 +31,7 @@ These are GitHub settings, so they can't be changed by a pull request.
 **Packages**
 
 - [ ] After the first push to `main` or the first release, open each package
-      (`uptimehub-master`, `uptimehub-agent`, `uptimehub-frontend`, and the Helm
-      charts) under your profile's **Packages** tab, and set its visibility to
+      (`uptimehub-master`, `uptimehub-agent`, and the Helm charts) under your profile's **Packages** tab, and set its visibility to
       **Public** so anyone can pull it.
 
 ## Labels

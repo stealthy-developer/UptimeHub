@@ -46,13 +46,14 @@ For day-to-day work, run the pieces yourself against a local database:
 
 ```bash
 make db-up            # PostgreSQL in Docker
-make master-run       # API on :8080, in one terminal
-make frontend-dev     # UI on :3000, in another
+make master-run       # API and built-in checks on :8080, in one terminal
+make frontend-dev     # web pages on :3000 with live reload, in another
 make agent-run        # optional; needs ENROLLMENT_TOKEN and MASTER_URL
 ```
 
-Or start everything at once with `make dev`. The admin UI is at
-http://localhost:3000/admin/login (dev credentials: `admin@uptimehub.local` /
+The built pages are part of the master: `make web` puts them there. Or start
+everything at once with `make dev`. The admin UI is then at
+http://localhost:8080/admin/login (dev credentials: `admin@uptimehub.local` /
 `admin123`). `make help` lists every target.
 
 To try discovery for real, run a local cluster with
@@ -63,9 +64,11 @@ chart pointing at your master, and label a Service.
 
 ```bash
 # Go components
+make checks-test      # the checker, shared by the master and the agent
 make master-test
 make agent-test
 make master-db-test   # needs DATABASE_URL pointing at a disposable Postgres
+cd checks && go vet ./...
 cd master && go vet ./...
 cd agent && go vet ./...
 

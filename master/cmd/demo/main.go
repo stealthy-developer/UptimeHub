@@ -99,7 +99,7 @@ func main() {
 // tables), keeping the schema
 func resetData(db *gorm.DB) error {
 	return db.Exec(`TRUNCATE alert_logs, notification_channels, incident_updates, incidents,
-		maintenance_windows, uptime_aggregations, check_results, services, agents, agent_groups`).Error
+		maintenance_windows, uptime_aggregations, check_summaries, check_results, services, agents, agent_groups`).Error
 }
 
 // demoService describes one sample service and how it behaves
@@ -246,7 +246,7 @@ func (d *demo) seedAgents() error {
 			Token:         randomTokenHash(),
 			Status:        status,
 			LastHeartbeat: &heartbeat,
-			Metadata:      models.JSON{"version": "0.2.0", "cluster": a.Cluster},
+			Metadata:      models.JSON{"version": "0.3.0", "cluster": a.Cluster},
 			CreatedAt:     d.now.AddDate(0, -4, 2),
 		}
 		if err := d.db.Create(&agent).Error; err != nil {

@@ -89,6 +89,15 @@ spec:
             {{- end }}
             - name: CHECK_RETENTION_DAYS
               value: {{ .Values.master.checkRetentionDays | quote }}
+            {{- /* Upgrades with --reuse-values lack the newer keys: the master has the same defaults */}}
+            {{- with .Values.master.rawCheckDays }}
+            - name: RAW_CHECK_DAYS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if kindIs "bool" .Values.master.builtinChecks }}
+            - name: BUILTIN_CHECKS
+              value: {{ .Values.master.builtinChecks | quote }}
+            {{- end }}
             - name: AGENT_OFFLINE_AFTER
               value: {{ .Values.master.agentOfflineAfter | quote }}
             - name: LOG_FORMAT

@@ -23,8 +23,16 @@ type Config struct {
 	AdminEmail    string
 	AdminPassword string
 
-	// CheckRetentionDays is how long raw check results are kept
+	// CheckRetentionDays is how long check results are kept in all: every
+	// single one for RawCheckDays, then summed up
 	CheckRetentionDays int
+	// RawCheckDays is how many full days every single check result is kept
+	// before it is summed up. CheckRetentionDays or more never sums up.
+	RawCheckDays int
+
+	// BuiltinChecks lets the master check services itself, for the ones
+	// assigned to the "Built-in" agent
+	BuiltinChecks bool
 
 	// AgentOfflineAfter is how long an agent may go without a heartbeat
 	// before it is marked offline and its services are set to "unknown"
@@ -67,6 +75,8 @@ func Load() *Config {
 		AdminPassword: getEnv("ADMIN_PASSWORD", ""),
 
 		CheckRetentionDays: getEnvInt("CHECK_RETENTION_DAYS", 90),
+		RawCheckDays:       getEnvInt("RAW_CHECK_DAYS", 7),
+		BuiltinChecks:      getEnvBool("BUILTIN_CHECKS", true),
 		AgentOfflineAfter:  time.Duration(getEnvInt("AGENT_OFFLINE_AFTER", 180)) * time.Second,
 		TrustedProxies:     splitList(getEnv("TRUSTED_PROXIES", "")),
 		LogLevel:           getEnv("LOG_LEVEL", "info"),

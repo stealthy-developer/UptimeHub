@@ -30,7 +30,7 @@ updates:
     labels: ["dependencies", "ci"]
 
   - package-ecosystem: docker
-    directories: ["/master", "/agent", "/frontend"]
+    directories: ["/master", "/agent"]
     schedule:
       interval: weekly
     labels: ["dependencies", "docker"]

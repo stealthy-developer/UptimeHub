@@ -7,6 +7,67 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+The light release. UptimeHub now runs as two containers instead of four, with
+half the memory (about 47 MB in all for 100 services, PostgreSQL included) and
+less than a tenth of the storage. It is also easier to use without Kubernetes.
+
+### Upgrade notes
+
+- **Old check results are summed up.** Until now every single result was kept
+  for 90 days. From this version on, that is so for the last 7 full days. Older
+  results are added up in steps of 15 minutes: how many checks, how many
+  failed, and the average and slowest response time. This starts with the first
+  start of 0.3.0, removes the single results and can't be undone. Uptime
+  figures, incidents and their causes stay exactly as they are. What goes is the
+  exact time and error message of single failed checks older than 7 days.
+  **To keep every single result**, set `RAW_CHECK_DAYS=90` (Helm:
+  `master.rawCheckDays: 90`) before you upgrade.
+- PostgreSQL reuses the space this frees, but its files don't get smaller by
+  themselves. To give the space back to the disk, run
+  `VACUUM FULL check_results;` once. It blocks the table while it runs.
+- **The separate frontend is gone.** The master serves the web pages.
+  - With Helm, the frontend pods disappear. The Ingress and the Service
+    `<release>-frontend` lead to the master, so addresses stay the same. The
+    old `frontend.*` settings for image, resources and so on have no effect.
+    If you had set `frontend.enabled=false`, the master now shows the web pages
+    too.
+  - With the repository's `docker-compose.yml`, run
+    `docker compose up --build -d --remove-orphans`. The pages are on port 8080
+    now, and port 3000 still works.
+  - If you run the images yourself, point your proxy at the master (port 8080)
+    and remove the frontend container. The image `uptimehub-frontend` gets no
+    new versions. 0.2.0 of it keeps working with this master for the time being.
+- **`/metrics` through a proxy needs a token.** The master refuses it to
+  requests that a proxy or Ingress passed on, unless `METRICS_TOKEN` is set.
+  Prometheus inside the cluster is not affected.
+- In `docker-compose.yml` the sample agent only starts with
+  `--profile agent` (or `COMPOSE_PROFILES=agent` in `.env`).
+- The images are now built from the root of the repository:
+  `docker build -f master/Dockerfile .`
+- Going back to 0.2.0 works, but the long response time charts then miss the
+  summed-up part.
+
+### Added
+
+- **Built-in checks.** The master checks websites, APIs and TCP ports itself.
+  New services use this unless you pick an agent. Services that have no agent
+  today are left alone. `BUILTIN_CHECKS=false` turns it off.
+- **A two-container setup for one server**:
+  [`deploy/docker/compose.yaml`](deploy/docker/compose.yaml).
+- **Images for ARM** (arm64), such as a Raspberry Pi or an Apple computer.
+- A 90-day range on the response time chart.
+- Images are also tagged `X.Y`, such as `0.3`, for the newest fix of a release.
+
+### Changed
+
+- The master serves the status page and the admin pages. They are sent
+  compressed and cached by the browser.
+- The API no longer answers 403 to requests with an `Origin` it doesn't know.
+  They get no CORS headers, so browsers still keep other sites from using it,
+  and signing in works behind proxies that change the `Host` header.
+
 ## [0.2.0] - 2026-12-22
 
 UptimeHub now says why a service is down, and works with Prometheus and
@@ -126,7 +187,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/stealthy-developer/UptimeHub/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/stealthy-developer/UptimeHub/releases/tag/v0.1.0

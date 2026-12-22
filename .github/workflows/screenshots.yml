@@ -1,6 +1,6 @@
 name: Screenshots
 
-# Runs the real master and frontend against a database filled by the demo
+# Runs the real master, with its web pages, against a database filled by the demo
 # seed (master/cmd/demo), then captures the README screenshots with
 # Playwright (scripts/screenshots/capture.mjs).
 #
@@ -58,7 +58,7 @@ jobs:
       PROMETHEUS_IMAGE: prom/prometheus:v3.17.0
       GRAFANA_IMAGE: grafana/grafana:13.4.0
       # CORS_ORIGINS is left at its default (http://localhost:3000) on purpose:
-      # signing in at http://127.0.0.1:3000 below shows that the portal works
+      # signing in at http://127.0.0.1:8080 below shows that the portal works
       # at an address the master doesn't know
     steps:
       - uses: actions/checkout@v4
@@ -82,9 +82,10 @@ jobs:
         working-directory: master
         run: go run ./cmd/demo
 
-      - name: Start master
-        working-directory: master
+      - name: Start master with the web pages
         run: |
+          make web
+          cd master
           go build -o /tmp/uptimehub-master ./cmd/server
           nohup /tmp/uptimehub-master > /tmp/master.log 2>&1 &
           for i in $(seq 1 60); do
@@ -92,21 +93,6 @@ jobs:
             sleep 1
           done
           echo "master did not become ready"; exit 1
-
-      - name: Build and start frontend
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run build
-          cp -r .next/static .next/standalone/.next/static
-          cp -r public .next/standalone/public
-          cd .next/standalone
-          PORT=3000 HOSTNAME=127.0.0.1 API_URL=http://localhost:8080 nohup node server.js > /tmp/frontend.log 2>&1 &
-          for i in $(seq 1 60); do
-            curl -fsS http://127.0.0.1:3000/api/status > /dev/null && exit 0
-            sleep 1
-          done
-          echo "frontend did not become ready"; exit 1
 
       - name: Start Grafana with a day of history
         env:
@@ -136,7 +122,7 @@ jobs:
       - name: Capture
         working-directory: scripts/screenshots
         env:
-          BASE_URL: http://127.0.0.1:3000
+          BASE_URL: http://127.0.0.1:8080
           GRAFANA_URL: http://localhost:3001
         run: |
           npm ci
@@ -165,7 +151,6 @@ jobs:
         if: failure()
         run: |
           echo "::group::master"; tail -n 200 /tmp/master.log || true; echo "::endgroup::"
-          echo "::group::frontend"; tail -n 200 /tmp/frontend.log || true; echo "::endgroup::"
           echo "::group::prometheus"; docker logs prometheus 2>&1 | tail -n 50 || true; echo "::endgroup::"
           echo "::group::grafana"; docker logs grafana 2>&1 | tail -n 50 || true; echo "::endgroup::"
 

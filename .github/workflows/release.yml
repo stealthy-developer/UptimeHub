@@ -89,7 +89,7 @@ jobs:
             echo "  -n uptimehub --create-namespace"
             echo '```'
             echo ""
-            echo "Images: \`ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/uptimehub-{master,agent,frontend}:$VERSION\`"
+            echo "Images: \`ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/uptimehub-{master,agent}:$VERSION\`"
           } >> notes.md
           prerelease=""
           case "$VERSION" in *-*) prerelease="--prerelease" ;; esac

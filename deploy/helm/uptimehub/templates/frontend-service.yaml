@@ -1,0 +1,26 @@
+{{- /*
+The master serves the web pages since 0.3.0. This Service keeps the address
+they had before, for load balancers, Ingresses and port-forwards that use it.
+Installs that had turned the frontend off never had it.
+*/}}
+{{- $frontend := .Values.frontend | default dict }}
+{{- if ne (toString $frontend.enabled) "false" }}
+{{- $service := $frontend.service | default dict }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "uptimehub.frontend.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "uptimehub.labels" . | nindent 4 }}
+    app.kubernetes.io/component: frontend
+spec:
+  type: {{ $service.type | default "ClusterIP" }}
+  ports:
+    - name: http
+      port: {{ $service.port | default 3000 }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "uptimehub.selectorLabels" (dict "ctx" . "component" "master") | nindent 4 }}
+{{- end }}

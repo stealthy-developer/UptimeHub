@@ -18,7 +18,7 @@ import (
 )
 
 var allModels = []interface{}{
-	&models.AgentGroup{}, &models.Agent{}, &models.Service{}, &models.CheckResult{},
+	&models.AgentGroup{}, &models.Agent{}, &models.Service{}, &models.CheckResult{}, &models.CheckSummary{},
 	&models.UptimeAggregation{}, &models.Incident{}, &models.IncidentUpdate{},
 	&models.MaintenanceWindow{}, &models.AdminUser{}, &models.NotificationChannel{},
 	&models.AlertLog{},

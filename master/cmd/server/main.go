@@ -20,6 +20,7 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
+	"github.com/stealthy-developer/UptimeHub/master/internal/web"
 )
 
 // version is set at build time: -ldflags "-X main.version=v0.1.0"
@@ -51,8 +52,7 @@ func main() {
 	notifierSvc := notifier.NewService(db)
 	notifierSvc.SetPublicURL(cfg.PublicURL)
 	monitorSvc := services.NewMonitorService(db, notifierSvc)
-	aggregatorSvc := services.NewAggregatorService(db, cfg.CheckRetentionDays)
-
+	aggregatorSvc := services.NewAggregatorService(db, cfg.CheckRetentionDays, cfg.RawCheckDays)
 	agentHealthSvc := services.NewAgentHealthService(db, notifierSvc, cfg.AgentOfflineAfter)
 
 	// Stop on SIGINT/SIGTERM; background workers stop with this context
@@ -62,6 +62,12 @@ func main() {
 	// Start background workers
 	aggregatorSvc.Start(ctx)
 	agentHealthSvc.Start(ctx)
+	builtinChecks := services.NewBuiltinChecks(db, monitorSvc, agentHealthSvc)
+	if cfg.BuiltinChecks {
+		builtinChecks.Start(ctx)
+	} else if err := builtinChecks.Disable(); err != nil {
+		log.Printf("⚠️  Turning the built-in checks off failed: %v", err)
+	}
 
 	// Initialize handlers
 	agentHandler := handlers.NewAgentHandler(db, monitorSvc, agentHealthSvc)
@@ -172,6 +178,16 @@ func main() {
 		}
 	}
 
+	// ─── Web pages (status page and admin) ──────────────────────────
+	pages, err := web.New()
+	if err != nil {
+		log.Fatalf("❌ Loading the web pages failed: %v", err)
+	}
+	if !pages.HasPages() {
+		log.Println("ℹ️  This build has no web pages, only the API (see `make web`)")
+	}
+	r.NoRoute(handlers.WebPages(pages))
+
 	// ─── Serve with graceful shutdown ───────────────────────────────
 	srv := &http.Server{
 		Addr:              ":" + cfg.AppPort,
@@ -205,6 +221,7 @@ func main() {
 	}
 
 	aggregatorSvc.Wait()
+	builtinChecks.Wait()
 
 	if sqlDB, err := db.DB(); err == nil && sqlDB != nil {
 		sqlDB.Close()

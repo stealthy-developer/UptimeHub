@@ -4,8 +4,8 @@
 
 # UptimeHub
 
-**Uptime monitoring and a public status page that live inside your Kubernetes clusters.**
-Label a Service, and UptimeHub checks it, shows it on your status page and alerts you when it goes down.
+**Lightweight uptime monitoring with a public status page, for one server or many Kubernetes clusters.**
+Enter an address, or label a Service in Kubernetes. UptimeHub checks it, shows it on your status page and tells you why when it goes down.
 
 [![CI](https://github.com/stealthy-developer/UptimeHub/actions/workflows/ci.yml/badge.svg)](https://github.com/stealthy-developer/UptimeHub/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
@@ -23,9 +23,10 @@ Label a Service, and UptimeHub checks it, shows it on your status page and alert
 
 ## Why UptimeHub?
 
-Most uptime tools sit outside your cluster: you add every URL by hand, and they
-can't reach anything that isn't public. UptimeHub runs a small agent **inside**
-each cluster instead:
+It starts small: one program and a PostgreSQL database watch your websites, APIs
+and ports. And it grows into Kubernetes, where most uptime tools stop: they sit
+outside, need every URL by hand and can't reach anything that isn't public.
+UptimeHub runs a small agent **inside** each cluster instead:
 
 - **No per-endpoint config.** Add the label `monitoring.enabled: "true"` to a
   Service or Ingress and it is monitored within a minute. Remove it and it's gone.
@@ -33,6 +34,10 @@ each cluster instead:
   TCP) are checked on the cluster network, without exposing them.
 - **Many clusters, one status page.** Every cluster's agent reports to one master,
   so your users see one page and your team gets one set of alerts.
+- **Light.** The status page, the admin, the API and the checks are one small Go
+  program. With 100 services it uses about 11 MB of memory, plus 36 MB for
+  PostgreSQL ([measured](scripts/check-footprint.sh) on every change). Old results
+  are summed up, so 90 days of a service take about 5 MB.
 - **Self-hosted and open source.** Your data stays in your PostgreSQL. MIT licensed.
 
 How it compares with two popular open-source tools:
@@ -45,13 +50,14 @@ How it compares with two popular open-source tools:
 | Public status page and incidents | Yes | Yes | Yes |
 | Check types and alert channels | A few (HTTP, TCP; email, Slack, webhooks) | Many | Many |
 
-If you don't run Kubernetes, or you need many check types today, Uptime Kuma and
-Gatus are great choices. UptimeHub is for teams whose services already live in
-Kubernetes and who want monitoring to follow their deployments.
+If you need many check types or alert channels today, Uptime Kuma and Gatus are
+great choices. UptimeHub is at its best when some of your services live in
+Kubernetes and monitoring should follow their deployments.
 
 ## Features
 
 - **Public status page:** live status per service, 90-day uptime bars, open and past incidents, scheduled maintenance
+- **Built-in checks:** the server checks websites, APIs and TCP ports itself, no agent needed
 - **Kubernetes auto-discovery:** Services (checked over cluster DNS) and Ingresses (checked on their hostnames) with a label
 - **Multi-cluster:** one master, any number of agents enrolled with group tokens
 - **Automatic incidents:** opened after a set number of failed checks in a row, resolved on recovery
@@ -78,17 +84,37 @@ make demo          # or: docker compose --profile demo up --build -d
 
 Then open:
 
-- **Status page:** http://localhost:3000
-- **Admin:** http://localhost:3000/admin/login, signing in as `admin@uptimehub.local` / `admin123`
+- **Status page:** http://localhost:8080
+- **Admin:** http://localhost:8080/admin/login, signing in as `admin@uptimehub.local` / `admin123`
 
 `make demo` fills the database with made-up sample data (two clusters, a dozen
 services, 90 days of history, an open incident) and keeps it live. Run
 `make demo-reset` to start the sample data over, and
 `docker compose --profile demo down -v` to remove everything.
 
+### Run it on one server
+
+You need Docker with Compose, nothing else. This starts two containers: UptimeHub
+and its database.
+
+```bash
+mkdir uptimehub && cd uptimehub
+curl -fsSLO https://raw.githubusercontent.com/stealthy-developer/UptimeHub/main/deploy/docker/compose.yaml
+echo "JWT_SECRET=$(openssl rand -hex 32)" > .env
+echo "DB_PASSWORD=$(openssl rand -hex 16)" >> .env
+docker compose up -d
+docker compose logs master | grep -i "admin password"
+```
+
+Open http://localhost:8080/admin/login, sign in as `admin@uptimehub.local` with
+the password from the last command, and add an address under **Services**. It is
+checked within seconds.
+
+<img src="docs/images/admin-add-service.png" alt="Form to add a service: type, name, address, and who checks it" width="800">
+
 ### Run it in your cluster
 
-1. Install the full stack (master, status page, PostgreSQL) with Helm:
+1. Install UptimeHub and PostgreSQL with Helm:
 
    ```bash
    helm install uptimehub ./deploy/helm/uptimehub -n uptimehub --create-namespace \
@@ -97,6 +123,9 @@ services, 90 days of history, an open incident) and keeps it live. Run
 
    The admin password is printed once in the master's logs:
    `kubectl logs -n uptimehub deploy/uptimehub-master | grep -i password`
+
+   You can add addresses to check by hand from here on. The next steps let
+   UptimeHub find the services in your clusters by itself.
 
 2. In **Admin → Agents → Groups**, create a group and copy its enrollment token.
 
@@ -189,12 +218,12 @@ flowchart LR
         agent["Agent"]
         agent -- "discover + check" --> svc
     end
-    agent -- "results and heartbeats<br/>(outgoing HTTPS only)" --> master["Master API"]
+    agent -- "results and heartbeats<br/>(outgoing HTTPS only)" --> master["Master<br/>status page + admin + API"]
+    master -- "built-in checks" --> sites["Websites, APIs, ports"]
     master --> db[("PostgreSQL")]
     master -- "alerts" --> alerts["Email · Slack · Webhooks"]
     prom["Prometheus · Grafana<br/>(optional)"] -- "/metrics" --> master
-    status["Status page + admin"] -- "/api" --> master
-    users(["Your users"]) --> status
+    users(["Your users"]) --> master
 ```
 
 1. The **agent** watches the Kubernetes API for labelled Services and Ingresses and
@@ -203,7 +232,8 @@ flowchart LR
    the results in batches.
 3. The **master** stores results, works out each service's status, opens and
    resolves incidents and sends alerts. It also builds hourly and daily uptime history.
-4. The **frontend** shows the public status page and the admin dashboard.
+   It can check services itself too, so a small setup needs no agent.
+4. The master also serves the **web pages**: the public status page and the admin.
 
 Agents only make outgoing calls, so clusters need no inbound access. More
 detail, with a sequence diagram and the status rules, is in
@@ -213,7 +243,8 @@ detail, with a sequence diagram and the status rules, is in
 |-----------|------|------|
 | Master | Go, Gin, GORM, PostgreSQL | [`master/`](master) |
 | Agent | Go, client-go | [`agent/`](agent) |
-| Frontend | Next.js, Tailwind CSS, React Query | [`frontend/`](frontend) |
+| Checks, used by both | Go | [`checks/`](checks) |
+| Web pages, built into the master | Next.js, Tailwind CSS, React Query | [`frontend/`](frontend) |
 | Helm charts | Full stack, and agent only | [`deploy/helm/`](deploy/helm) |
 
 ## Configuration
@@ -226,7 +257,9 @@ lists all of them; the main ones:
 | `APP_ENV` | `development` | Any other value turns on production checks |
 | `JWT_SECRET` | none | **Required in production**, 32+ characters (`openssl rand -hex 32`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@uptimehub.local` / generated | First admin; in production a random password is printed once in the logs |
-| `CHECK_RETENTION_DAYS` | `90` | Raw check results older than this are deleted daily; uptime history is kept |
+| `CHECK_RETENTION_DAYS` | `90` | Days check results are kept; uptime history is kept forever |
+| `RAW_CHECK_DAYS` | `7` | Full days every single result is kept, before results are summed up in steps of 15 minutes |
+| `BUILTIN_CHECKS` | `true` | Let the master check services itself |
 | `AGENT_OFFLINE_AFTER` | `180` | Seconds without a heartbeat before an agent is marked offline |
 | `PUBLIC_URL` | empty | Where people open UptimeHub, such as `https://status.example.com`; alerts link to the service's page |
 | `METRICS_TOKEN` | empty | When set, `/metrics` needs `Authorization: Bearer <token>` |
@@ -243,12 +276,6 @@ described in [docs/openapi.yaml](docs/openapi.yaml).
 
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
-
-**v0.3: light**
-
-- [ ] The master serves the web pages itself, without a Node.js container
-- [ ] Checks built into the master, so a small setup needs no separate agent
-- [ ] Old check results are summed up, so the database stays small
 
 **v0.4: one server is enough**
 

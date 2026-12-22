@@ -46,7 +46,7 @@ func (s *Service) serviceLink(incident *models.Incident) string {
 	if s.publicURL == "" || incident.Service == nil || incident.Service.ID == uuid.Nil {
 		return ""
 	}
-	return s.publicURL + "/admin/services/" + incident.Service.ID.String()
+	return s.publicURL + "/admin/services/detail?id=" + incident.Service.ID.String()
 }
 
 // humanDuration writes a duration without needless parts: 45s, 12m, 2h, 3h5m

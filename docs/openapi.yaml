@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 0.2.0
+  version: 0.3.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -553,7 +553,7 @@ paths:
         - name: hours
           in: query
           description: Time range of `points`
-          schema: { type: integer, enum: [3, 24, 168, 720], default: 24 }
+          schema: { type: integer, enum: [3, 24, 168, 720, 2160], default: 24 }
       responses:
         "200":
           description: The service
@@ -1137,10 +1137,11 @@ components:
         agent_group_id: { type: [string, "null"], format: uuid }
         name: { type: string }
         cluster_id: { type: string, description: Empty when unknown }
+        built_in: { type: boolean, description: The master's own checks }
         status:
           type: string
           enum: [pending, active, inactive, offline]
-          description: offline means no heartbeat for AGENT_OFFLINE_AFTER
+          description: offline means no heartbeat for AGENT_OFFLINE_AFTER, inactive means the built-in checks are turned off
         last_heartbeat: { type: [string, "null"], format: date-time }
         metadata:
           type: object

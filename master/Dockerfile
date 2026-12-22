@@ -1,18 +1,39 @@
-# ─── Build Stage ─────────────────────────────────────────────────────
-FROM golang:1.27 AS builder
+# Build from the root of the repository: docker build -f master/Dockerfile .
+
+# ─── Web pages ───────────────────────────────────────────────────────
+# Plain files, so one build serves every platform
+FROM --platform=$BUILDPLATFORM node:22 AS web
 
 WORKDIR /app
 
-# Copy go mod files first for caching
-COPY go.mod go.sum ./
-RUN go mod download
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
 
-# Copy source code
-COPY . .
+COPY frontend/ .
+RUN npm run build
+# The master sends these to browsers that accept gzip
+RUN find out -type f \( -name '*.html' -o -name '*.js' -o -name '*.css' -o -name '*.txt' -o -name '*.json' -o -name '*.svg' \) -exec gzip -9 -k {} +
+
+# ─── Build Stage ─────────────────────────────────────────────────────
+FROM --platform=$BUILDPLATFORM golang:1.27 AS builder
+
+WORKDIR /src
+
+# Copy go mod files first for caching
+COPY checks/go.mod checks/
+COPY master/go.mod master/go.sum master/
+RUN cd master && go mod download
+
+# Copy source code, and the web pages to embed
+COPY checks/ checks/
+COPY master/ master/
+COPY --from=web /app/out/ master/internal/web/dist/
 
 # Build the binary (VERSION shows up in uptimehub_build_info)
 ARG VERSION=dev
-RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s -X main.version=${VERSION}" -o /server ./cmd/server
+ARG TARGETOS TARGETARCH
+RUN cd master && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
+    go build -ldflags="-w -s -X main.version=${VERSION}" -o /server ./cmd/server
 
 # ─── Runtime Stage (Distroless) ──────────────────────────────────────
 # distroless/static ships CA certificates (needed for HTTPS to Slack,
@@ -23,6 +44,7 @@ COPY --from=builder /server /server
 
 USER nonroot:nonroot
 
+# The status page, the admin pages and the API
 EXPOSE 8080
 
 ENTRYPOINT ["/server"]

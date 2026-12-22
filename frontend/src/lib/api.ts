@@ -1,8 +1,7 @@
 import axios from 'axios';
 
-// By default the browser calls the frontend's own /api routes, which forward
-// to the master (see src/app/api/[...path]/route.ts and API_URL). Set
-// NEXT_PUBLIC_API_URL at build time only to call a master directly.
+// The master serves these pages, so /api is on the same address. Set
+// NEXT_PUBLIC_API_URL at build time only to host the pages somewhere else.
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
 
 // ─── Public API (no auth) ───────────────────────────────────────────

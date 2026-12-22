@@ -71,6 +71,7 @@ export interface Agent {
     status: 'pending' | 'active' | 'offline' | 'inactive';
     last_heartbeat: string | null;
     metadata: Record<string, unknown>;
+    built_in: boolean; // the UptimeHub server's own checks
     created_at: string;
 }
 

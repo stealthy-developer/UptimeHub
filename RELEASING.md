@@ -8,7 +8,7 @@ One tag publishes everything:
 
 | What | Where | Built by |
 |------|-------|----------|
-| Container images `uptimehub-master`, `uptimehub-agent`, `uptimehub-frontend` tagged `X.Y.Z` and `X.Y` | `ghcr.io/stealthy-developer/` | CI workflow (`docker` job) |
+| Container images `uptimehub-master` and `uptimehub-agent` (amd64 and arm64) tagged `X.Y.Z` and `X.Y` | `ghcr.io/stealthy-developer/` | CI workflow (`docker` job) |
 | Helm charts `uptimehub` and `uptimehub-agent`, version `X.Y.Z` | `oci://ghcr.io/stealthy-developer/charts` | Release workflow |
 | GitHub release with notes from `CHANGELOG.md` and the chart packages attached | Releases page | Release workflow |
 

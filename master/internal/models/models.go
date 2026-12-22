@@ -18,7 +18,8 @@ type AgentGroup struct {
 	Agents    []Agent        `gorm:"foreignKey:AgentGroupID" json:"agents,omitempty"`
 }
 
-// Agent represents a registered worker agent running in a Kubernetes cluster
+// Agent represents a registered worker agent running in a Kubernetes cluster,
+// or the master's built-in checks
 type Agent struct {
 	ID            uuid.UUID      `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
 	AgentGroupID  *uuid.UUID     `gorm:"type:uuid;index" json:"agent_group_id"`
@@ -28,6 +29,7 @@ type Agent struct {
 	Status        string         `gorm:"size:20;default:'pending'" json:"status"`       // pending, active, inactive
 	LastHeartbeat *time.Time     `json:"last_heartbeat"`
 	Metadata      JSON           `gorm:"type:jsonb;default:'{}'" json:"metadata"`
+	BuiltIn       bool           `gorm:"not null" json:"built_in"` // the master's own checks, see services.BuiltinChecks
 	CreatedAt     time.Time      `json:"created_at"`
 	UpdatedAt     time.Time      `json:"updated_at"`
 	DeletedAt     gorm.DeletedAt `gorm:"index" json:"-"`
@@ -62,13 +64,24 @@ type Service struct {
 type CheckResult struct {
 	ID           uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
 	ServiceID    uuid.UUID `gorm:"type:uuid;not null;index:idx_check_service_time" json:"service_id"`
-	AgentID      uuid.UUID `gorm:"type:uuid;not null;index" json:"agent_id"`
+	AgentID      uuid.UUID `gorm:"type:uuid;not null" json:"agent_id"`
 	StatusCode   int       `json:"status_code"`
 	ResponseTime int       `json:"response_time_ms"` // milliseconds
 	IsUp         bool      `gorm:"not null" json:"is_up"`
 	ErrorMessage string    `gorm:"type:text" json:"error_message,omitempty"`
 	CheckedAt    time.Time `gorm:"not null;index:idx_check_service_time" json:"checked_at"`
 	CreatedAt    time.Time `json:"created_at"`
+}
+
+// CheckSummary adds up the checks of a service in 15 minutes. Check results
+// are replaced by these once they are older than RAW_CHECK_DAYS.
+type CheckSummary struct {
+	ServiceID   uuid.UUID `gorm:"type:uuid;primaryKey" json:"service_id"`
+	PeriodStart time.Time `gorm:"primaryKey" json:"period_start"`
+	TotalMs     int64     `gorm:"not null" json:"total_ms"` // response times of the successful checks together
+	Checks      int       `gorm:"not null" json:"checks"`
+	Failures    int       `gorm:"not null" json:"failures"`
+	MaxMs       *int      `json:"max_ms"` // slowest successful check
 }
 
 // UptimeAggregation stores hourly/daily uptime stats

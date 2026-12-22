@@ -2,7 +2,7 @@
 // data (see `make demo`). Usage:
 //
 //   cd scripts/screenshots && npm ci && npx playwright install chromium
-//   BASE_URL=http://localhost:3000 npm run capture
+//   BASE_URL=http://localhost:8080 npm run capture
 //
 // Set GRAFANA_URL as well to capture the Grafana dashboard (`make demo-grafana`
 // serves it on http://localhost:3001).
@@ -16,7 +16,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const BASE_URL = (process.env.BASE_URL || 'http://localhost:3000').replace(/\/$/, '');
+const BASE_URL = (process.env.BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
 const GRAFANA_URL = (process.env.GRAFANA_URL || '').replace(/\/$/, '');
 const OUT_DIR = path.resolve(process.env.OUT_DIR || path.join(here, '../../docs/images'));
 const EMAIL = process.env.ADMIN_EMAIL || 'admin@uptimehub.local';
@@ -81,6 +81,20 @@ async function main() {
         await settle(page, p.wait);
         await shot(page, p.file);
     }
+
+    // Adding a service: the server itself checks it unless you pick an agent
+    await page.goto(`${BASE_URL}/admin/services`);
+    await settle(page, 'Grafana');
+    await page.getByRole('button', { name: 'Add Service' }).click();
+    const checkedBy = page.locator('select[name="agent_id"]');
+    await checkedBy.locator('option', { hasText: 'This server (built-in)' }).waitFor({ state: 'attached', timeout: 30_000 });
+    const chosen = await checkedBy.evaluate((select) => select.selectedOptions[0]?.textContent);
+    if (chosen !== 'This server (built-in)') throw new Error(`New services are checked by "${chosen}"`);
+    await page.locator('input[name="name"]').fill('Company website');
+    await page.locator('input[name="url"]').fill('https://www.example.com');
+    await page.locator('input[name="group_name"]').fill('Websites');
+    await settle(page, 'New Service');
+    await shot(page, 'admin-add-service.png');
 
     // One service, reached from the list like a user would
     await page.goto(`${BASE_URL}/admin/services`);
