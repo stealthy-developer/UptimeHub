@@ -141,14 +141,14 @@ async function main() {
     await page.getByRole('button', { name: 'Create key' }).click();
     await settle(page, 'Copy the key now');
     // Not a real one in the picture
-    await page.locator('code').evaluateAll((codes) => codes.forEach((c) => { c.textContent = c.textContent.replace(/uhk_[0-9a-f]+/, 'uhk_3f9a1c…'); }));
+    await page.locator('code, .font-mono').evaluateAll((all) => all.forEach((e) => { e.textContent = e.textContent.replace(/uhk_[0-9a-f]+…?/, 'uhk_3f9a1c…'); }));
     await shot(page, 'admin-api-keys.png');
 
     await page.goto(`${BASE_URL}/admin/settings/status-page`);
     await settle(page, 'Share it');
     await page.locator('input[type="file"]').setInputFiles({
         name: 'logo.svg', mimeType: 'image/svg+xml',
-        buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="150" height="40"><circle cx="20" cy="20" r="16" fill="#14b8a6"/><circle cx="32" cy="20" r="16" fill="#5eead4" fill-opacity=".7"/><text x="58" y="27" font-family="sans-serif" font-size="21" font-weight="700" fill="#fff">Northsea</text></svg>'),
+        buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="52" height="40"><circle cx="20" cy="20" r="16" fill="#14b8a6"/><circle cx="32" cy="20" r="16" fill="#5eead4" fill-opacity=".7"/></svg>'),
     });
     await settle(page, 'Saved.');
     await page.locator('input[name="title"]').fill('Northsea Shop');

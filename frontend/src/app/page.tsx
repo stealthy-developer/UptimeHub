@@ -164,14 +164,14 @@ export default function StatusPage() {
                             <div className="glass-card divide-y divide-slate-700/50">
                                 {svcs.map((svc) => (
                                     <div key={svc.id} className="p-5 flex items-center justify-between gap-4">
-                                        <div className="flex items-center gap-3">
-                                            <span className={`status-dot-${svc.status}`} />
-                                            <span className="font-medium text-white">{svc.name}</span>
+                                        <div className="flex items-center gap-3 min-w-0">
+                                            <span className={`status-dot-${svc.status} shrink-0`} />
+                                            <span className="font-medium text-white break-words min-w-0">{svc.name}</span>
                                         </div>
-                                        <div className="flex items-center gap-4">
+                                        <div className="flex items-center gap-4 shrink-0">
                                             {/* Uptime bars */}
                                             {svc.history && svc.history.length > 0 && (
-                                                <div className="hidden sm:flex items-end gap-0.5" title="90-day uptime history">
+                                                <div className="hidden sm:flex items-end gap-px" title="90-day uptime history">
                                                     {svc.history.slice(-90).map((day, i) => (
                                                         <div
                                                             key={i}
@@ -186,11 +186,11 @@ export default function StatusPage() {
                                                     ))}
                                                 </div>
                                             )}
-                                            <div className="text-right">
+                                            <div className="text-right w-28 shrink-0">
                                                 <span className={`status-badge status-${svc.status}`}>
                                                     {svc.status}
                                                 </span>
-                                                <p className="text-xs text-slate-500 mt-1 font-mono">
+                                                <p className="text-xs text-slate-500 mt-1 font-mono whitespace-nowrap">
                                                     {svc.uptime_pct === null ? 'No data yet' : `${svc.uptime_pct.toFixed(2)}% uptime`}
                                                 </p>
                                             </div>
