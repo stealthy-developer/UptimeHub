@@ -154,9 +154,13 @@ func (b *BuiltinChecks) ensureAgent() (*models.Agent, error) {
 }
 
 // agentID returns the built-in agent's ID, or uuid.Nil when there is none
-func (b *BuiltinChecks) agentID() uuid.UUID {
+func (b *BuiltinChecks) agentID() uuid.UUID { return BuiltinAgentID(b.db) }
+
+// BuiltinAgentID returns the ID of the master's own agent, or uuid.Nil when
+// there is none, as in the first moments of a new install
+func BuiltinAgentID(db *gorm.DB) uuid.UUID {
 	var agent models.Agent
-	if err := b.db.Where("built_in").Limit(1).Find(&agent).Error; err != nil {
+	if err := db.Where("built_in").Limit(1).Find(&agent).Error; err != nil {
 		return uuid.Nil
 	}
 	return agent.ID
@@ -179,10 +183,10 @@ func (b *BuiltinChecks) heartbeat(agentID uuid.UUID) (bool, error) {
 	return true, err
 }
 
-// targets returns what to check
+// targets returns what to check. Jobs report themselves, see Jobs.
 func (b *BuiltinChecks) targets(agentID uuid.UUID) ([]checker.Target, error) {
 	var svcs []models.Service
-	if err := b.db.Where("agent_id = ?", agentID).Find(&svcs).Error; err != nil {
+	if err := b.db.Where("agent_id = ? AND type <> ?", agentID, Heartbeat).Find(&svcs).Error; err != nil {
 		return nil, err
 	}
 	targets := make([]checker.Target, 0, len(svcs))

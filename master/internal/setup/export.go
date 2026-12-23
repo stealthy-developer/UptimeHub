@@ -1,0 +1,158 @@
+package setup
+
+import (
+	"regexp"
+	"slices"
+	"strings"
+
+	yaml "github.com/goccy/go-yaml"
+	"gorm.io/gorm"
+
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
+	"github.com/stealthy-developer/UptimeHub/master/internal/services"
+)
+
+const exportNote = `# Services, alerts and the look of the status page, for CONFIG_FILE.
+# How to use it: https://github.com/stealthy-developer/UptimeHub/blob/main/docs/config-file.md
+#
+# Services that agents and Docker find by themselves are not in here. Secrets
+# are left out: give the server the environment variables in ${...}.
+
+`
+
+// Export writes what is set up now as a file to start with. Applying it
+// changes nothing, because services and channels are recognized by their name.
+func Export(db *gorm.DB) ([]byte, error) {
+	var file File
+	var site models.Site
+	if err := db.Limit(1).Find(&site, "id = ?", models.SiteID).Error; err != nil {
+		return nil, err
+	}
+	if look := (StatusPage{Title: literal(site.Title), Description: literal(site.Description), Homepage: literal(site.Homepage), Color: site.Color}); look != (StatusPage{}) {
+		file.StatusPage = &look
+	}
+
+	agents, err := loadAgents(db)
+	if err != nil {
+		return nil, err
+	}
+	var svcs []models.Service
+	if err := db.Where("source <> ?", models.SourceDiscovered).Order("group_name, name, created_at").Find(&svcs).Error; err != nil {
+		return nil, err
+	}
+	taken := map[string]bool{}
+	for _, svc := range svcs {
+		s := exportService(svc, agents)
+		if taken[s.Name] && s.ID == "" {
+			s.ID = svc.ID.String() // the file tells services apart by name
+		}
+		taken[s.Name] = true
+		file.Services = append(file.Services, s)
+	}
+
+	var channels []models.NotificationChannel
+	if err := db.Order("name, created_at").Find(&channels).Error; err != nil {
+		return nil, err
+	}
+	named := map[string]bool{}
+	for _, channel := range channels {
+		if named[channel.Name] {
+			continue // the file takes the first; the other stays in the admin
+		}
+		named[channel.Name] = true
+		file.Alerts = append(file.Alerts, exportChannel(channel))
+	}
+
+	data, err := yaml.MarshalWithOptions(file, yaml.IndentSequence(true))
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(exportNote), data...), nil
+}
+
+func exportService(svc models.Service, agents agentList) Service {
+	s := Service{Name: svc.Name, Group: svc.GroupName, Public: svc.IsPublic}
+	if id, ok := strings.CutPrefix(svc.DiscoveryKey, keyPrefix); ok && id != svc.Name {
+		s.ID = id
+	}
+	switch svc.Type {
+	case services.Heartbeat:
+		s.Every, s.Grace = writeSeconds(svc.JobEvery), writeSeconds(svc.JobGrace)
+		return s
+	case services.ContainerCheck:
+		s.Container = svc.URL
+	case "tcp":
+		s.TCP = literal(svc.URL)
+	default:
+		s.URL = literal(svc.URL)
+	}
+	if svc.AgentID != nil && svc.Type != services.ContainerCheck {
+		for _, a := range agents {
+			if a.ID == *svc.AgentID && !a.BuiltIn {
+				if s.Agent = a.Name; !agents.only(a.Name) {
+					s.Agent = a.ID.String()
+				}
+			}
+		}
+	}
+	// Only what isn't as usual
+	if svc.CheckInterval != 30 {
+		s.Interval = writeSeconds(svc.CheckInterval)
+	}
+	if svc.Timeout != 10 {
+		s.Timeout = writeSeconds(svc.Timeout)
+	}
+	if svc.Retries != 3 {
+		s.Retries = &svc.Retries
+	}
+	if svc.FailureThreshold != 3 {
+		s.Failures = &svc.FailureThreshold
+	}
+	return s
+}
+
+// only reports whether just one agent has this name
+func (l agentList) only(name string) bool {
+	_, warning := l.find(name)
+	return warning == ""
+}
+
+var notInVariable = regexp.MustCompile(`[^A-Z0-9]+`)
+
+func exportChannel(channel models.NotificationChannel) Alert {
+	a := Alert{Name: channel.Name, Type: channel.Type, Config: map[string]interface{}{}}
+	if !channel.Enabled {
+		a.Enabled = &channel.Enabled
+	}
+	variable := func(names ...string) string {
+		name := strings.ToUpper("alert_" + channel.Name + "_" + strings.Join(names, "_"))
+		return "${" + strings.Trim(notInVariable.ReplaceAllString(name, "_"), "_") + "}"
+	}
+	for name, value := range channel.Config {
+		if text, ok := value.(string); ok && text == "" {
+			continue
+		}
+		switch headers, isMap := value.(map[string]interface{}); {
+		case slices.Contains(notifier.SecretFields[channel.Type], name):
+			a.Config[name] = variable(name)
+		case isMap && slices.Contains(notifier.SecretMaps[channel.Type], name):
+			hidden := map[string]interface{}{}
+			for header := range headers {
+				hidden[header] = variable(name, header)
+			}
+			a.Config[name] = hidden
+		default:
+			if text, ok := value.(string); ok {
+				value = literal(text)
+			}
+			a.Config[name] = value
+		}
+	}
+	return a
+}
+
+// literal keeps ${...} in a text from being taken for a variable
+func literal(text string) string {
+	return strings.ReplaceAll(text, "${", "$${")
+}

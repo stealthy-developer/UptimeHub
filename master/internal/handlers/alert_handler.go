@@ -76,6 +76,11 @@ func (h *AlertHandler) UpdateChannel(c *gin.Context) {
 		return
 	}
 
+	if channel.Source == models.SourceFile {
+		c.JSON(http.StatusConflict, errInFile)
+		return
+	}
+
 	var req models.NotificationChannel
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request"})
@@ -106,6 +111,15 @@ func (h *AlertHandler) UpdateChannel(c *gin.Context) {
 // DeleteChannel deletes a channel
 func (h *AlertHandler) DeleteChannel(c *gin.Context) {
 	id := c.Param("id")
+	var channel models.NotificationChannel
+	if err := h.db.Limit(1).Find(&channel, "id = ?", id).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to delete channel"})
+		return
+	}
+	if channel.Source == models.SourceFile {
+		c.JSON(http.StatusConflict, errInFile)
+		return
+	}
 	if err := h.db.Delete(&models.NotificationChannel{}, "id = ?", id).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to delete channel"})
 		return

@@ -492,7 +492,7 @@ func (d *demo) seedIncidents() error {
 		started := d.now.Add(-inc.started)
 		desc := inc.desc
 		if !inc.manual {
-			desc = services.AutoIncidentDescription(inc.service)
+			desc = services.AutoIncidentDescription(&models.Service{Name: inc.service})
 		}
 		row := models.Incident{
 			ID: uuid.New(), ServiceID: &serviceID, Title: inc.title, Description: desc,

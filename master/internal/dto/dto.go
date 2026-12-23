@@ -7,7 +7,9 @@ import (
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
+	"github.com/stealthy-developer/UptimeHub/master/internal/setup"
 	"github.com/stealthy-developer/UptimeHub/master/internal/statuscopy"
+	"github.com/stealthy-developer/UptimeHub/master/internal/visitors"
 )
 
 // ─── Agent DTOs ─────────────────────────────────────────────────────
@@ -201,6 +203,31 @@ type SiteResponse struct {
 	models.Site
 	LogoURL string `json:"logo_url"` // empty without a logo
 	CopyURL string `json:"copy_url"` // of the copy that outlives this server; empty without one
+	Emails  bool   `json:"emails"`   // visitors can get news by email
+	InFile  bool   `json:"in_file"`  // set up in CONFIG_FILE, so the admin can't change it
+}
+
+// ConfigFileResponse tells what became of CONFIG_FILE
+type ConfigFileResponse struct {
+	Enabled bool `json:"enabled"`
+	*setup.State
+}
+
+// SubscribeRequest is somebody who wants news by email
+type SubscribeRequest struct {
+	Email string `json:"email" binding:"required,max=300"`
+}
+
+// SubscriberToken is what the links in those emails carry
+type SubscriberToken struct {
+	Token string `json:"token" binding:"required,max=100"`
+}
+
+// SubscribersResponse tells who gets news by email, and how sending it goes
+type SubscribersResponse struct {
+	Enabled bool `json:"enabled"`
+	*visitors.State
+	Subscribers []models.Subscriber `json:"subscribers"` // empty for viewers
 }
 
 // StatusCopyResponse tells how copying the status page goes
@@ -218,9 +245,12 @@ type UpdateSiteRequest struct {
 
 type CreateServiceRequest struct {
 	Name    string     `json:"name" binding:"required,max=255"`
-	Type    string     `json:"type" binding:"required,oneof=http tcp container"`
-	URL     string     `json:"url" binding:"required,max=2048"` // Custom validation in handler
+	Type    string     `json:"type" binding:"required,oneof=http tcp container heartbeat"`
+	URL     string     `json:"url" binding:"max=2048"` // see services.ValidateAddress
 	AgentID *uuid.UUID `json:"agent_id"`
+	// For a scheduled job, in seconds: how often it runs and how late it may be
+	JobEvery int `json:"job_every"`
+	JobGrace int `json:"job_grace"`
 	// 0 takes the default
 	CheckInterval    int    `json:"check_interval" binding:"min=0,max=86400"`
 	Timeout          int    `json:"timeout" binding:"min=0,max=300"`
@@ -234,8 +264,10 @@ type UpdateServiceRequest struct {
 	// AgentID moves a manual service to another agent
 	AgentID          *uuid.UUID `json:"agent_id"`
 	Name             *string    `json:"name" binding:"omitempty,min=1,max=255"`
-	Type             *string    `json:"type" binding:"omitempty,oneof=http tcp container"`
+	Type             *string    `json:"type" binding:"omitempty,oneof=http tcp container heartbeat"`
 	URL              *string    `json:"url" binding:"omitempty,max=2048"`
+	JobEvery         *int       `json:"job_every"`
+	JobGrace         *int       `json:"job_grace"`
 	CheckInterval    *int       `json:"check_interval" binding:"omitempty,min=1,max=86400"`
 	Timeout          *int       `json:"timeout" binding:"omitempty,min=1,max=300"`
 	Retries          *int       `json:"retries" binding:"omitempty,min=0,max=10"`
@@ -244,11 +276,18 @@ type UpdateServiceRequest struct {
 	GroupName        *string    `json:"group_name" binding:"omitempty,max=255"`
 }
 
+// ServiceResponse is a service that was just saved
+type ServiceResponse struct {
+	models.Service
+	PingPath string `json:"ping_path,omitempty"` // what a scheduled job calls
+}
+
 // ServiceDetail is what the admin UI's page of one service shows
 type ServiceDetail struct {
 	Service   models.Service    `json:"service"`
-	LastCheck *CheckDetail      `json:"last_check"` // null until the first check
-	Failures  []CheckDetail     `json:"failures"`   // of the last 7 days, newest first
+	PingPath  string            `json:"ping_path,omitempty"` // for admins: what a scheduled job calls
+	LastCheck *CheckDetail      `json:"last_check"`          // null until the first check
+	Failures  []CheckDetail     `json:"failures"`            // of the last 7 days, newest first
 	Uptime    ServiceUptime     `json:"uptime"`
 	Hours     int               `json:"hours"`        // time range of points
 	StepSecs  int               `json:"step_seconds"` // time one point covers

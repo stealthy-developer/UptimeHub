@@ -8,7 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stealthy-developer/UptimeHub/master/internal/mail"
 	"github.com/stealthy-developer/UptimeHub/master/internal/statuscopy"
+	"github.com/stealthy-developer/UptimeHub/master/internal/visitors"
 )
 
 // The databases UptimeHub can keep its data in
@@ -87,6 +89,14 @@ type Config struct {
 	// StatusCopy is where a copy of the status page is kept, for when this
 	// server is down; off without a place
 	StatusCopy statuscopy.Config
+
+	// Visitors is the mail server for news to people who sign up for it on the
+	// status page; off without one
+	Visitors visitors.Config
+
+	// File is a YAML file with services, alert channels and the look of the
+	// status page, see package setup; empty when all of that is in the admin
+	File string
 
 	// OIDC is single sign-on with a company login; off without an issuer
 	OIDC OIDC
@@ -176,6 +186,17 @@ func Load() *Config {
 		URL:       strings.TrimSpace(getEnv("STATUS_COPY_URL", "")),
 		Interval:  time.Duration(getEnvInt("STATUS_COPY_INTERVAL", 60)) * time.Second,
 	}
+	cfg.Visitors = visitors.Config{
+		Server: mail.Server{
+			Host:     strings.TrimSpace(getEnv("SMTP_HOST", "")),
+			Port:     getEnvInt("SMTP_PORT", 587),
+			User:     strings.TrimSpace(getEnv("SMTP_USER", "")),
+			Password: getEnv("SMTP_PASSWORD", ""),
+		},
+		From:      strings.TrimSpace(getEnv("SMTP_FROM", "")),
+		PublicURL: cfg.PublicURL,
+	}
+	cfg.File = strings.TrimSpace(getEnv("CONFIG_FILE", ""))
 	cfg.MetricsServices = getEnvBool("METRICS_SERVICES", cfg.MetricsToken != "")
 	defaultFormat := "json"
 	if cfg.IsDevelopment() {
@@ -244,6 +265,9 @@ func (c *Config) Validate() error {
 		return err
 	}
 	if err := c.StatusCopy.Validate(); err != nil {
+		return err
+	}
+	if err := c.Visitors.Validate(); err != nil {
 		return err
 	}
 	if c.DBDriver == SQLite && c.JWTSecret == "" {

@@ -6,10 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"regexp"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -17,17 +14,19 @@ import (
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
 const maxLogoBytes = 256 << 10
-
-var siteColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // SiteHandler handles how the status page looks: its name, logo and color
 type SiteHandler struct {
 	db *gorm.DB
 	// copyURL is where the copy of the status page is; empty when it has none
 	copyURL string
+	emails  bool
+	// inFile tells whether CONFIG_FILE says how the page looks; it may be nil
+	inFile func() bool
 }
 
 // NewSiteHandler creates a new SiteHandler
@@ -43,8 +42,14 @@ func loadSite(db *gorm.DB) (models.Site, error) {
 	return site, err
 }
 
+// OfferEmails puts a button for news by email on the status page
+func (h *SiteHandler) OfferEmails() { h.emails = true }
+
+// FollowFile makes a file say how the page looks, whenever inFile is true
+func (h *SiteHandler) FollowFile(inFile func() bool) { h.inFile = inFile }
+
 func (h *SiteHandler) response(site models.Site) dto.SiteResponse {
-	out := dto.SiteResponse{Site: site, CopyURL: h.copyURL}
+	out := dto.SiteResponse{Site: site, CopyURL: h.copyURL, Emails: h.emails, InFile: h.inFile != nil && h.inFile()}
 	if len(site.Logo) > 0 {
 		// Another address for each logo, so that browsers can keep it
 		out.LogoURL = fmt.Sprintf("/api/site/logo?v=%d", site.UpdatedAt.UnixMilli())
@@ -79,6 +84,10 @@ func (h *SiteHandler) Logo(c *gin.Context) {
 
 // Update handles PUT /api/admin/site
 func (h *SiteHandler) Update(c *gin.Context) {
+	if h.inFile != nil && h.inFile() {
+		c.JSON(http.StatusConflict, errInFile)
+		return
+	}
 	var req dto.UpdateSiteRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
@@ -91,30 +100,11 @@ func (h *SiteHandler) Update(c *gin.Context) {
 		Homepage:    strings.TrimSpace(req.Homepage),
 		Color:       strings.ToLower(strings.TrimSpace(req.Color)),
 	}
-	if err := validateSite(site); err != nil {
+	if err := services.ValidateSite(site); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid settings", Message: err.Error()})
 		return
 	}
 	h.save(c, site, "title", "description", "homepage", "color")
-}
-
-func validateSite(site models.Site) error {
-	if utf8.RuneCountInString(site.Title) > 80 {
-		return errors.New("the name can be 80 characters long")
-	}
-	if utf8.RuneCountInString(site.Description) > 300 {
-		return errors.New("the description can be 300 characters long")
-	}
-	if site.Color != "" && !siteColor.MatchString(site.Color) {
-		return errors.New("the color must look like #2563eb")
-	}
-	if site.Homepage != "" {
-		u, err := url.Parse(site.Homepage)
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || len(site.Homepage) > 2048 {
-			return errors.New("the website must be an address that starts with https:// or http://")
-		}
-	}
-	return nil
 }
 
 // SetLogo handles PUT /api/admin/site/logo. The body is the image itself.

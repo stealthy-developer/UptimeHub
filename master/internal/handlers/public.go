@@ -167,7 +167,7 @@ func toPublicIncident(inc models.Incident) dto.PublicIncident {
 		// Older automatic incidents embedded the service URL in their
 		// description; always show the URL-free wording publicly
 		if !inc.IsManual {
-			out.Description = services.AutoIncidentDescription(inc.Service.Name)
+			out.Description = services.AutoIncidentDescription(inc.Service)
 		}
 	}
 

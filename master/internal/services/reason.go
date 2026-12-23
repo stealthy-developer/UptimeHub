@@ -48,6 +48,11 @@ func FailureReason(check models.CheckResult) string {
 	if strings.HasPrefix(check.ErrorMessage, "Container ") {
 		return check.ErrorMessage
 	}
+	// So do scheduled jobs, in the first line
+	if strings.HasPrefix(check.ErrorMessage, jobLate) || strings.HasPrefix(check.ErrorMessage, jobFailed) {
+		reason, _, _ := strings.Cut(check.ErrorMessage, "\n")
+		return reason
+	}
 	if reason, _, ok := strings.Cut(check.ErrorMessage, ":"); ok && strings.HasPrefix(reason, "Docker ") {
 		return reason
 	}

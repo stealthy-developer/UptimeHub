@@ -59,12 +59,16 @@ func NewHTTPMetrics(reg *metrics.Registry) *HTTPMetrics {
 }
 
 // quietRoutes are probed often; they are logged at debug level unless they fail.
-var quietRoutes = map[string]bool{"/health": true, "/livez": true, "/readyz": true, "/metrics": true, WebRoute: true}
+var quietRoutes = map[string]bool{"/health": true, "/livez": true, "/readyz": true, "/metrics": true, WebRoute: true, PingRoute: true, PingRoute + "/:result": true}
 
 // WebRoute is the route recorded for the web pages and their files, which
 // have no route pattern of their own. Handlers that serve them set it as
 // "route" in the context.
 const WebRoute = "web"
+
+// PingRoute is where scheduled jobs report. The key in the address is a secret,
+// so the log has the route instead.
+const PingRoute = "/ping/:key"
 
 // AccessLog writes one structured log line per request and records request
 // metrics. Routes are the matched patterns (/api/status/:id), so metrics
@@ -89,6 +93,10 @@ func AccessLog(m *HTTPMetrics) gin.HandlerFunc {
 			m.Duration.Observe(elapsed.Seconds(), method, route)
 		}
 
+		path := c.Request.URL.Path
+		if strings.HasPrefix(route, PingRoute) {
+			path = route
+		}
 		level := slog.LevelInfo
 		switch {
 		case status >= 500:
@@ -100,7 +108,7 @@ func AccessLog(m *HTTPMetrics) gin.HandlerFunc {
 			"request_id", logSafe(c.GetString("request_id")),
 			"method", method,
 			"route", logSafe(route),
-			"path", logSafe(c.Request.URL.Path),
+			"path", logSafe(path),
 			"status", status,
 			"duration_ms", float64(elapsed.Microseconds())/1000,
 			"bytes", c.Writer.Size(),
