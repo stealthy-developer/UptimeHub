@@ -161,3 +161,34 @@ func TestSafeDefaults(t *testing.T) {
 		})
 	}
 }
+
+func TestMail(t *testing.T) {
+	t.Setenv("DB_DRIVER", "sqlite")
+	good := map[string]string{"SMTP_HOST": " smtp.example.com ", "SMTP_FROM": "Acme <status@example.com>", "PUBLIC_URL": "https://status.example.com/"}
+	for _, tt := range []struct {
+		name  string
+		extra map[string]string
+		ok    bool
+	}{
+		{"all that is needed", nil, true},
+		{"off", map[string]string{"SMTP_HOST": "", "SMTP_FROM": "", "PUBLIC_URL": ""}, true},
+		{"no sender", map[string]string{"SMTP_FROM": ""}, false},
+		{"no public address", map[string]string{"PUBLIC_URL": ""}, false},
+		{"bad port", map[string]string{"SMTP_PORT": "0"}, false},
+		{"only a password", map[string]string{"SMTP_PASSWORD": "x"}, false},
+		{"a login", map[string]string{"SMTP_USER": "u", "SMTP_PASSWORD": "x", "SMTP_PORT": "465"}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for key, value := range good {
+				t.Setenv(key, value)
+			}
+			for key, value := range tt.extra {
+				t.Setenv(key, value)
+			}
+			cfg := Load()
+			if err := cfg.Validate(); (err == nil) != tt.ok {
+				t.Errorf("Validate() = %v", err)
+			}
+		})
+	}
+}

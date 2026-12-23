@@ -129,7 +129,7 @@ func TestWhatIsInTheFile(t *testing.T) {
 func TestSubscribers(t *testing.T) {
 	a := newAPI(t, "uptimehub_api_subscribers")
 	inbox := mailtest.New(t)
-	service := visitors.New(a.db, visitors.Config{Server: mail.Server{Host: inbox.Host, Port: inbox.Port}, From: "status@example.com", PublicURL: "https://status.example.com"})
+	service := visitors.New(a.db, mail.Account{Server: mail.Server{Host: inbox.Host, Port: inbox.Port}, From: "status@example.com"}, "https://status.example.com")
 	service.Start(t.Context())
 	h, off := handlers.NewSubscriberHandler(a.db, service), handlers.NewSubscriberHandler(a.db, nil)
 	r := gin.New()

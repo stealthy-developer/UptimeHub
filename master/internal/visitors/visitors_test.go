@@ -25,7 +25,7 @@ type visitorTest struct {
 
 func newVisitorTest(t *testing.T, name string) *visitorTest {
 	db, inbox := dbtest.New(t, name), mailtest.New(t)
-	service := New(db, Config{Server: mail.Server{Host: inbox.Host, Port: inbox.Port}, From: "status@example.com", PublicURL: "https://status.example.com/"})
+	service := New(db, mail.Account{Server: mail.Server{Host: inbox.Host, Port: inbox.Port}, From: "status@example.com"}, "https://status.example.com/")
 	v := &visitorTest{T: t, db: db, inbox: inbox, service: service, now: time.Now().Truncate(time.Second)}
 	v.create(&models.Site{ID: models.SiteID, Title: "Acme"})
 	return v
@@ -222,8 +222,8 @@ func TestDelivery(t *testing.T) {
 	v.inbox.Refuse["full@example.org"] = "452 mailbox full"
 	v.inbox.Refuse["gone@example.org"] = "550 no such user"
 
-	port := v.service.cfg.Server.Port
-	v.service.cfg.Server.Port = 1 // nothing listens there
+	port := v.service.account.Server.Port
+	v.service.account.Server.Port = 1 // nothing listens there
 	v.incident(nil, "Phones don't work", v.now)
 	if err := v.service.process(context.Background(), v.now.Add(3*time.Minute)); err == nil {
 		t.Error("no error without a mail server")
@@ -233,8 +233,8 @@ func TestDelivery(t *testing.T) {
 	}
 
 	// Another process carries on where this one stopped
-	again := New(v.db, v.service.cfg)
-	again.cfg.Server.Port = port
+	again := New(v.db, v.service.account, v.service.publicURL)
+	again.account.Server.Port = port
 	v.service = again
 	if got := v.at(6 * time.Minute); len(got) != 1 || got[0].To != "ana@example.org" {
 		t.Errorf("got %+v", got)
@@ -263,23 +263,5 @@ func TestOldNews(t *testing.T) {
 	v.incident(nil, "Phones don't work", v.now.Add(-5*time.Hour))
 	if got := v.at(0); len(got) != 0 {
 		t.Errorf("got %+v", got)
-	}
-}
-
-func TestValidate(t *testing.T) {
-	good := Config{Server: mail.Server{Host: "smtp.example.com", Port: 587}, From: "status@example.com", PublicURL: "https://status.example.com"}
-	for name, change := range map[string]func(*Config){
-		"":                  func(*Config) {},
-		"off":               func(c *Config) { *c = Config{} },
-		"no sender":         func(c *Config) { c.From = "" },
-		"no public URL":     func(c *Config) { c.PublicURL = "" },
-		"no port":           func(c *Config) { c.Server.Port = 0 },
-		"only the password": func(c *Config) { c.Server.Password = "x" },
-	} {
-		cfg := good
-		change(&cfg)
-		if err := cfg.Validate(); (err != nil) != (name != "" && name != "off") {
-			t.Errorf("%s: %v", name, err)
-		}
 	}
 }

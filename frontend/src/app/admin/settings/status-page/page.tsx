@@ -6,6 +6,7 @@ import { ExternalLink, Palette } from 'lucide-react';
 import CopyField from '@/components/CopyField';
 import Logo from '@/components/Logo';
 import StatusCopy from '@/components/StatusCopy';
+import Subscribers from '@/components/Subscribers';
 import { apiErrorMessage, deleteLogo, updateSite, uploadLogo } from '@/lib/api';
 import { badgeMarkdown, siteName, type Site } from '@/lib/site';
 import { useSite } from '@/lib/useSite';
@@ -88,7 +89,10 @@ export default function StatusPageSettings() {
                 </div>
 
                 {/* Loaded first: the fields only take their first value */}
-                {site && (
+                {site?.in_file && (
+                    <p className="text-sm text-slate-400">The name, text, website and color come from the file, so change them there. The logo stays here.</p>
+                )}
+                {site && !site.in_file && (
                     <form onSubmit={handleSubmit} className="space-y-4">
                         <label className="block text-sm font-medium text-slate-300">
                             Name
@@ -113,6 +117,8 @@ export default function StatusPageSettings() {
                     </form>
                 )}
             </div>
+
+            <Subscribers />
 
             <StatusCopy />
 

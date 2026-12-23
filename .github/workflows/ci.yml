@@ -65,7 +65,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: master/go.sum
       # The other tests job runs the same tests on SQLite
-      - run: go test -race -p 1 ./internal/database/... ./internal/handlers/... ./internal/services/...
+      - run: go test -race -p 1 ./internal/database/... ./internal/handlers/... ./internal/services/... ./internal/setup/... ./internal/visitors/...
 
   lint:
     name: Go ${{ matrix.module }} (golangci-lint)
@@ -123,7 +123,7 @@ jobs:
           done
       - name: Every page is a file the master can serve
         run: |
-          for page in index 404 admin admin/login admin/services admin/services/detail; do
+          for page in index 404 subscribe admin admin/login admin/services admin/services/detail; do
             test -s "out/$page.html" || { echo "::error::out/$page.html is missing"; exit 1; }
           done
       - name: npm audit (production dependencies)

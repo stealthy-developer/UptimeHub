@@ -87,14 +87,14 @@ export interface Agent {
     created_at: string;
 }
 
-export type ServiceType = 'http' | 'tcp' | 'container';
+export type ServiceType = 'http' | 'tcp' | 'container' | 'heartbeat';
 
 export interface Service {
     id: string;
     agent_id: string | null;
     name: string;
     type: ServiceType;
-    source: 'manual' | 'discovered';
+    source: 'manual' | 'discovered' | 'file';
     url: string;
     check_interval: number;
     timeout: number;
@@ -106,6 +106,11 @@ export interface Service {
     discovery_key?: string; // starts with docker/ for a container
     version?: string; // what runs behind it, such as its image
     cert_expires_at?: string; // for https addresses
+    // For scheduled jobs (type heartbeat), in seconds
+    job_every?: number;
+    job_grace?: number;
+    last_ping_at?: string; // left out until the first report
+    last_ping_problem?: string;
     created_at: string;
     updated_at: string;
     agent?: Agent;
@@ -167,6 +172,7 @@ export interface NotificationChannel {
     type: ChannelType;
     config: Record<string, any>;
     enabled: boolean;
+    source: 'manual' | 'file';
     created_at: string;
     updated_at: string;
 }
@@ -203,6 +209,7 @@ export interface CheckPoint {
 
 export interface ServiceDetail {
     service: Service;
+    ping_path?: string; // for admins: what a scheduled job calls
     last_check: CheckDetail | null;
     failures: CheckDetail[]; // of the last 7 days, newest first
     uptime: { day: number | null; week: number | null; month: number | null; quarter: number | null };
@@ -241,4 +248,27 @@ export interface StatusCopyState {
     problem: string;
     problem_since: string | null;
     address_problem: string;
+}
+
+// Visitors who get news by email; the rest is only there with a mail server
+export interface SubscribersState {
+    enabled: boolean;
+    confirmed: number;
+    waiting: number; // haven't opened the link yet
+    problem: string;
+    problem_since: string | null;
+    last_mail_at: string | null;
+    subscribers: { id: string; email: string; confirmed_at: string; failures: number }[];
+}
+
+// What became of CONFIG_FILE; the rest is only there with a file
+export interface ConfigFileState {
+    enabled: boolean;
+    file: string;
+    applied_at: string | null;
+    problems: string[];
+    warnings: string[];
+    services: number;
+    alerts: number;
+    status_page: boolean;
 }

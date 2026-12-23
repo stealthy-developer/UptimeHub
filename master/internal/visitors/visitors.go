@@ -62,38 +62,6 @@ const (
 	keepMails = 30 * 24 * time.Hour
 )
 
-// Config is the mail server and who the emails come from
-type Config struct {
-	Server mail.Server
-	From   string
-	// PublicURL is where people open the status page. The links in emails
-	// lead there.
-	PublicURL string
-}
-
-// On reports whether there is a mail server
-func (c Config) On() bool { return c.Server.Host != "" }
-
-// Validate finds settings that would only fail when the first email is sent
-func (c Config) Validate() error {
-	if !c.On() {
-		return nil
-	}
-	if _, err := netmail.ParseAddress(c.From); err != nil {
-		return errors.New("SMTP_HOST needs SMTP_FROM, the address that emails come from")
-	}
-	if c.PublicURL == "" {
-		return errors.New("SMTP_HOST needs PUBLIC_URL, because emails to visitors link to the status page")
-	}
-	if c.Server.Port < 1 || c.Server.Port > 65535 {
-		return errors.New("SMTP_PORT must be a port, such as 587")
-	}
-	if (c.Server.User == "") != (c.Server.Password == "") {
-		return errors.New("SMTP_USER and SMTP_PASSWORD go together")
-	}
-	return nil
-}
-
 // State tells how sending goes
 type State struct {
 	Confirmed int64 `json:"confirmed"`
@@ -106,8 +74,11 @@ type State struct {
 
 // Service keeps the subscriptions and sends the emails
 type Service struct {
-	db  *gorm.DB
-	cfg Config
+	db      *gorm.DB
+	account mail.Account
+	// publicURL is where people open the status page. The links in emails
+	// lead there.
+	publicURL string
 
 	letters chan letter // to one person, on its way
 
@@ -123,9 +94,8 @@ type Service struct {
 type letter struct{ to, subject, text, token string }
 
 // New creates the service; Start sends the emails
-func New(db *gorm.DB, cfg Config) *Service {
-	cfg.PublicURL = strings.TrimRight(cfg.PublicURL, "/")
-	return &Service{db: db, cfg: cfg, letters: make(chan letter, 100)}
+func New(db *gorm.DB, account mail.Account, publicURL string) *Service {
+	return &Service{db: db, account: account, publicURL: strings.TrimRight(publicURL, "/"), letters: make(chan letter, 100)}
 }
 
 // Start sends emails until ctx is cancelled
@@ -157,7 +127,7 @@ func (s *Service) Start(ctx context.Context) {
 			}
 		}
 	}()
-	log.Printf("✉️  Visitors of the status page can get news by email, sent through %s", s.cfg.Server.Host)
+	log.Printf("✉️  Visitors of the status page can get news by email, sent through %s", s.account.Server.Host)
 }
 
 // ─── Subscriptions ──────────────────────────────────────────────────
@@ -249,7 +219,7 @@ func (s *Service) byToken(token string) (*models.Subscriber, error) {
 func (s *Service) SendTest(to string) error {
 	name := s.siteName()
 	return s.send(letter{to: to, subject: "Test: news about " + name,
-		text: "This is a test. Emails to the visitors of your status page arrive.\n\n" + s.cfg.PublicURL + "\n"})
+		text: "This is a test. Emails to the visitors of your status page arrive.\n\n" + s.publicURL + "\n"})
 }
 
 // State tells how many subscriptions there are and how sending goes
@@ -307,21 +277,21 @@ func (s *Service) siteName() string {
 // link leads to the page where people confirm or leave. It only shows a
 // button: some mail programs open every link to look for viruses.
 func (s *Service) link(what, token string) string {
-	return s.cfg.PublicURL + "/subscribe?" + what + "=" + token
+	return s.publicURL + "/subscribe?" + what + "=" + token
 }
 
 // from adds the status page's name to the sender, unless it has one
 func (s *Service) from(name string) string {
-	address, err := netmail.ParseAddress(s.cfg.From)
+	address, err := netmail.ParseAddress(s.account.From)
 	if err != nil || address.Name != "" {
-		return s.cfg.From
+		return s.account.From
 	}
 	address.Name = name
 	return address.String()
 }
 
 func (s *Service) send(l letter) error {
-	err := s.cfg.Server.Send(mail.Message{From: s.from(s.siteName()), To: []string{l.to}, Subject: l.subject, Text: l.text, Headers: s.headers(l.token)})
+	err := s.account.Server.Send(mail.Message{From: s.from(s.siteName()), To: []string{l.to}, Subject: l.subject, Text: l.text, Headers: s.headers(l.token)})
 	s.remember(err)
 	return err
 }
@@ -332,7 +302,7 @@ func (s *Service) headers(token string) map[string]string {
 		return nil
 	}
 	return map[string]string{
-		"List-Unsubscribe":      "<" + s.cfg.PublicURL + "/api/subscribers/unsubscribe?token=" + token + ">",
+		"List-Unsubscribe":      "<" + s.publicURL + "/api/subscribers/unsubscribe?token=" + token + ">",
 		"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
 	}
 }
@@ -340,7 +310,7 @@ func (s *Service) headers(token string) map[string]string {
 func (s *Service) newsMessage(m models.VisitorMail, person models.Subscriber, name string) mail.Message {
 	return mail.Message{
 		From: s.from(name), To: []string{person.Email}, Subject: m.Subject, Headers: s.headers(person.Token),
-		Text: m.Body + "\n\nThe status page: " + s.cfg.PublicURL + "\n\n--\nYou asked for this news on the status page. If you don't want it any more:\n" + s.link("leave", person.Token) + "\n",
+		Text: m.Body + "\n\nThe status page: " + s.publicURL + "\n\n--\nYou asked for this news on the status page. If you don't want it any more:\n" + s.link("leave", person.Token) + "\n",
 	}
 }
 
@@ -409,7 +379,7 @@ func (s *Service) deliver(ctx context.Context, now time.Time) (wait bool, err er
 				conn = nil
 			}
 			if conn == nil {
-				if conn, err = s.cfg.Server.Dial(); err != nil {
+				if conn, err = s.account.Server.Dial(); err != nil {
 					s.remember(err)
 					return true, s.giveUp(m, now, err)
 				}

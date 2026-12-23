@@ -23,6 +23,26 @@ type Server struct {
 	Timeout time.Duration
 }
 
+// Account is a mail server with the address that emails come from
+type Account struct {
+	Server Server
+	From   string // an address, or Name <address>
+}
+
+// Validate finds mistakes that would only show when the first email is sent
+func (a Account) Validate() error {
+	if _, err := sender(a.From); err != nil {
+		return err
+	}
+	if a.Server.Port < 1 || a.Server.Port > 65535 {
+		return fmt.Errorf("%d is not a port, such as 587", a.Server.Port)
+	}
+	if (a.Server.User == "") != (a.Server.Password == "") {
+		return errors.New("the user name and the password go together")
+	}
+	return nil
+}
+
 // implicitTLS is the port where the connection is encrypted from the start
 const implicitTLS = 465
 

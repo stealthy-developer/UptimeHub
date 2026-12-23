@@ -3,6 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getNotificationChannels, createNotificationChannel, updateNotificationChannel, deleteNotificationChannel, testNotificationChannel, apiErrorMessage } from '@/lib/api';
 import AlertLog from '@/components/AlertLog';
+import ConfigFile from '@/components/ConfigFile';
 import FireDrill from '@/components/FireDrill';
 import { channelConfig, channelKinds, channelTarget, channelTypes } from '@/lib/channels';
 import { useCanChange } from '@/lib/useMe';
@@ -130,6 +131,8 @@ export default function AlertsPage() {
                 </div>
             )}
 
+            <ConfigFile />
+
             {/* Create Form */}
             {showForm && (
                 <div className="glass-card p-6 animate-slide-up">
@@ -223,13 +226,13 @@ export default function AlertsPage() {
                                     {channelKinds[channel.type]?.label ?? channel.type}
                                 </span>
                                 {canChange && <div className="flex -mr-2">
-                                    <button
+                                    {channel.source !== 'file' && <button
                                         onClick={() => handleEdit(channel)}
                                         className="p-2 text-slate-400 hover:text-blue-400 transition-colors"
                                         title="Edit"
                                       >
                                           <Pencil className="w-4 h-4" />
-                                      </button>
+                                      </button>}
                                     <button
                                         onClick={() => testMutation.mutate(channel)}
                                         disabled={testMutation.isPending}
@@ -238,13 +241,13 @@ export default function AlertsPage() {
                                     >
                                         <Send className="w-4 h-4" />
                                     </button>
-                                    <button
+                                    {channel.source !== 'file' && <button
                                         onClick={() => { if (confirm(`Delete ${channel.name}?`)) deleteMutation.mutate(channel.id); }}
                                         className="p-2 text-slate-400 hover:text-red-400 transition-colors"
                                         title="Delete"
                                     >
                                         <Trash2 className="w-4 h-4" />
-                                    </button>
+                                    </button>}
                                 </div>}
                             </div>
                             <h3 className="text-lg font-semibold text-white mb-1">{channel.name}</h3>
@@ -262,6 +265,7 @@ export default function AlertsPage() {
                                     <AlertTriangle className="w-3 h-3" /> Disabled
                                 </span>
                             )}
+                            {channel.source === 'file' && <span className="ml-auto text-xs text-slate-500">Set up in the file</span>}
                         </div>
                     </div>
                 ))}

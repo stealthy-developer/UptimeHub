@@ -6,7 +6,7 @@ import type { ServiceStatus, Incident, MaintenanceWindow, UptimeDayStatus } from
 import Logo from '@/components/Logo';
 import { overall, siteName } from '@/lib/site';
 import { useSite } from '@/lib/useSite';
-import { AlertTriangle, CheckCircle2, XCircle, Clock, Rss, Wrench } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, XCircle, Clock, Mail, Rss, Wrench } from 'lucide-react';
 
 export default function StatusPage() {
     const site = useSite('Status');
@@ -51,12 +51,19 @@ export default function StatusPage() {
                         {site?.homepage ? <a href={site.homepage}><Logo site={site} /></a> : <Logo site={site} />}
                         <h1 className="text-xl font-bold text-white truncate">{siteName(site)}</h1>
                     </div>
-                    <a
-                        href="/admin/login"
-                        className="text-sm text-slate-500 hover:text-slate-300 transition-colors"
-                    >
-                        Admin
-                    </a>
+                    <div className="flex items-center gap-4 shrink-0">
+                        {site?.emails && (
+                            <a href="/subscribe" className="text-sm text-slate-200 border border-slate-700 hover:border-slate-500 rounded-lg px-3 py-1.5 inline-flex items-center gap-1.5 transition-colors">
+                                <Mail className="w-4 h-4" /> Get news<span className="hidden sm:inline"> by email</span>
+                            </a>
+                        )}
+                        <a
+                            href="/admin/login"
+                            className="text-sm text-slate-500 hover:text-slate-300 transition-colors"
+                        >
+                            Admin
+                        </a>
+                    </div>
                 </div>
             </header>
 

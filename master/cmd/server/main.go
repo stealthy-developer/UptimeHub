@@ -154,8 +154,8 @@ func main() {
 
 	// News by email for the status page's visitors
 	var visitorMails *visitors.Service
-	if cfg.Visitors.On() {
-		visitorMails = visitors.New(db, cfg.Visitors)
+	if cfg.Mail.Server.Host != "" {
+		visitorMails = visitors.New(db, cfg.Mail, cfg.PublicURL)
 		visitorMails.Start(ctx)
 		siteHandler.OfferEmails()
 		handlers.RegisterVisitorMetrics(registry, visitorMails)
@@ -201,17 +201,18 @@ func main() {
 	r.GET("/feed.atom", publicHandler.Feed)
 
 	// News by email
-	mails := r.Group("/api/subscribers", middleware.LimitBody(maxStrangerBody))
-	{
-		mails.POST("", subscriberHandler.Subscribe)
-		mails.POST("/confirm", subscriberHandler.Confirm)
-		mails.POST("/unsubscribe", subscriberHandler.Unsubscribe)
-	}
+	r.POST("/api/subscribers", middleware.LimitBody(maxStrangerBody), subscriberHandler.Subscribe)
+	r.POST("/api/subscribers/confirm", middleware.LimitBody(maxStrangerBody), subscriberHandler.Confirm)
+	r.POST("/api/subscribers/unsubscribe", middleware.LimitBody(maxStrangerBody), subscriberHandler.Unsubscribe)
 
 	// Scheduled jobs report here. The key in the address is all they need.
-	for _, route := range []string{middleware.PingRoute, middleware.PingRoute + "/:result"} {
-		r.Match([]string{http.MethodGet, http.MethodHead, http.MethodPost}, route, handlers.Ping(jobs))
-	}
+	ping := handlers.Ping(jobs)
+	r.GET("/ping/:key", ping)
+	r.HEAD("/ping/:key", ping)
+	r.POST("/ping/:key", ping)
+	r.GET("/ping/:key/:result", ping)
+	r.HEAD("/ping/:key/:result", ping)
+	r.POST("/ping/:key/:result", ping)
 
 	// ─── Agent API (agent token auth) ───────────────────────────────
 	// Registration endpoint (no auth — agents register to get a token)
