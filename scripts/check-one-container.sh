@@ -159,6 +159,31 @@ file_says '.problems == [] and .services == 1' || fail "the new file is not in u
 docker rm -f uh-one > /dev/null
 docker volume rm uh-one-data > /dev/null
 
+echo "── Upgrade from the last release, and back"
+last=$(git ls-remote --tags --refs https://github.com/stealthy-developer/UptimeHub 'v*' | sed 's|.*/v||' | grep -vx "$(sed -n 's/^version: //p' deploy/helm/uptimehub/Chart.yaml)" | sort -V | tail -1)
+with_version() { # image
+  docker rm -f uh-one > /dev/null 2>&1 || true
+  docker run -d --name uh-one -v uh-one-data:/data -e ADMIN_PASSWORD=correct-horse-1 -p 18082:8080 "$1" > /dev/null
+  wait_for "$base" || fail "$1 did not become ready"
+}
+with_version "${image%:*}:$last"
+token=$(sign_in "$base" correct-horse-1)
+builtin_agent || fail "there is no built-in agent"
+api "$base/api/admin/services" -o /dev/null -d "{\"name\":\"Shop\",\"type\":\"http\",\"url\":\"http://localhost:8080/livez\",\"agent_id\":\"$agent\",\"check_interval\":5,\"is_public\":true}"
+service_is Shop up || fail "the service did not come up in $last"
+api "$base/api/admin/incidents" -o /dev/null -d '{"title":"Old news","severity":"minor","status":"investigating","description":"From before"}'
+known() { api "$base/api/admin/services" | jq -c '[.[] | {id, name, type, url, is_public, agent_id, source}]'; api "$base/api/admin/incidents" | jq -c '[.[] | {id, title, status}]'; }
+before=$(known)
+grep -q "Old news" <<< "$before" || fail "the incident is missing in $last"
+for version in "$image" "${image%:*}:$last"; do
+  with_version "$version"
+  [ "$(known)" = "$before" ] || fail "$version has other services or incidents, or another session"
+  service_is Shop up || fail "$version does not check the service"
+done
+docker rm -f uh-one > /dev/null
+docker volume rm uh-one-data > /dev/null
+echo "from $last and back: nothing is lost"
+
 echo "── News by email for visitors, with a real mail server"
 base=http://localhost:18084 inbox=http://localhost:18087
 docker run -d --name uh-one-mail -p 18087:8025 -p 18088:1025 -e MP_SMTP_AUTH="uptimehub:a-secret" -e MP_SMTP_AUTH_ALLOW_INSECURE=true axllent/mailpit:v1.31.5 > /dev/null
