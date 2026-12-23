@@ -59,8 +59,8 @@ export default function SubscribePage() {
                 onSubmit={(e) => { e.preventDefault(); ask.mutate(String(new FormData(e.currentTarget).get('email') ?? '')); }}
                 className="space-y-4"
             >
-                <h1 className="text-xl font-bold text-white">Get news about {name} by email</h1>
-                <p className="text-sm text-slate-400">We write when there is an incident or planned maintenance, and use your address for nothing else.</p>
+                <h1 className="text-xl font-bold text-white">News about {name}</h1>
+                <p className="text-sm text-slate-400">We send you an email when there is an incident or planned maintenance, and use your address for nothing else.</p>
                 <label className="block text-sm font-medium text-slate-300">
                     Email address
                     <input name="email" type="email" autoComplete="email" maxLength={254} className="input-field mt-1" placeholder="you@example.com" required />

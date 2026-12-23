@@ -276,7 +276,7 @@ async function captureNews() {
     watchPolicy(page);
     await page.goto(`${BASE_URL}/`);
     await page.getByRole('link', { name: /Get news/ }).click();
-    await settle(page, 'Get news about Northsea Shop by email');
+    await settle(page, 'News about Northsea Shop');
     await shot(page, 'subscribe.png');
     await page.locator('input[name="email"]').fill('visitor@example.com');
     await page.getByRole('button', { name: 'Send me the link to confirm' }).click();

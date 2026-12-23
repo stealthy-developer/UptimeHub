@@ -53,8 +53,8 @@ export default function StatusPage() {
                     </div>
                     <div className="flex items-center gap-4 shrink-0">
                         {site?.emails && (
-                            <a href="/subscribe" className="text-sm text-slate-200 border border-slate-700 hover:border-slate-500 rounded-lg px-3 py-1.5 inline-flex items-center gap-1.5 transition-colors">
-                                <Mail className="w-4 h-4" /> Get news<span className="hidden sm:inline"> by email</span>
+                            <a href="/subscribe" aria-label="Get news by email" className="text-sm text-slate-200 border border-slate-700 hover:border-slate-500 rounded-lg px-3 py-1.5 inline-flex items-center gap-1.5 transition-colors">
+                                <Mail className="w-4 h-4" /> <span className="hidden sm:inline">Get news by email</span>
                             </a>
                         )}
                         <a

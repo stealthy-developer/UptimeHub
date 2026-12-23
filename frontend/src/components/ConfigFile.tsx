@@ -21,11 +21,11 @@ export default function ConfigFile() {
     if (!file.enabled) {
         if (!canChange) return null;
         return (
-            <p className="text-sm text-slate-400 flex flex-wrap items-center gap-x-1.5">
-                <FileText className="w-4 h-4" aria-hidden />
-                Services and alerts can also live in a file in Git:
-                <a href={configFileExportUrl} className="text-brand-400 hover:text-brand-300">download yours as a file</a>
-                or <a href={guide} target="_blank" rel="noreferrer" className="text-brand-400 hover:text-brand-300">read how it works</a>.
+            <p className="text-sm text-slate-400">
+                <FileText className="w-4 h-4 inline mr-1.5 align-text-bottom" aria-hidden />
+                Services and alerts can also live in a file in Git:{' '}
+                <a href={configFileExportUrl} className="text-brand-400 hover:text-brand-300">download yours as a file</a> or{' '}
+                <a href={guide} target="_blank" rel="noreferrer" className="text-brand-400 hover:text-brand-300">read how it works</a>.
             </p>
         );
     }
