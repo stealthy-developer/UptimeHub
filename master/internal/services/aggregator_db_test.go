@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 
@@ -100,5 +101,67 @@ func TestUptimeLeavesOutTimeWithoutChecks(t *testing.T) {
 	}
 	if agg.UptimePct < 49 || agg.UptimePct > 51 || agg.TotalChecks != 120 || agg.Successful != 60 {
 		t.Errorf("got %+v, want about 50%% from 120 checks", agg)
+	}
+}
+
+func TestUptimeLeavesOutMaintenance(t *testing.T) {
+	db := dbtest.New(t, "uptimehub_services_planned")
+	day := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -3)
+	svc := models.Service{Name: "svc", Type: "http", URL: "http://x", CheckInterval: 60}
+	other := models.Service{Name: "other", Type: "http", URL: "http://y", CheckInterval: 60}
+	for _, s := range []*models.Service{&svc, &other} {
+		if err := db.Create(s).Error; err != nil {
+			t.Fatal(err)
+		}
+		// Down from 10:00 to 12:00
+		if err := db.CreateInBatches(dayOfChecks(s.ID, day, time.Minute, 10*time.Hour, 2*time.Hour), 500).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 90 minutes of that were planned, in two windows that overlap
+	for _, w := range []models.MaintenanceWindow{
+		{Title: "disks", ServiceIDs: models.UUIDArray{svc.ID}, ScheduledStart: day.Add(10 * time.Hour), ScheduledEnd: day.Add(11 * time.Hour)},
+		{Title: "network", ServiceIDs: models.UUIDArray{svc.ID}, ScheduledStart: day.Add(10*time.Hour + 30*time.Minute), ScheduledEnd: day.Add(11*time.Hour + 30*time.Minute)},
+	} {
+		if err := db.Create(&w).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []struct {
+		svc models.Service
+		pct float64
+	}{
+		{svc, 97.78},   // down for 30 minutes of 22.5 hours
+		{other, 91.67}, // down for 2 hours of 24
+	} {
+		stats, err := loadPeriodStats(db, want.svc, day, day.AddDate(0, 0, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := stats.uptimePct(); got < want.pct-0.05 || got > want.pct+0.05 {
+			t.Errorf("%s: uptime %.2f%%, want about %.2f%%", want.svc.Name, got, want.pct)
+		}
+	}
+}
+
+func TestOutside(t *testing.T) {
+	at := func(hour int) time.Time { return time.Date(2026, 12, 1, hour, 0, 0, 0, time.UTC) }
+	window := func(from, to int) models.MaintenanceWindow {
+		return models.MaintenanceWindow{ScheduledStart: at(from), ScheduledEnd: at(to)}
+	}
+	for _, tc := range []struct {
+		name    string
+		windows []models.MaintenanceWindow
+		want    []span
+	}{
+		{"none", nil, []span{{at(8), at(20)}}},
+		{"in the middle", []models.MaintenanceWindow{window(10, 11)}, []span{{at(8), at(10)}, {at(11), at(20)}}},
+		{"at both ends", []models.MaintenanceWindow{window(7, 9), window(19, 22)}, []span{{at(9), at(19)}}},
+		{"one inside another", []models.MaintenanceWindow{window(9, 15), window(10, 11)}, []span{{at(8), at(9)}, {at(15), at(20)}}},
+		{"all of it", []models.MaintenanceWindow{window(8, 20)}, nil},
+	} {
+		if got := outside(tc.windows, at(8), at(20)); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

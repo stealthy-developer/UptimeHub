@@ -294,13 +294,12 @@ func newCompany(t *testing.T, dbName string, settings handlers.SSOSettings) *com
 	a.router.GET("/api/admin/sso", h.Options)
 	a.router.GET("/api/admin/sso/start", h.Start)
 	a.router.GET("/api/admin/sso/callback", h.Callback)
-	a.router.POST("/api/admin/sso/finish", h.Finish)
 	return &company{a, p, server}
 }
 
 // enter signs in like a browser. It returns the session, or the code the
 // sign-in page gets when that failed.
-func (c *company) enter(email string, verified bool, sub string, groups ...string) (dto.AdminLoginResponse, string) {
+func (c *company) enter(email string, verified bool, sub string, groups ...string) (dto.MeResponse, string) {
 	c.t.Helper()
 	c.Claims = jwt.MapClaims{"sub": sub, "email": email, "email_verified": verified, "name": "Somebody", "groups": groups}
 	cookies := map[string]*http.Cookie{}
@@ -331,7 +330,7 @@ func (c *company) enter(email string, verified bool, sub string, groups ...strin
 		return resp
 	}
 
-	address := c.server.URL + "/api/admin/sso/start"
+	address, opened := c.server.URL+"/api/admin/sso/start?next="+url.QueryEscape("/admin/incidents?show=all"), ""
 	for i := 0; i < 5; i++ {
 		resp := visit("GET", address)
 		resp.Body.Close()
@@ -340,24 +339,22 @@ func (c *company) enter(email string, verified bool, sub string, groups ...strin
 			c.t.Fatalf("%s: %d", address, resp.StatusCode)
 		}
 		if next.Path == "/admin/login" {
-			if code := next.Query().Get("sso"); code != "done" {
-				return dto.AdminLoginResponse{}, code
-			}
+			return dto.MeResponse{}, next.Query().Get("sso")
+		}
+		if strings.HasPrefix(next.Path, "/admin") {
+			opened = next.RequestURI()
 			break
 		}
 		address = next.String()
 	}
-	resp := visit("POST", c.server.URL+"/api/admin/sso/finish")
+	if opened != "/admin/incidents?show=all" {
+		c.t.Errorf("the sign-in ended at %q, want the page that was asked for", opened)
+	}
+	resp := visit("GET", c.server.URL+"/api/admin/me")
 	defer resp.Body.Close()
-	var session dto.AdminLoginResponse
+	var session dto.MeResponse
 	if err := json.NewDecoder(resp.Body).Decode(&session); err != nil || resp.StatusCode != http.StatusOK {
-		c.t.Fatalf("finish: %d, %v", resp.StatusCode, err)
-	}
-	if again := visit("POST", c.server.URL+"/api/admin/sso/finish"); again.StatusCode != http.StatusUnauthorized {
-		c.t.Errorf("the session can be fetched twice: %d", again.StatusCode)
-	}
-	if code := c.do("GET", "/api/admin/me", session.Token, nil, nil); code != http.StatusOK {
-		c.t.Errorf("the session doesn't work: %d", code)
+		c.t.Fatalf("the session doesn't work: %d, %v", resp.StatusCode, err)
 	}
 	return session, ""
 }

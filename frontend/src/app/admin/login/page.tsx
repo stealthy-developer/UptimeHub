@@ -1,17 +1,19 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import Logo from '@/components/Logo';
-import { login, apiErrorMessage, finishSSO, getSignInOptions, ssoStartUrl } from '@/lib/api';
+import { login, apiErrorMessage, getSignInOptions, ssoStartUrl } from '@/lib/api';
+import { nextPage } from '@/lib/session';
 import { siteName, ssoProblem } from '@/lib/site';
 import { useSite } from '@/lib/useSite';
-import type { LoginResponse, SignInOptions } from '@/types';
+import type { SignInOptions } from '@/types';
 import { Building2, Lock } from 'lucide-react';
 
 export default function LoginPage() {
     const router = useRouter();
+    const queryClient = useQueryClient();
     const [email, setEmail] = useState('');
     const [password, setPassword] = useState('');
     const [error, setError] = useState('');
@@ -22,28 +24,14 @@ export default function LoginPage() {
         queryFn: () => getSignInOptions().then((r) => r.data),
     });
 
-    const enter = (session: LoginResponse) => {
-        localStorage.setItem('uptimehub_token', session.token);
-        localStorage.setItem('uptimehub_user', JSON.stringify({ name: session.name, email: session.email, role: session.role }));
-        router.push('/admin');
-    };
-
-    // Back from the company login: pick up the session, or say what went wrong
-    const returned = useRef(false);
+    // Where to go afterwards, and what went wrong with the company login
+    const [next, setNext] = useState('/admin');
     useEffect(() => {
+        setNext(nextPage(window.location.search));
         const code = new URLSearchParams(window.location.search).get('sso');
-        if (!code || returned.current) return;
-        returned.current = true; // the session can be fetched once
+        if (!code) return;
+        setError(ssoProblem(code));
         window.history.replaceState(null, '', window.location.pathname);
-        if (code !== 'done') {
-            setError(ssoProblem(code));
-            return;
-        }
-        setLoading(true);
-        finishSSO().then((r) => enter(r.data))
-            .catch((err) => setError(apiErrorMessage(err, ssoProblem(''))))
-            .finally(() => setLoading(false));
-        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
     const handleSubmit = async (e: React.FormEvent) => {
@@ -52,7 +40,9 @@ export default function LoginPage() {
         setLoading(true);
 
         try {
-            enter((await login(email, password)).data);
+            await login(email, password);
+            queryClient.clear(); // somebody else may have been signed in here
+            router.push(next);
         } catch (err) {
             const status = (err as { response?: { status?: number } })?.response?.status;
             setError(
@@ -83,7 +73,7 @@ export default function LoginPage() {
                         </div>
                     )}
                     {options?.sso && (
-                        <a href={ssoStartUrl} className="btn-primary w-full flex items-center justify-center gap-2">
+                        <a href={ssoStartUrl(next)} className="btn-primary w-full flex items-center justify-center gap-2">
                             <Building2 className="w-4 h-4" />
                             Sign in with {options.sso}
                         </a>
@@ -95,11 +85,14 @@ export default function LoginPage() {
                     {options?.password !== false && <form onSubmit={handleSubmit} className="space-y-5">
 
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-2">
+                            <label htmlFor="email" className="block text-sm font-medium text-slate-300 mb-2">
                                 Email
                             </label>
                             <input
+                                id="email"
+                                name="email"
                                 type="email"
+                                autoComplete="username"
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
                                 className="input-field"
@@ -109,11 +102,14 @@ export default function LoginPage() {
                         </div>
 
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-2">
+                            <label htmlFor="password" className="block text-sm font-medium text-slate-300 mb-2">
                                 Password
                             </label>
                             <input
+                                id="password"
+                                name="password"
                                 type="password"
+                                autoComplete="current-password"
                                 value={password}
                                 onChange={(e) => setPassword(e.target.value)}
                                 className="input-field"

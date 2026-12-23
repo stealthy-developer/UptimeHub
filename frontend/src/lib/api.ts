@@ -1,8 +1,16 @@
 import axios from 'axios';
+import { loginUrl } from './session';
 
 // The master serves these pages, so /api is on the same address. Set
 // NEXT_PUBLIC_API_URL at build time only to host the pages somewhere else.
 const API_URL = process.env.NEXT_PUBLIC_API_URL || '';
+
+// Pages on another address need to say that cookies go along
+const withCredentials = API_URL !== '';
+
+// The session is in a cookie that scripts can't read. The server only takes
+// changes that come with this header, which no other site can send along.
+const pageHeaders = { 'Content-Type': 'application/json', 'X-UptimeHub-Page': '1' };
 
 // ─── Public API (no auth) ───────────────────────────────────────────
 
@@ -11,31 +19,21 @@ export const publicApi = axios.create({
     headers: { 'Content-Type': 'application/json' },
 });
 
-// ─── Admin API (JWT auth) ───────────────────────────────────────────
+// ─── Admin API ──────────────────────────────────────────────────────
 
-export const adminApi = axios.create({
-    baseURL: API_URL,
-    headers: { 'Content-Type': 'application/json' },
-});
+// For signing in and out, where a 401 is an answer
+const sessionApi = axios.create({ baseURL: API_URL, headers: pageHeaders, withCredentials });
 
-// Add JWT token to admin requests
-adminApi.interceptors.request.use((config) => {
-    if (typeof window !== 'undefined') {
-        const token = localStorage.getItem('uptimehub_token');
-        if (token) {
-            config.headers.Authorization = `Bearer ${token}`;
-        }
-    }
-    return config;
-});
+export const adminApi = axios.create({ baseURL: API_URL, headers: pageHeaders, withCredentials });
 
-// Handle 401 responses
+// The session has ended: sign in again and come back to the same page
+let leaving = false;
 adminApi.interceptors.response.use(
     (response) => response,
     (error) => {
-        if (error.response?.status === 401 && typeof window !== 'undefined') {
-            localStorage.removeItem('uptimehub_token');
-            window.location.href = '/admin/login';
+        if (error.response?.status === 401 && typeof window !== 'undefined' && !leaving) {
+            leaving = true; // every request on the page gets a 401
+            window.location.assign(loginUrl(window.location.pathname, window.location.search));
         }
         return Promise.reject(error);
     }
@@ -53,11 +51,11 @@ export const getSite = () => publicApi.get('/api/site');
 
 // Auth
 export const login = (email: string, password: string) =>
-    publicApi.post('/api/admin/login', { email, password });
+    sessionApi.post('/api/admin/login', { email, password, cookie: true });
+export const logout = () => sessionApi.post('/api/admin/logout');
 
 export const getSignInOptions = () => publicApi.get('/api/admin/sso');
-export const finishSSO = () => publicApi.post('/api/admin/sso/finish');
-export const ssoStartUrl = `${API_URL}/api/admin/sso/start`;
+export const ssoStartUrl = (next: string) => `${API_URL}/api/admin/sso/start?next=${encodeURIComponent(next)}`;
 
 // Admin — API keys
 export const getApiKeys = () => adminApi.get('/api/admin/api-keys');
@@ -88,16 +86,21 @@ export const getContainers = () => adminApi.get('/api/admin/containers');
 
 // Admin — Agents & Groups
 export const getAdminAgents = () => adminApi.get('/api/admin/agents');
+export const deleteAgent = (id: string) => adminApi.delete(`/api/admin/agents/${id}`);
 export const getAgentGroups = () => adminApi.get('/api/admin/agent-groups');
 export const createAgentGroup = (name: string) => adminApi.post('/api/admin/agent-groups', { name });
 export const deleteAgentGroup = (id: string) => adminApi.delete(`/api/admin/agent-groups/${id}`);
 
 // Admin — Incidents
-export const getAdminIncidents = () => adminApi.get('/api/admin/incidents');
+// The newest ones, or the ones before a time. INCIDENTS_SHOWN is how many the
+// server sends at once; open ones come on top of that.
+export const INCIDENTS_SHOWN = 200;
+export const getAdminIncidents = (before?: string) => adminApi.get('/api/admin/incidents', { params: { before } });
 export const createIncident = (data: Record<string, unknown>) =>
     adminApi.post('/api/admin/incidents', data);
 export const updateIncident = (id: string, data: Record<string, unknown>) =>
     adminApi.put(`/api/admin/incidents/${id}`, data);
+export const deleteIncident = (id: string) => adminApi.delete(`/api/admin/incidents/${id}`);
 
 // Admin — Maintenance
 export const getAdminMaintenance = () => adminApi.get('/api/admin/maintenance');
@@ -118,6 +121,7 @@ export const deleteNotificationChannel = (id: string) =>
     adminApi.delete(`/api/admin/alerts/channels/${id}`);
 export const testNotificationChannel = (id: string) =>
     adminApi.post(`/api/admin/alerts/channels/${id}/test`);
+export const getAlertLog = () => adminApi.get('/api/admin/alerts/log');
 export const runFireDrill = (serviceId: string) =>
     adminApi.post('/api/admin/alerts/drill', { service_id: serviceId });
 
@@ -125,6 +129,7 @@ export const runFireDrill = (serviceId: string) =>
 export const getMe = () => adminApi.get('/api/admin/me');
 export const changeMyPassword = (currentPassword: string, newPassword: string) =>
     adminApi.put('/api/admin/me/password', { current_password: currentPassword, new_password: newPassword });
+export const signOutOthers = () => adminApi.post('/api/admin/me/sign-out-others');
 export const getUsers = () => adminApi.get('/api/admin/users');
 export const createUser = (data: Record<string, unknown>) => adminApi.post('/api/admin/users', data);
 export const updateUser = (id: string, data: Record<string, unknown>) =>

@@ -7,6 +7,85 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
+Steady and safe for strangers to run. Sessions, sign-in limits and pages are harder
+to misuse, an outage can't get lost any more, and there is a way back in when
+a password is lost.
+
+### Upgrade notes
+
+- **Everybody signs in once more** after the upgrade, because the session moved to a
+  cookie. API keys and tokens in scripts keep working.
+- **Proxies:** `X-Forwarded-For` is now only believed from proxies in private
+  networks. Until now any address was believed. If the last proxy in front of
+  UptimeHub is on the internet, or a CDN is in front of your own proxy, list their
+  address ranges in `TRUSTED_PROXIES` ([more](docs/operations.md#behind-a-proxy)). Otherwise
+  the limit on failed sign-ins counts all visitors as one.
+- **`CORS_ORIGINS`** no longer contains `http://localhost:3000` in production. This only
+  matters if you host the pages on another address than the API: list it, and
+  keep both on the same site.
+- **Pages run only their own scripts.** If your proxy adds a script to them, let it
+  replace the `Content-Security-Policy` header.
+- **Planned maintenance no longer counts as downtime.** The uptime of the last 7
+  days is worked out again when the new version starts, so it may go up. Older days
+  stay as they are.
+- `GET /api/admin/incidents` returns the newest 200 and all open ones; use `limit` and
+  `before` for more. `POST /api/admin/sso/finish`, which only the sign-in
+  page used, is gone. Lists answer with an error (500) when the database can't be
+  read, instead of being empty.
+- Numbers of a service that make no sense are refused, such as a timeout of more
+  than 300 seconds or an interval of more than a day. Existing services stay as they are.
+- The database gets one column (`alert_logs.title`) and an index. Going back to
+  0.7.0 works; people sign in once more.
+- Agents of older versions keep working.
+
+### Added
+
+- **`server reset-password`** sets a new password from the command line when nobody
+  can sign in any more.
+- **Sign out everywhere else** under **Admin → Account**.
+- **Sent alerts** under **Admin → Alerts**: the last 50, to which channel, and
+  whether they arrived.
+- Incidents can be corrected, deleted, opened again and tied to a service.
+- Agents show their version, whether they are older than the server, and when
+  their clock is wrong. One that is gone can be removed.
+- [Running UptimeHub](docs/operations.md): upgrades, backup and restore, a lost password,
+  proxies, and a checklist before you open it to the internet.
+- The status page shows the uptime of the last 30 days on phones too.
+
+### Changed
+
+- The status page says "There Is an Open Incident" when there is one and all services
+  are up. It said "All Systems Operational" above it.
+- Viewers no longer see buttons that they can't use.
+- After signing in you come back to the page that you wanted to open.
+- The admin pages say when they can't reach the server.
+- Helm: `master.trustedProxies`.
+
+### Fixed
+
+- A database that was away for a moment could leave a service down without an incident,
+  and nobody was told. The status and its incident are now stored together, and
+  tried again with the next check.
+- An agent whose clock is ahead hid what its services did until that time had come.
+- An agent that was restarted after it had been offline sent no alert that it is back.
+- An agent's version was forgotten with its first heartbeat.
+- An incident that was opened again still had its old end.
+- On phones and with screen readers, form fields were not connected to their labels.
+
+### Security
+
+- Sessions are in a cookie that scripts can't read (`HttpOnly`, `SameSite=Strict`), and
+  changes need a header that no other site can send. Before, a script on the page
+  could have read the session.
+- Nobody can lock you out by guessing your password: a browser that you have signed in with
+  is counted by itself.
+- Pages have a Content-Security-Policy, and the admin pages can't be shown inside
+  another site.
+- Requests have a size limit, and slow ones end.
+- Trying out passwords in the form to change your password is limited too.
+
 ## [0.7.0] - 2026-12-22
 
 A status page that outlives your server. UptimeHub can keep a copy of it somewhere
@@ -373,7 +452,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.4.0...v0.5.0

@@ -1,8 +1,11 @@
 package web
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"testing/fstest"
 )
@@ -129,4 +132,45 @@ func TestEmbeddedFilesLoad(t *testing.T) {
 	if _, err := New(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestPagesRunOnlyTheirOwnScripts(t *testing.T) {
+	h, err := NewFromFS(fstest.MapFS{
+		"index.html": {Data: []byte(`<script src="/_next/static/a.js" async=""></script><script>alert(1)</script>` +
+			"<script id=\"x\">two\nlines</script><script>alert(1)</script>")},
+		"admin.html":         {Data: []byte("dashboard")},
+		"admin/login.html":   {Data: []byte("login")},
+		"_next/static/a1.js": {Data: []byte("script")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := get(h, "/")
+	got := page.Header().Get("Content-Security-Policy")
+	// echo -n 'alert(1)' | openssl dgst -sha256 -binary | base64
+	const scripts = "script-src 'self' 'sha256-bhHHL3z2vDgxUt0W3dWQOrprscmda2Y5pLsLg4GF+pI=' 'sha256-TWO';"
+	if want := strings.Replace(scripts, "TWO", base64.StdEncoding.EncodeToString(sha("two\nlines")), 1); !strings.Contains(got, want) {
+		t.Errorf("policy = %q, want %q in it", got, want)
+	}
+	if strings.Contains(got, "frame-ancestors") || page.Header().Get("X-Frame-Options") != "" {
+		t.Errorf("the status page can't be shown in another site: %v", page.Header())
+	}
+	for _, path := range []string{"/admin", "/admin/login"} {
+		admin := get(h, path)
+		if !strings.Contains(admin.Header().Get("Content-Security-Policy"), "frame-ancestors 'none'") || admin.Header().Get("X-Frame-Options") != "DENY" {
+			t.Errorf("%s can be shown in another site: %v", path, admin.Header())
+		}
+		// A browser takes the headers of a page it knows from this answer
+		if again := get(h, path, "If-None-Match", admin.Header().Get("ETag")); again.Code != http.StatusNotModified || again.Header().Get("Content-Security-Policy") == "" {
+			t.Errorf("%s unchanged = %d without the policy", path, again.Code)
+		}
+	}
+	if script := get(h, "/_next/static/a1.js"); script.Header().Get("Content-Security-Policy") != "" {
+		t.Error("a script needs no policy")
+	}
+}
+
+func sha(text string) []byte {
+	sum := sha256.Sum256([]byte(text))
+	return sum[:]
 }

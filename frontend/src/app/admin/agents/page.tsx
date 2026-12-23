@@ -2,7 +2,9 @@
 
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getAdminAgents, getAgentGroups, createAgentGroup, deleteAgentGroup, apiErrorMessage } from '@/lib/api';
+import { getAdminAgents, deleteAgent, getAgentGroups, createAgentGroup, deleteAgentGroup, apiErrorMessage } from '@/lib/api';
+import { clockText, isOlder } from '@/lib/session';
+import { useMe } from '@/lib/useMe';
 import type { Agent, AgentGroup } from '@/types';
 import { Cpu, Clock, Globe, Plus, Trash2, Key, Copy, Check, Server } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
@@ -15,6 +17,8 @@ export default function AgentsPage() {
     const [copiedToken, setCopiedToken] = useState(false);
     const [error, setError] = useState('');
     const queryClient = useQueryClient();
+    const { data: me } = useMe();
+    const canChange = me?.role === 'admin';
 
     const { data: agents, isLoading: isLoadingAgents } = useQuery<Agent[]>({
         queryKey: ['admin-agents'],
@@ -42,6 +46,16 @@ export default function AgentsPage() {
         onSuccess: () => {
             setError('');
             queryClient.invalidateQueries({ queryKey: ['admin-agent-groups'] });
+            queryClient.invalidateQueries({ queryKey: ['admin-agents'] });
+            queryClient.invalidateQueries({ queryKey: ['admin-services'] });
+        },
+        onError: (err) => setError(apiErrorMessage(err)),
+    });
+
+    const deleteAgentMutation = useMutation({
+        mutationFn: (id: string) => deleteAgent(id),
+        onSuccess: () => {
+            setError('');
             queryClient.invalidateQueries({ queryKey: ['admin-agents'] });
             queryClient.invalidateQueries({ queryKey: ['admin-services'] });
         },
@@ -131,12 +145,33 @@ export default function AgentsPage() {
                                                     : 'Never'}
                                             </span>
                                         </div>
+                                        {!agent.built_in && typeof agent.metadata?.version === 'string' && (
+                                            <p className="text-slate-400">
+                                                Version {agent.metadata.version}
+                                                {isOlder(agent.metadata.version, me?.version ?? '') && <span className="text-amber-400">, older than this server. Upgrade it when you can.</span>}
+                                            </p>
+                                        )}
+                                        {agent.status === 'active' && clockText(agent.metadata?.clock_off_seconds) && (
+                                            <p className="text-amber-400">{clockText(agent.metadata?.clock_off_seconds)}</p>
+                                        )}
                                         <div className="text-xs text-slate-500 font-mono text-ellipsis overflow-hidden">
                                             ID: {agent.id}
                                         </div>
                                         <div className="text-xs text-slate-500">
                                             Registered: {new Date(agent.created_at).toLocaleDateString()}
                                         </div>
+                                        {canChange && !agent.built_in && (
+                                            <button
+                                                onClick={() => {
+                                                    if (confirm(`Remove ${agent.name}? The services it discovered are removed. Services you added by hand stay, without an agent. If the agent still runs, it signs up again by itself.`)) {
+                                                        deleteAgentMutation.mutate(agent.id);
+                                                    }
+                                                }}
+                                                className="text-xs text-slate-400 hover:text-red-400 inline-flex items-center gap-1.5 pt-1"
+                                            >
+                                                <Trash2 className="w-3.5 h-3.5" /> Remove
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
                             ))}
@@ -157,7 +192,7 @@ export default function AgentsPage() {
             {activeTab === 'groups' && (
                 <div className="space-y-6">
                     {/* Header Action */}
-                    <div className="flex justify-end">
+                    {canChange && <div className="flex justify-end">
                         <button
                             onClick={() => setIsCreatingGroup(!isCreatingGroup)}
                             className="btn-primary flex items-center"
@@ -165,7 +200,7 @@ export default function AgentsPage() {
                             <Plus className="w-4 h-4 mr-2" />
                             Create Group
                         </button>
-                    </div>
+                    </div>}
 
                     {/* Create Group Form/Result */}
                     {isCreatingGroup && (
@@ -179,6 +214,8 @@ export default function AgentsPage() {
                                         placeholder="Group Name (e.g. us-east-production)"
                                         value={newGroupName}
                                         onChange={(e) => setNewGroupName(e.target.value)}
+                                        aria-label="Group name"
+                                        maxLength={255}
                                         className="input-field flex-1"
                                     />
                                     <button
@@ -245,7 +282,7 @@ export default function AgentsPage() {
                                                     {new Date(group.created_at).toLocaleDateString()}
                                                 </td>
                                                 <td className="px-4 sm:px-6 py-4 text-right">
-                                                    <button
+                                                    {canChange && <button
                                                         onClick={() => {
                                                             if (confirm(`Are you sure you want to delete ${group.name}? Its agents stop working at once and their discovered services are removed. Services you added by hand stay, without an agent, until you move them to another one.`)) {
                                                                 deleteGroupMutation.mutate(group.id);
@@ -255,7 +292,7 @@ export default function AgentsPage() {
                                                         title="Delete Group & Revoke Access"
                                                     >
                                                         <Trash2 className="w-4 h-4" />
-                                                    </button>
+                                                    </button>}
                                                 </td>
                                             </tr>
                                         ))

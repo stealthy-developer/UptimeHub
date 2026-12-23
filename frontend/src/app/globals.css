@@ -87,6 +87,6 @@
   }
 
   .uptime-bar {
-    @apply w-1 h-8 rounded-full transition-all duration-200 hover:scale-y-125 cursor-pointer;
+    @apply rounded-full transition-all duration-200 hover:scale-y-125;
   }
 }

@@ -16,15 +16,19 @@ import (
 type MonitorService struct {
 	db     *gorm.DB
 	alerts *OutageAlerts
-	// opening keeps two services that fail at the same moment from starting
-	// an outage each
-	opening sync.Mutex
+	// updating keeps two updates of a service from opening an incident each,
+	// and two services that fail at the same moment from starting an outage
+	// each
+	updating sync.Mutex
+
+	clocks      sync.Mutex
+	clockWarned map[uuid.UUID]time.Time // by agent
 }
 
 // NewMonitorService creates a new MonitorService. alerts tells people about
 // the incidents it opens and resolves.
 func NewMonitorService(db *gorm.DB, alerts *OutageAlerts) *MonitorService {
-	return &MonitorService{db: db, alerts: alerts}
+	return &MonitorService{db: db, alerts: alerts, clockWarned: map[uuid.UUID]time.Time{}}
 }
 
 // ProcessCheckResults stores a batch of check results from an agent and
@@ -56,14 +60,15 @@ func (s *MonitorService) ProcessCheckResults(agentID uuid.UUID, results []models
 	for i := range valid {
 		valid[i].AgentID = agentID
 	}
+	if ahead := fromTheFuture(valid, time.Now()); ahead > 0 {
+		s.warnAboutClock(agentID, ahead)
+	}
 
 	if err := s.db.Create(&valid).Error; err != nil {
 		return 0, rejected, fmt.Errorf("failed to insert check results: %w", err)
 	}
 
-	// Update each affected service's status once, sequentially in a single
-	// goroutine — concurrent updates for the same service can race and
-	// double-create incidents
+	// Update each affected service's status once
 	serviceIDs := uniqueServiceIDs(valid)
 	go func() {
 		s.trackCertificates(valid)
@@ -104,12 +109,55 @@ func filterOwnedResults(results []models.CheckResult, owned []uuid.UUID) []model
 	return kept
 }
 
+// clockTolerance is how far ahead an agent's clock may be
+const clockTolerance = time.Minute
+
+// fromTheFuture moves results back when the clock of their agent is ahead, so
+// that the newest is from now, and returns by how much. They would otherwise
+// count as the newest ones until that time has come, and hide what the
+// service does until then.
+func fromTheFuture(results []models.CheckResult, now time.Time) time.Duration {
+	newest := now
+	for _, r := range results {
+		if r.CheckedAt.After(newest) {
+			newest = r.CheckedAt
+		}
+	}
+	ahead := newest.Sub(now)
+	if ahead <= clockTolerance {
+		return 0
+	}
+	for i := range results {
+		results[i].CheckedAt = results[i].CheckedAt.Add(-ahead)
+	}
+	return ahead
+}
+
+// warnAboutClock says once an hour that an agent's clock is ahead
+func (s *MonitorService) warnAboutClock(agentID uuid.UUID, ahead time.Duration) {
+	s.clocks.Lock()
+	defer s.clocks.Unlock()
+	if now := time.Now(); now.Sub(s.clockWarned[agentID]) >= time.Hour {
+		s.clockWarned[agentID] = now
+		log.Printf("⚠️  The clock of agent %s is %s ahead. Its results are stored with the time they arrived.", agentID, ahead.Round(time.Second))
+	}
+}
+
 // updateServiceStatus recalculates a service's status based on recent checks
 func (s *MonitorService) updateServiceStatus(serviceID uuid.UUID) {
+	if err := s.update(serviceID, time.Now()); err != nil {
+		// Nothing of it is stored, so the next check does it again
+		log.Printf("⚠️  Updating the status of service %s failed, trying again with its next check: %v", serviceID, err)
+	}
+}
+
+func (s *MonitorService) update(serviceID uuid.UUID, now time.Time) error {
+	s.updating.Lock()
+	defer s.updating.Unlock()
+
 	var service models.Service
-	if err := s.db.First(&service, serviceID).Error; err != nil {
-		log.Printf("Error finding service %s: %v", serviceID, err)
-		return
+	if err := s.db.First(&service, "id = ?", serviceID).Error; err != nil {
+		return err
 	}
 
 	// Get the last N checks based on failure_threshold
@@ -117,43 +165,73 @@ func (s *MonitorService) updateServiceStatus(serviceID uuid.UUID) {
 	if threshold < 1 {
 		threshold = 3
 	}
-
 	var recentChecks []models.CheckResult
-	s.db.Where("service_id = ?", serviceID).
+	if err := s.db.Where("service_id = ?", serviceID).
 		Order("checked_at DESC").
 		Limit(threshold).
-		Find(&recentChecks)
-
+		Find(&recentChecks).Error; err != nil {
+		return err
+	}
 	if len(recentChecks) == 0 {
-		return
+		return nil
 	}
 
-	oldStatus := service.Status
-	newStatus := computeStatus(recentChecks, threshold)
+	status := computeStatus(recentChecks, threshold)
+	if status == service.Status && status != "down" {
+		return nil
+	}
 
-	now := time.Now()
-	if oldStatus != newStatus {
-		s.db.Model(&service).Update("status", newStatus)
+	// A new status and its incident are stored together. Otherwise a database
+	// that is away for a moment could leave a service down with no incident,
+	// and nobody would be told.
+	tell := false
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		var err error
+		tell, err = s.storeStatus(tx, &service, status, now)
+		return err
+	})
+	if err == nil && tell {
+		s.alerts.Wake()
+	}
+	return err
+}
 
-		// Auto-incident management. A service can also come back from
-		// "unknown" (its agent was offline), so resolve open incidents on
-		// any change to "up" and never open a second one for the same outage.
-		// During a maintenance window, outages open no incident and send no
-		// alert.
-		if newStatus == "down" && oldStatus != "down" {
-			if InMaintenance(s.db, service.ID, now) {
-				log.Printf("🔧 %s is down during maintenance; no incident or alert", service.Name)
-			} else {
-				s.createAutoIncident(&service)
-			}
-		} else if newStatus == "up" {
-			s.resolveAutoIncidents(&service)
+// storeStatus stores a service's status with what follows from it, and
+// reports whether there is something to tell people.
+//
+// A service can also come back from "unknown" (its agent was offline), so open
+// incidents are resolved on any change to "up", and an outage never gets a
+// second one. During a maintenance window, outages open no incident and send
+// no alert.
+func (s *MonitorService) storeStatus(tx *gorm.DB, service *models.Service, status string, now time.Time) (tell bool, err error) {
+	changed := status != service.Status
+	if changed {
+		if err := tx.Model(service).Update("status", status).Error; err != nil {
+			return false, err
 		}
-	} else if newStatus == "down" && !InMaintenance(s.db, service.ID, now) {
+	}
+	switch status {
+	case "up":
+		return s.resolveAutoIncidents(tx, service, now)
+	case "down":
+		quiet, err := InMaintenance(tx, service.ID, now)
+		if err != nil {
+			return false, err
+		}
+		if quiet {
+			if changed {
+				log.Printf("🔧 %s is down during maintenance; no incident or alert", service.Name)
+			}
+			return false, nil
+		}
+		if changed {
+			return s.createAutoIncident(tx, service, now)
+		}
 		// Still down after a maintenance window ended: open the incident
 		// that was held back during the window.
-		s.openHeldBackIncident(&service, now)
+		return s.openHeldBackIncident(tx, service, now)
 	}
+	return false, nil
 }
 
 // computeStatus derives a service status from its most recent checks
@@ -180,20 +258,22 @@ func computeStatus(recentChecks []models.CheckResult, threshold int) string {
 }
 
 // createAutoIncident automatically creates an incident when a service goes down
-func (s *MonitorService) createAutoIncident(service *models.Service) {
-	s.opening.Lock()
-	defer s.opening.Unlock()
-
+func (s *MonitorService) createAutoIncident(tx *gorm.DB, service *models.Service, now time.Time) (tell bool, err error) {
 	var open int64
-	s.db.Model(&models.Incident{}).
+	if err := tx.Model(&models.Incident{}).
 		Where("service_id = ? AND is_manual = false AND resolved_at IS NULL", service.ID).
-		Count(&open)
-	if open > 0 {
-		return
+		Count(&open).Error; err != nil || open > 0 {
+		return false, err
 	}
 
-	now := time.Now()
-	outage := s.alerts.outageFor(service, now)
+	outage, err := s.alerts.outageFor(tx, service, now)
+	if err != nil {
+		return false, err
+	}
+	cause, err := lastFailureReason(tx, service.ID)
+	if err != nil {
+		return false, err
+	}
 	incident := models.Incident{
 		ServiceID:   &service.ID,
 		OutageID:    &outage,
@@ -201,27 +281,22 @@ func (s *MonitorService) createAutoIncident(service *models.Service) {
 		Description: AutoIncidentDescription(service.Name),
 		Status:      "investigating",
 		Severity:    "major",
-		Cause:       s.lastFailureReason(service.ID),
+		Cause:       cause,
 		StartedAt:   now,
 		IsManual:    false,
 	}
-
-	if err := s.db.Create(&incident).Error; err != nil {
-		log.Printf("Error creating auto-incident for service %s: %v", service.ID, err)
-		return
+	if err := tx.Create(&incident).Error; err != nil {
+		return false, err
 	}
-
-	// Create initial update
-	update := models.IncidentUpdate{
+	if err := tx.Create(&models.IncidentUpdate{
 		IncidentID: incident.ID,
 		Status:     "investigating",
 		Message:    fmt.Sprintf("Service %s was detected as down. Investigating the issue.", service.Name),
+	}).Error; err != nil {
+		return false, err
 	}
-	s.db.Create(&update)
-
 	log.Printf("🔴 Auto-incident created for service %s: %s (%s)", service.Name, incident.ID, incident.Cause)
-
-	s.alerts.Wake()
+	return true, nil
 }
 
 // AutoIncidentDescription is the description used for automatically created
@@ -232,32 +307,32 @@ func AutoIncidentDescription(serviceName string) string {
 }
 
 // resolveAutoIncidents resolves any open auto-incidents for a recovered service
-func (s *MonitorService) resolveAutoIncidents(service *models.Service) {
-	now := time.Now()
-
+func (s *MonitorService) resolveAutoIncidents(tx *gorm.DB, service *models.Service, now time.Time) (tell bool, err error) {
 	var incidents []models.Incident
-	s.db.Where("service_id = ? AND is_manual = false AND resolved_at IS NULL", service.ID).Find(&incidents)
-
-	for _, incident := range incidents {
+	if err := tx.Where("service_id = ? AND is_manual = false AND resolved_at IS NULL", service.ID).
+		Find(&incidents).Error; err != nil {
+		return false, err
+	}
+	for i := range incidents {
+		incident := &incidents[i]
 		changes := map[string]interface{}{"status": "resolved", "resolved_at": now}
 		if incident.OutageID == nil {
 			// From a version before 0.5, which has sent its alert
 			changes["outage_id"], changes["alerted_at"] = incident.ID, incident.StartedAt
 		}
-		s.db.Model(&incident).Updates(changes)
-
-		update := models.IncidentUpdate{
+		if err := tx.Model(incident).Updates(changes).Error; err != nil {
+			return false, err
+		}
+		if err := tx.Create(&models.IncidentUpdate{
 			IncidentID: incident.ID,
 			Status:     "resolved",
 			Message:    fmt.Sprintf("Service %s has recovered and is operational.", service.Name),
+		}).Error; err != nil {
+			return false, err
 		}
-		s.db.Create(&update)
-
 		log.Printf("🟢 Auto-incident resolved for service %s: %s", service.Name, incident.ID)
 	}
-	if len(incidents) > 0 {
-		s.alerts.Wake()
-	}
+	return len(incidents) > 0, nil
 }
 
 // recheckPause is how soon a failing service is checked again, see

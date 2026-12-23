@@ -93,6 +93,7 @@ func (s *AggregatorService) pruneCheckResults() {
 		{&models.CheckResult{}, "checked_at < ?", "check results"},
 		{&models.CheckSummary{}, "period_start < ?", "check summaries"},
 		{&models.Change{}, "happened_at < ?", "changes"},
+		{&models.AlertLog{}, "created_at < ?", "sent alerts"},
 	} {
 		result := s.db.Where(old.where, cutoff).Delete(old.model)
 		if result.Error != nil {
@@ -194,24 +195,75 @@ func (p periodStats) uptimePct() float64 {
 	return math.Round(pct*100) / 100
 }
 
-// loadPeriodStats adds up a service's checks between two moments
+// add puts the numbers of another part of the period on top
+func (p periodStats) add(part periodStats) periodStats {
+	if total := p.Total + part.Total; total > 0 {
+		p.AvgResponse = (p.AvgResponse*float64(p.Total) + part.AvgResponse*float64(part.Total)) / float64(total)
+	}
+	p.Total += part.Total
+	p.Successful += part.Successful
+	p.Covered += part.Covered
+	p.Up += part.Up
+	return p
+}
+
+// span is the time from Start until End
+type span struct{ Start, End time.Time }
+
+// outside returns the parts of a period that are in none of the windows,
+// which are ordered by their start
+func outside(windows []models.MaintenanceWindow, start, end time.Time) []span {
+	var out []span
+	for _, w := range windows {
+		if w.ScheduledStart.After(start) {
+			out = append(out, span{start, earlier(w.ScheduledStart, end)})
+		}
+		if w.ScheduledEnd.After(start) {
+			start = w.ScheduledEnd
+		}
+		if !start.Before(end) {
+			return out
+		}
+	}
+	return append(out, span{start, end})
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+// loadPeriodStats adds up a service's checks between two moments. Planned
+// maintenance is left out: it counts neither as up nor as down.
 func loadPeriodStats(db *gorm.DB, svc models.Service, start, end time.Time) (periodStats, error) {
 	// A running period only counts up to now
-	if now := time.Now().UTC(); now.Before(end) {
-		end = now
-	}
+	end = earlier(end, time.Now().UTC())
 	reach := checkReach(svc.CheckInterval)
 
-	var stats periodStats
-	err := db.Raw(dialect.SQL(db, periodStatsSQL), map[string]interface{}{
-		"service": svc.ID,
-		"start":   epoch(start),
-		"end":     epoch(end),
-		"from":    start.Add(-reach), // the check before the period covers its first moments
-		"to":      end,
-		"reach":   reach.Seconds(),
-	}).Scan(&stats).Error
-	return stats, err
+	var windows []models.MaintenanceWindow
+	if err := windowCoversService(db, svc.ID).Where("scheduled_start < ? AND scheduled_end > ?", end, start).
+		Order("scheduled_start").Find(&windows).Error; err != nil {
+		return periodStats{}, err
+	}
+
+	var all periodStats
+	for _, part := range outside(windows, start, end) {
+		var stats periodStats
+		if err := db.Raw(dialect.SQL(db, periodStatsSQL), map[string]interface{}{
+			"service": svc.ID,
+			"start":   epoch(part.Start),
+			"end":     epoch(part.End),
+			"from":    part.Start.Add(-reach), // the check before the period covers its first moments
+			"to":      part.End,
+			"reach":   reach.Seconds(),
+		}).Scan(&stats).Error; err != nil {
+			return periodStats{}, err
+		}
+		all = all.add(stats)
+	}
+	return all, nil
 }
 
 // epoch returns t the way EPOCH does in a query

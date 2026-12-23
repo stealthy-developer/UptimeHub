@@ -36,6 +36,14 @@ async function settle(page, text) {
     await page.waitForTimeout(300);
 }
 
+// Fails when a page tries something that its Content-Security-Policy forbids:
+// a script or a picture would be missing for everybody
+function watchPolicy(page) {
+    page.on('console', (m) => {
+        if (/Content Security Policy/i.test(m.text())) throw new Error(`${page.url()}: ${m.text()}`);
+    });
+}
+
 async function shot(page, file, options = {}) {
     const target = path.join(OUT_DIR, file);
     await page.screenshot({ path: target, ...options });
@@ -57,6 +65,7 @@ async function main() {
         reducedMotion: 'reduce',
     });
     page = await context.newPage();
+    watchPolicy(page);
 
     // Public status page: the hero image, and the whole page
     await page.goto(`${BASE_URL}/`);
@@ -169,8 +178,25 @@ async function main() {
     await settle(page, 'Product Search');
     await shot(page, 'status-page-branded.png');
 
+    // Signing out ends the session, and signing in leads back to the page
+    await page.goto(`${BASE_URL}/admin/account`);
+    await settle(page, 'Other sessions');
+    const signedIn = await context.storageState();
+    await context.clearCookies();
+    await page.goto(`${BASE_URL}/admin/incidents`);
+    await page.waitForURL(`${BASE_URL}/admin/login?next=%2Fadmin%2Fincidents`, { timeout: 30_000 });
+    await page.locator('input[type="email"]').fill(EMAIL);
+    await page.locator('input[type="password"]').fill(PASSWORD);
+    await page.locator('button[type="submit"]').click();
+    await page.waitForURL(`${BASE_URL}/admin/incidents`, { timeout: 30_000 });
+    await settle(page, 'Slow search results');
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.waitForURL(`${BASE_URL}/admin/login`, { timeout: 30_000 });
+    if ((await page.request.get(`${BASE_URL}/api/admin/me`)).status() !== 401) throw new Error('Still signed in after signing out');
+    await context.addCookies(signedIn.cookies);
+
     if (COPY_URL) await captureCopy();
-    await capturePhone(await context.storageState());
+    await capturePhone(signedIn);
 
     if (GRAFANA_URL) {
         // Fixed times: the history ends when the workflow made it
@@ -298,8 +324,9 @@ async function capturePhone(storageState) {
     });
     const desktop = page;
     page = await context.newPage(); // the one main() leaves a picture of when this fails
+    watchPolicy(page);
     const pages = [
-        { path: '/', wait: 'Product Search' },
+        { path: '/', wait: 'Product Search', shot: 'phone-status.png' },
         { path: '/admin', wait: 'prod-eu-west-1', shot: 'phone-dashboard.png' },
         { path: '/admin/services', wait: 'Grafana', shot: 'phone-services.png' },
         { path: '/admin/incidents', wait: 'Slow search results', shot: 'phone-incidents.png' },
@@ -330,11 +357,11 @@ async function capturePhone(storageState) {
 
     // Side by side, for the README
     page = desktop;
-    const sheet = await browser.newPage({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 1 });
-    const files = ['phone-dashboard.png', 'phone-services.png', 'phone-incidents.png'];
+    const sheet = await browser.newPage({ viewport: { width: 1280, height: 680 }, deviceScaleFactor: 1 });
+    const files = ['phone-status.png', 'phone-dashboard.png', 'phone-services.png', 'phone-incidents.png'];
     const html = path.join(OUT_DIR, '_phones.html');
-    await writeFile(html, `<body style="margin:0;height:860px;display:flex;gap:40px;justify-content:center;align-items:center;background:#0b1120">
-        ${files.map((f) => `<img src="${f}" style="width:370px;border-radius:32px;border:1px solid #334155">`).join('')}</body>`);
+    await writeFile(html, `<body style="margin:0;height:680px;display:flex;gap:28px;justify-content:center;align-items:center;background:#0b1120">
+        ${files.map((f) => `<img src="${f}" style="width:285px;border-radius:24px;border:1px solid #334155">`).join('')}</body>`);
     try {
         await sheet.goto(`file://${html}`);
         await sheet.waitForLoadState('load');

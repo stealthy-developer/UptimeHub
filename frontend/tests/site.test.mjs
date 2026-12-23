@@ -19,6 +19,10 @@ test('the top of the status page', () => {
     assert.equal(overall(['unknown']), 'unknown');
     assert.equal(overall(['up', 'degraded']), 'degraded');
     assert.equal(overall(['degraded', 'down']), 'outage');
+    // An open incident is news unless the services already look bad
+    for (const statuses of [[], ['up'], ['up', 'unknown'], ['unknown']]) assert.equal(overall(statuses, 1), 'incident');
+    assert.equal(overall(['degraded'], 1), 'degraded');
+    assert.equal(overall(['down'], 1), 'outage');
 });
 
 test('a badge for a README', () => {

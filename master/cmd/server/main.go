@@ -31,6 +31,15 @@ import (
 // version is set at build time: -ldflags "-X main.version=v0.1.0"
 var version = "dev"
 
+// The biggest requests that are read. Agents of large clusters report
+// thousands of services at once; people who aren't signed in only send an email
+// address and a password, or a name and a token.
+const (
+	maxBody         = 32 << 20
+	maxAdminBody    = 1 << 20
+	maxStrangerBody = 64 << 10
+)
+
 func main() {
 	if len(os.Args) > 1 {
 		if err := runCommand(os.Args[1], os.Args[2:]); err != nil {
@@ -105,6 +114,7 @@ func main() {
 	publicHandler := handlers.NewPublicHandler(db, cfg.PublicURL)
 	siteHandler := handlers.NewSiteHandler(db, cfg.StatusCopy.URL)
 	ssoHandler := newSSOHandler(db, cfg)
+	adminHandler.SetVersion(version)
 	if cfg.NoPasswords {
 		adminHandler.TurnPasswordsOff()
 	}
@@ -133,15 +143,13 @@ func main() {
 	// Setup router: request IDs, structured access logs, panic recovery
 	r := gin.New()
 	r.Use(middleware.RequestID(), middleware.AccessLog(httpMetrics), gin.Recovery())
-	if len(cfg.TrustedProxies) > 0 {
-		// Only these proxies may set X-Forwarded-For (used for login rate limits)
-		if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
-			log.Fatalf("❌ Invalid TRUSTED_PROXIES: %v", err)
-		}
+	// Only these proxies may set X-Forwarded-For (used for login rate limits)
+	if err := r.SetTrustedProxies(cfg.TrustedProxies); err != nil {
+		log.Fatalf("❌ Invalid TRUSTED_PROXIES: %v", err)
 	}
 
 	// Global middleware
-	r.Use(middleware.CORS(cfg.CORSOrigins))
+	r.Use(middleware.SafeHeaders(), middleware.LimitBody(maxBody), middleware.CORS(cfg.CORSOrigins))
 
 	// Health and metrics. /health is kept as an alias of /livez.
 	r.GET("/health", healthHandler.Livez)
@@ -164,7 +172,7 @@ func main() {
 
 	// ─── Agent API (agent token auth) ───────────────────────────────
 	// Registration endpoint (no auth — agents register to get a token)
-	r.POST("/api/agent/register", agentHandler.Register)
+	r.POST("/api/agent/register", middleware.LimitBody(maxStrangerBody), agentHandler.Register)
 
 	agent := r.Group("/api/agent")
 	agent.Use(middleware.AgentAuth(db))
@@ -176,21 +184,22 @@ func main() {
 	}
 
 	// ─── Admin API (JWT auth) ───────────────────────────────────────
-	r.POST("/api/admin/login", adminHandler.Login)
+	r.POST("/api/admin/login", middleware.LimitBody(maxStrangerBody), adminHandler.Login)
+	r.POST("/api/admin/logout", adminHandler.Logout)
 
 	// Single sign-on. The browser goes through these before it has a session.
 	r.GET("/api/admin/sso", ssoHandler.Options)
 	r.GET("/api/admin/sso/start", ssoHandler.Start)
 	r.GET("/api/admin/sso/callback", ssoHandler.Callback)
-	r.POST("/api/admin/sso/finish", ssoHandler.Finish)
 
 	admin := r.Group("/api/admin")
-	admin.Use(middleware.JWTAuth(db, cfg.JWTSecret), middleware.AdminOnlyWrites())
+	admin.Use(middleware.LimitBody(maxAdminBody), middleware.JWTAuth(db, cfg.JWTSecret), middleware.AdminOnlyWrites())
 	people := middleware.PeopleOnly() // not for API keys
 	{
 		// Signed-in user (any role)
 		admin.GET("/me", adminHandler.Me)
 		admin.PUT("/me/password", people, adminHandler.ChangePassword)
+		admin.POST("/me/sign-out-others", people, adminHandler.SignOutOthers)
 
 		// Users (admin role for changes)
 		admin.GET("/users", people, adminHandler.ListUsers)
@@ -212,6 +221,7 @@ func main() {
 
 		// Agents
 		admin.GET("/agents", adminHandler.ListAgents)
+		admin.DELETE("/agents/:id", adminHandler.DeleteAgent)
 
 		// Agent Groups
 		admin.GET("/agent-groups", adminHandler.ListAgentGroups)
@@ -232,6 +242,7 @@ func main() {
 		admin.GET("/incidents", adminHandler.ListIncidents)
 		admin.POST("/incidents", adminHandler.CreateIncident)
 		admin.PUT("/incidents/:id", adminHandler.UpdateIncident)
+		admin.DELETE("/incidents/:id", adminHandler.DeleteIncident)
 
 		// Maintenance
 		admin.GET("/maintenance", adminHandler.ListMaintenance)
@@ -249,6 +260,7 @@ func main() {
 			alerting.DELETE("/channels/:id", alertHandler.DeleteChannel)
 			alerting.POST("/channels/:id/test", alertHandler.TestChannel)
 			alerting.POST("/drill", alertHandler.Drill)
+			alerting.GET("/log", alertHandler.Log)
 		}
 	}
 
@@ -267,6 +279,10 @@ func main() {
 		Addr:              ":" + cfg.AppPort,
 		Handler:           r,
 		ReadHeaderTimeout: 10 * time.Second,
+		// Slow or idle visitors don't hold on to connections forever
+		ReadTimeout:    time.Minute,
+		IdleTimeout:    2 * time.Minute,
+		MaxHeaderBytes: 64 << 10,
 	}
 
 	serverErr := make(chan error, 1)

@@ -25,6 +25,10 @@ master:
   env: production       # APP_ENV; "development" relaxes security checks
   port: 8080
   corsOrigins: ""       # defaults to the Ingress host when ingress is enabled
+  # Proxies whose X-Forwarded-For is believed, comma-separated. Empty is every
+  # proxy in a private network, such as an ingress controller in this cluster;
+  # "none" is nobody. Add a proxy on the internet, such as a CDN, by its ranges.
+  trustedProxies: ""
   # Where people open UptimeHub, such as https://status.example.com. Alerts
   # link to it. Defaults to the Ingress host when ingress is enabled.
   publicUrl: ""

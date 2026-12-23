@@ -63,6 +63,28 @@ for i in $(seq 1 40); do
 done
 [ "$(docker inspect -f '{{.State.Health.Status}}' uh-one)" = healthy ] || fail "Docker does not see it as healthy"
 
+echo "── Signed in like a browser"
+page() { curl -sS -b /tmp/uh-browser -c /tmp/uh-browser -H 'Content-Type: application/json' -o /tmp/uh-answer -w '%{http_code}' "$@"; }
+rm -f /tmp/uh-browser
+code=$(page -H 'X-UptimeHub-Page: 1' "$base/api/admin/login" -d "{\"email\":\"admin@uptimehub.local\",\"password\":\"$pw\",\"cookie\":true}")
+[ "$code" = 200 ] || fail "signing in with a cookie: $code"
+if grep -q token /tmp/uh-answer; then fail "the page gets to see its token"; fi
+grep -q '^#HttpOnly_localhost.*uptimehub_session' /tmp/uh-browser || fail "scripts can read the session"
+[ "$(page "$base/api/admin/services")" = 200 ] || fail "the cookie does not work"
+code=$(page "$base/api/admin/agent-groups" -d '{"name":"from another site"}')
+[ "$code" = 403 ] || fail "another site can change things ($code)"
+[ "$(page -H 'X-UptimeHub-Page: 1' -X POST "$base/api/admin/logout")" = 200 ] || fail "signing out failed"
+[ "$(page "$base/api/admin/services")" = 401 ] || fail "still signed in after signing out"
+head -c 100000 /dev/zero | tr '\0' x > /tmp/uh-big
+[ "$(page "$base/api/admin/login" --data-binary @/tmp/uh-big)" = 413 ] || fail "strangers can send big requests"
+
+echo "── A lost password"
+new=$(docker exec uh-one /server reset-password | sed -nE 's/.*: *([0-9a-f]{16,}).*/\1/p')
+[ -n "$new" ] || fail "reset-password shows no password"
+sign_in "$base" "$pw" > /dev/null 2>&1 && fail "the old password still works"
+pw=$new
+token=$(sign_in "$base" "$pw") || fail "the new password does not work"
+
 echo "── Backup while it runs"
 docker exec uh-one /server backup /data/backup.db
 docker exec uh-one /server backup /data/backup.db 2> /dev/null && fail "a second backup replaced the first"
@@ -154,11 +176,10 @@ wait_for "$base" || fail "it did not become ready with single sign-on"
 for i in $(seq 1 60); do curl -fsS $login/.well-known/openid-configuration > /dev/null 2>&1 && break; sleep 0.5; done
 rm -f /tmp/uh-cookies
 end=$(curl -sS -L -b /tmp/uh-cookies -c /tmp/uh-cookies -o /dev/null -w '%{url_effective}' "$base/api/admin/sso/start")
-[ "$end" = "$base/admin/login?sso=done" ] || { docker logs uh-one-login 2>&1 | tail -20; fail "single sign-on ended at $end"; }
-session=$(curl -fsS -b /tmp/uh-cookies -c /tmp/uh-cookies -X POST "$base/api/admin/sso/finish")
+[ "$end" = "$base/admin" ] || { docker logs uh-one-login 2>&1 | tail -20; fail "single sign-on ended at $end"; }
+session=$(curl -fsS -b /tmp/uh-cookies "$base/api/admin/me")
 jq -e '.email == "kilgore@kilgore.trout" and .role == "admin"' <<< "$session" > /dev/null || fail "the wrong person is signed in"
-token=$(jq -r .token <<< "$session")
-key=$(api "$base/api/admin/api-keys" -d '{"name":"pipeline","role":"viewer","expires_in_days":1}' | jq -r .token)
+key=$(curl -fsS -b /tmp/uh-cookies -H 'X-UptimeHub-Page: 1' -H 'Content-Type: application/json' "$base/api/admin/api-keys" -d '{"name":"pipeline","role":"viewer","expires_in_days":1}' | jq -r .token)
 curl -fsS -o /dev/null -H "Authorization: Bearer $key" "$base/api/admin/services" || fail "the API key does not work"
 code=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/admin/login" -H 'Content-Type: application/json' -d '{"email":"admin@uptimehub.local","password":"x"}')
 [ "$code" = 403 ] || fail "passwords still work ($code)"

@@ -127,13 +127,6 @@ export interface ContainersResponse {
 
 export type AdminRole = 'admin' | 'viewer';
 
-export interface LoginResponse {
-    token: string;
-    name: string;
-    email: string;
-    role: AdminRole;
-}
-
 export interface AdminUser {
     id: string;
     email: string;
@@ -142,6 +135,11 @@ export interface AdminUser {
     sso: boolean; // signs in with single sign-on
     has_password: boolean;
     created_at: string;
+}
+
+// The signed-in user, and the version of the server
+export interface Me extends AdminUser {
+    version: string;
 }
 
 export interface SignInOptions {
@@ -171,6 +169,17 @@ export interface NotificationChannel {
     enabled: boolean;
     created_at: string;
     updated_at: string;
+}
+
+// An alert that went out, or didn't
+export interface AlertLogEntry {
+    id: string;
+    title: string; // empty before 0.8
+    channel: string;
+    type: ChannelType;
+    sent: boolean;
+    error?: string;
+    created_at: string;
 }
 
 // ─── One service in the admin UI ────────────────────────────────────

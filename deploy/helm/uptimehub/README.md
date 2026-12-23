@@ -16,7 +16,7 @@ To monitor more clusters, install the separate `uptimehub-agent` chart in each o
 From the published chart (each release is pushed to GitHub Container Registry):
 
 ```bash
-helm install uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version 0.7.0 \
+helm install uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version 0.8.0 \
   -n uptimehub --create-namespace \
   --set ingress.enabled=true --set ingress.host=status.example.com
 ```
@@ -46,7 +46,7 @@ helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
 
 | Value | Default | Notes |
 |-------|---------|-------|
-| `imageTag` | `""` (the chart's appVersion) | Tag for both images, such as `0.7.0`; `latest` follows `main` |
+| `imageTag` | `""` (the chart's appVersion) | Tag for both images, such as `0.8.0`; `latest` follows `main` |
 | `master.existingSecret` | `""` | Secret with `JWT_SECRET` and optionally `ADMIN_PASSWORD` |
 | `master.env` | `production` | `development` relaxes the JWT secret check |
 | `sqlite.enabled` | `false` | Keep the data in one file on a volume, without PostgreSQL; for new, small installs |
@@ -63,6 +63,7 @@ helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
 | `master.oidc.issuer` | `""` | [Single sign-on](https://github.com/stealthy-developer/UptimeHub/blob/main/docs/single-sign-on.md) with a company login |
 | `master.passwordLogin` | `true` | `false` leaves single sign-on as the only way in |
 | `master.publicUrl` | the Ingress host | Alerts link to the service's page there |
+| `master.trustedProxies` | private networks | Proxies whose `X-Forwarded-For` is believed, for the limits on signing in |
 | `master.statusCopy.to` | `""` | [A copy of the status page](https://github.com/stealthy-developer/UptimeHub/blob/main/docs/status-page-copy.md) in a bucket, such as `s3://my-status-page`, for when the cluster is down |
 | `metrics.serviceMonitor.enabled` | `false` | Lets the Prometheus Operator scrape UptimeHub |
 | `metrics.prometheusRule.enabled` | `false` | Alert rules for the Prometheus Operator |
@@ -79,6 +80,8 @@ See `values.yaml` for everything else, including resources, probes and security 
 
 - Keep `master.replicaCount` at 1 for now: the aggregation and retention workers are not leader-elected yet.
 - The bundled PostgreSQL is a single pod without backups. For production data use a managed database or an operator such as CloudNativePG.
+- **Argo CD and other tools that only render the chart:** the secrets that the chart generates come out different every time, which signs everybody out and locks the bundled PostgreSQL. Set `master.existingSecret`, and `postgresql.auth.password` or your own database.
+- Upgrades, backups, a lost password and proxies are explained in [Running UptimeHub](https://github.com/stealthy-developer/UptimeHub/blob/main/docs/operations.md).
 - With `sqlite.enabled`, back up with `kubectl exec deploy/uptimehub-master -- /server backup - > uptimehub-backup.db`.
 - The master serves the web pages and the API on one address, so no CORS setup is needed.
 - The Service `<release>-frontend` is left from before 0.3.0, when a separate pod served the web pages. It leads to the master now. Set `frontend.enabled=false` if nothing uses it.

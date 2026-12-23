@@ -118,7 +118,7 @@ stateDiagram-v2
 
 While a service is inside a maintenance window, going down opens no incident
 and sends no alert. If it is still down when the window ends, the incident is
-opened then.
+opened then. The time inside the window counts neither as up nor as down.
 
 ## Outages
 
@@ -160,6 +160,23 @@ and a hash of the rest are sent to the master.
 
 A service that keeps restarting is one entry with a count.
 
+## Signing in
+
+`POST /api/admin/login` checks the password, and single sign-on asks the
+provider. Either way the browser gets a signed session for 24 hours in a cookie
+that scripts can't read and that only UptimeHub's own pages can use:
+
+- Everything that changes something also needs the header `X-UptimeHub-Page`. A page of
+  another site can make a browser send the cookie, but not that header.
+- Every user has a number that is part of their sessions. Changing the password or the
+  role, or signing out everywhere, raises it, and older sessions end at once.
+- Another cookie remembers for 180 days that somebody has signed in with this browser.
+  Its wrong passwords are counted by themselves, so that a stranger who keeps
+  guessing can't lock the owner out.
+
+Scripts send an API key instead, or a token from the same login, in the
+`Authorization` header, and need none of this.
+
 ## Data
 
 | Table | Holds | Kept for |
@@ -169,8 +186,9 @@ A service that keeps restarting is one entry with a count.
 | `uptime_aggregations` | Hourly and daily uptime % (share of the checked time a service was up) and average response time | Forever |
 | `incidents`, `incident_updates` | Automatic and manual incidents with their timeline, and why the check failed (admins only) | Forever |
 | `changes` | New versions, restarts, certificates and addresses of services | `CHECK_RETENTION_DAYS` (90) |
+| `alert_logs` | Which alert went to which channel, and whether it arrived | `CHECK_RETENTION_DAYS` (90) |
 | `services`, `agents`, `agent_groups` | What is monitored, and by whom | Until deleted |
-| `maintenance_windows`, `notification_channels`, `alert_logs`, `admin_users` | Admin data | Until deleted |
+| `maintenance_windows`, `notification_channels`, `admin_users`, `api_keys`, `sites` | Admin data | Until deleted |
 
 A service checked every 30 seconds takes about 5 MB this way, instead of 50 to
 70 MB when every check is kept for 90 days.

@@ -2,6 +2,7 @@ package services
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -80,5 +81,26 @@ func TestAutoIncidentDescriptionHasNoURL(t *testing.T) {
 	got := AutoIncidentDescription("payments")
 	if got != "Automated incident: payments is not responding" {
 		t.Errorf("AutoIncidentDescription = %q", got)
+	}
+}
+
+func TestResultsFromTheFuture(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	results := func(offsets ...time.Duration) []models.CheckResult {
+		var out []models.CheckResult
+		for _, o := range offsets {
+			out = append(out, models.CheckResult{CheckedAt: now.Add(o)})
+		}
+		return out
+	}
+	// A few seconds ahead, or results that waited: left alone
+	fine := results(-time.Hour, 20*time.Second)
+	if ahead := fromTheFuture(fine, now); ahead != 0 || !fine[1].CheckedAt.Equal(now.Add(20*time.Second)) {
+		t.Errorf("small difference: ahead %s, %v", ahead, fine)
+	}
+	// Two hours ahead: moved back together
+	wrong := results(2*time.Hour-time.Minute, 2*time.Hour)
+	if ahead := fromTheFuture(wrong, now); ahead != 2*time.Hour || !wrong[1].CheckedAt.Equal(now) || !wrong[0].CheckedAt.Equal(now.Add(-time.Minute)) {
+		t.Errorf("two hours ahead: ahead %s, %v", ahead, wrong)
 	}
 }

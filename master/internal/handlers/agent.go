@@ -60,6 +60,7 @@ func (h *AgentHandler) Register(c *gin.Context) {
 	}
 
 	var agent models.Agent
+	wasOffline := false
 	err = h.db.Transaction(func(tx *gorm.DB) error {
 		// Lock the group, so agents registering at the same time are
 		// handled one after the other
@@ -78,6 +79,7 @@ func (h *AgentHandler) Register(c *gin.Context) {
 			agent = models.Agent{Name: name, AgentGroupID: &group.ID, ClusterID: req.ClusterID}
 		} else {
 			agent = *existing
+			wasOffline = agent.Status == services.AgentStatusOffline
 			if req.ClusterID != "" {
 				agent.ClusterID = req.ClusterID
 			}
@@ -91,6 +93,11 @@ func (h *AgentHandler) Register(c *gin.Context) {
 		log.Printf("Error registering agent: %v", err)
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to register agent"})
 		return
+	}
+
+	// An agent that was restarted says hello here, not with a heartbeat
+	if wasOffline && h.health != nil {
+		go h.health.AgentBackOnline(&agent)
 	}
 
 	c.JSON(http.StatusCreated, dto.AgentRegisterResponse{
@@ -331,13 +338,17 @@ func (h *AgentHandler) Heartbeat(c *gin.Context) {
 		req = dto.AgentHeartbeatRequest{}
 	}
 
+	// The auth middleware loaded the agent before this update, so it still
+	// carries the previous status
+	agent, _ := c.MustGet("agent").(*models.Agent)
+
 	now := time.Now()
 	updates := map[string]interface{}{
 		"last_heartbeat": now,
 		"status":         services.AgentStatusActive,
 	}
-	if req.Metadata != nil {
-		updates["metadata"] = models.JSON(req.Metadata)
+	if req.Metadata != nil && agent != nil {
+		updates["metadata"] = mergeMetadata(agent.Metadata, req.Metadata, now)
 	}
 
 	res := h.db.Model(&models.Agent{}).Where("id = ?", agentID).Updates(updates)
@@ -346,13 +357,36 @@ func (h *AgentHandler) Heartbeat(c *gin.Context) {
 		return
 	}
 
-	// The auth middleware loaded the agent before this update, so it still
-	// carries the previous status
-	if agent, ok := c.MustGet("agent").(*models.Agent); ok && agent.Status == services.AgentStatusOffline && h.health != nil {
+	if agent != nil && agent.Status == services.AgentStatusOffline && h.health != nil {
 		go h.health.AgentBackOnline(agent)
 	}
 
 	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "heartbeat received"})
+}
+
+// clockTolerance is how far an agent's clock may be off before anybody is told
+const clockTolerance = time.Minute
+
+// mergeMetadata adds what a heartbeat says to what is known about an agent,
+// such as its version, which it only sends when it registers. It also notes
+// how far the agent's clock is off: results carry its times.
+func mergeMetadata(known models.JSON, news map[string]interface{}, now time.Time) models.JSON {
+	out := make(models.JSON, len(known)+len(news))
+	for k, v := range known {
+		out[k] = v
+	}
+	for k, v := range news {
+		out[k] = v
+	}
+	delete(out, "clock_off_seconds")
+	if sent, ok := news["timestamp"].(string); ok {
+		if at, err := time.Parse(time.RFC3339, sent); err == nil {
+			if off := at.Sub(now); off.Abs() > clockTolerance {
+				out["clock_off_seconds"] = int(off.Seconds()) // above 0: ahead
+			}
+		}
+	}
+	return out
 }
 
 func generateToken(length int) (string, error) {

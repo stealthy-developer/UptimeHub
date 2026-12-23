@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState, type ReactNode } from 'react';
-import { useRouter, usePathname } from 'next/navigation';
+import { usePathname } from 'next/navigation';
 import Link from 'next/link';
 import {
     Activity,
@@ -19,6 +19,8 @@ import {
     Menu,
     X,
 } from 'lucide-react';
+import { apiErrorMessage, logout } from '@/lib/api';
+import { useMe } from '@/lib/useMe';
 
 const navItems = [
     { href: '/admin', icon: LayoutDashboard, label: 'Dashboard' },
@@ -34,27 +36,17 @@ const navItems = [
 ];
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
-    const router = useRouter();
     const pathname = usePathname();
     const [menuOpen, setMenuOpen] = useState(false); // on phones only
-    const [user, setUser] = useState<{ name: string; email: string; role?: string } | null>(null);
+    const [problem, setProblem] = useState('');
+    const onLogin = pathname === '/admin/login';
+    const { data: user, error, refetch, isFetching } = useMe(!onLogin);
 
+    // Before 0.8 the session was kept here
     useEffect(() => {
-        // Skip auth check on login page
-        if (pathname === '/admin/login') return;
-
-        const token = localStorage.getItem('uptimehub_token');
-        const userData = localStorage.getItem('uptimehub_user');
-
-        if (!token) {
-            router.push('/admin/login');
-            return;
-        }
-
-        if (userData) {
-            setUser(JSON.parse(userData));
-        }
-    }, [pathname, router]);
+        localStorage.removeItem('uptimehub_token');
+        localStorage.removeItem('uptimehub_user');
+    }, []);
 
     // Close the menu once a page was picked
     useEffect(() => setMenuOpen(false), [pathname]);
@@ -67,14 +59,33 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
     }, [menuOpen]);
 
     // Don't wrap login page in admin layout
-    if (pathname === '/admin/login') {
-        return <>{children}</>;
+    if (onLogin) return <>{children}</>;
+
+    // Without a session this page is about to go to the sign-in page
+    if (!user) {
+        const signedOut = (error as { response?: { status?: number } } | null)?.response?.status === 401;
+        return (
+            <div className="min-h-screen flex items-center justify-center px-6">
+                {error && !signedOut ? (
+                    <div role="alert" className="glass-card p-8 max-w-md text-center space-y-4">
+                        <p className="text-slate-300">{apiErrorMessage(error, 'The UptimeHub server doesn’t answer. Check that it is running.')}</p>
+                        <button onClick={() => refetch()} disabled={isFetching} className="btn-primary">{isFetching ? 'Trying...' : 'Try again'}</button>
+                    </div>
+                ) : (
+                    <div role="status" aria-label="Loading" className="w-8 h-8 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
+                )}
+            </div>
+        );
     }
 
-    const handleLogout = () => {
-        localStorage.removeItem('uptimehub_token');
-        localStorage.removeItem('uptimehub_user');
-        router.push('/admin/login');
+    const handleLogout = async () => {
+        try {
+            await logout();
+        } catch (err) {
+            setProblem(apiErrorMessage(err, 'You are still signed in: the server doesn’t answer.'));
+            return;
+        }
+        window.location.assign('/admin/login'); // a fresh page forgets everything it has loaded
     };
 
     return (
@@ -122,7 +133,7 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
                 {/* Navigation */}
                 <nav className="flex-1 p-4 space-y-1">
-                    {navItems.filter((item) => !item.adminOnly || user?.role !== 'viewer').map((item) => {
+                    {navItems.filter((item) => !item.adminOnly || user.role === 'admin').map((item) => {
                         // Pages below an item (one service) keep it highlighted
                         const isActive = pathname === item.href || (item.href !== '/admin' && pathname.startsWith(`${item.href}/`));
                         return (
@@ -145,18 +156,21 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
                 <div className="p-4 border-t border-slate-800">
                     <div className="flex items-center justify-between px-4 py-2">
                         <div className="min-w-0">
-                            <p className="text-sm font-medium text-white truncate">{user?.name || 'Admin'}</p>
-                            <p className="text-xs text-slate-500 truncate">{user?.email}</p>
-                            {user?.role === 'viewer' && <p className="text-xs text-amber-400/80 mt-0.5">Read-only access</p>}
+                            <p className="text-sm font-medium text-white truncate">{user.name || user.email}</p>
+                            <p className="text-xs text-slate-500 truncate">{user.email}</p>
+                            {user.role === 'viewer' && <p className="text-xs text-amber-400/80 mt-0.5">Read-only access</p>}
                         </div>
                         <button
                             onClick={handleLogout}
                             className="p-2 text-slate-400 hover:text-red-400 transition-colors rounded-lg hover:bg-red-500/10"
-                            title="Logout"
+                            title="Sign out"
+                            aria-label="Sign out"
                         >
                             <LogOut className="w-4 h-4" />
                         </button>
                     </div>
+                    {problem && <p role="alert" className="px-4 text-xs text-red-400">{problem}</p>}
+                    <p className="px-4 pt-1 text-xs text-slate-600">UptimeHub {user.version}</p>
                 </div>
             </aside>
 

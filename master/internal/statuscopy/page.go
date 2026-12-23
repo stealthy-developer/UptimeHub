@@ -120,9 +120,6 @@ func (p Page) groups() []group {
 // summary is the headline, the same as on the status page (see overall in
 // frontend/src/lib/site.ts)
 func (p Page) summary() (class, text string) {
-	if len(p.Services) == 0 {
-		return "unknown", "No services here yet"
-	}
 	seen := map[string]bool{}
 	for _, svc := range p.Services {
 		seen[svc.Status] = true
@@ -132,6 +129,10 @@ func (p Page) summary() (class, text string) {
 		return "down", "Service Outage Detected"
 	case seen["degraded"]:
 		return "degraded", "Partial Service Degradation"
+	case len(p.Open) > 0:
+		return "degraded", "There Is an Open Incident"
+	case len(p.Services) == 0:
+		return "unknown", "No services here yet"
 	case seen["up"]:
 		return "up", "All Systems Operational"
 	}

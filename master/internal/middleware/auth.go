@@ -26,24 +26,35 @@ func ValidRole(role string) bool {
 	return role == RoleAdmin || role == RoleViewer
 }
 
-// JWTAuth validates JWT tokens and API keys for admin endpoints. It loads the
-// user on every request, so deleting a user, changing their role or changing
-// their password takes effect immediately (tokens carry the user's token
-// version).
+// JWTAuth lets signed-in people and API keys use the admin API. The admin
+// pages are signed in by a cookie, everything else by the Authorization
+// header. It loads the user on every request, so deleting a user, changing
+// their role or changing their password takes effect immediately (tokens
+// carry the user's token version).
 func JWTAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
+	cookie := CookieName("session", jwtSecret)
 	return func(c *gin.Context) {
-		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authorization header required"})
-			c.Abort()
-			return
-		}
-
-		tokenString := strings.TrimPrefix(authHeader, "Bearer ")
-		if tokenString == authHeader {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Bearer token required"})
-			c.Abort()
-			return
+		var tokenString string
+		if authHeader := c.GetHeader("Authorization"); authHeader != "" {
+			tokenString = strings.TrimPrefix(authHeader, "Bearer ")
+			if tokenString == authHeader {
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "Bearer token required"})
+				c.Abort()
+				return
+			}
+		} else {
+			tokenString, _ = c.Cookie(cookie)
+			if tokenString == "" {
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "Please sign in", "message": "Scripts send an API key as Authorization: Bearer <key>."})
+				c.Abort()
+				return
+			}
+			if changesSomething(c.Request.Method) && !FromPage(c) {
+				c.JSON(http.StatusForbidden, gin.H{"error": "This request didn't come from UptimeHub's own pages"})
+				c.Abort()
+				return
+			}
+			c.Set("session_cookie", true)
 		}
 
 		if strings.HasPrefix(tokenString, KeyPrefix) {
@@ -92,6 +103,9 @@ func SessionUser(db *gorm.DB, jwtSecret, tokenString string) (*models.AdminUser,
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok {
 		return nil, errInvalidClaims
+	}
+	if aud, err := claims.GetAudience(); err != nil || len(aud) > 0 {
+		return nil, errInvalidClaims // signed by this server, but for something else
 	}
 	sub, _ := claims["sub"].(string)
 	userID, err := uuid.Parse(sub)
@@ -165,8 +179,7 @@ func PeopleOnly() gin.HandlerFunc {
 // are open to every signed-in user.
 func AdminOnlyWrites() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		switch c.Request.Method {
-		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		if !changesSomething(c.Request.Method) {
 			c.Next()
 			return
 		}
@@ -192,7 +205,7 @@ func GenerateJWT(user *models.AdminUser, jwtSecret string) (string, error) {
 		"name":  user.Name,
 		"role":  user.Role,
 		"ver":   user.TokenVersion,
-		"exp":   time.Now().Add(24 * time.Hour).Unix(),
+		"exp":   time.Now().Add(SessionLasts).Unix(),
 		"iat":   time.Now().Unix(),
 	}
 

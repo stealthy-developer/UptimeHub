@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 0.7.0
+  version: 0.8.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -13,13 +13,16 @@ info:
       per-agent token for the other agent endpoints.
     - **Admin** (API key or JWT): what the admin UI uses, and your scripts can
       too. Make an API key in the admin UI under **API keys** and send it as
-      `Authorization: Bearer uhk_...`. The admin UI itself uses a session
-      token from `/api/admin/login` in the same place. The `viewer` role can
+      `Authorization: Bearer uhk_...`. A token from `/api/admin/login` works
+      in the same place. The admin UI itself keeps its session in a cookie,
+      and sends the header `X-UptimeHub-Page` with everything that isn't a
+      GET; without it the answer is 403. The `viewer` role can
       only call GET endpoints (and change its own password); everything else
       needs the `admin` role (403). API keys can't call the endpoints for
       users, passwords and API keys (403).
 
-    Errors use the `Error` schema with an HTTP 4xx/5xx status.
+    Errors use the `Error` schema with an HTTP 4xx/5xx status. A request can
+    have 1 MB (agents: 32 MB, before signing in: 64 KB); more is a 413.
   license:
     name: MIT
     identifier: MIT
@@ -353,7 +356,11 @@ paths:
     post:
       tags: [admin]
       summary: Log in and get a JWT (valid 24 hours)
-      description: Failed attempts are limited per client IP and per account; when blocked the answer is 429 with Retry-After.
+      description: |
+        Failed attempts are limited per client IP and per account; when blocked
+        the answer is 429 with Retry-After. A browser that the user has signed
+        in with before is counted by itself, so that strangers can't lock
+        anybody out.
       operationId: adminLogin
       requestBody:
         required: true
@@ -365,6 +372,10 @@ paths:
               properties:
                 email: { type: string, format: email }
                 password: { type: string, format: password }
+                cookie:
+                  type: boolean
+                  default: false
+                  description: For pages. Puts the session in a cookie that scripts can't read, and leaves `token` out. Needs the header `X-UptimeHub-Page`.
       responses:
         "200":
           description: Logged in
@@ -380,6 +391,17 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/admin/logout:
+    post:
+      tags: [admin]
+      summary: Remove the session cookie
+      description: Needs no session. Tokens can't be ended one by one; see `/api/admin/me/sign-out-others`.
+      operationId: adminLogout
+      parameters:
+        - $ref: "#/components/parameters/Page"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/admin/sso:
     get:
       tags: [sso]
@@ -400,6 +422,8 @@ paths:
       tags: [sso]
       summary: Start signing in with the company login
       operationId: startSSO
+      parameters:
+        - { name: next, in: query, description: "The admin page to open afterwards, such as `/admin/incidents`", schema: { type: string, default: /admin } }
       responses:
         "302": { description: On to the provider }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -413,27 +437,8 @@ paths:
         - { name: code, in: query, schema: { type: string } }
         - { name: error, in: query, schema: { type: string } }
       responses:
-        "302": { description: "To the sign-in page, with `sso=done` or what went wrong" }
+        "302": { description: "Signed in: to the admin page, with the session in a cookie. Otherwise to the sign-in page, with what went wrong as `sso`" }
         "404": { $ref: "#/components/responses/NotFound" }
-  /api/admin/sso/finish:
-    post:
-      tags: [sso]
-      summary: Get the session after signing in, once
-      description: Reads the cookie that the callback left, which works for a minute.
-      operationId: finishSSO
-      responses:
-        "200":
-          description: Logged in; the same answer as `/api/admin/login`
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  token: { type: string }
-                  name: { type: string }
-                  email: { type: string }
-                  role: { $ref: "#/components/schemas/AdminRole" }
-        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/admin/api-keys:
     get:
       tags: [keys]
@@ -596,8 +601,32 @@ paths:
           description: User
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/AdminUser" }
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/AdminUser"
+                  - type: object
+                    properties:
+                      version: { type: string, description: Of the server, example: v0.8.0 }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/me/sign-out-others:
+    post:
+      tags: [users]
+      summary: End all your other sessions
+      description: Returns a new token for this one, or renews its cookie. Any role may call it.
+      operationId: signOutOthers
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The other sessions are over
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  token: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/admin/me/password:
     put:
       tags: [users]
@@ -731,6 +760,24 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/Agent" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/agents/{id}:
+    delete:
+      tags: [admin]
+      summary: Remove an agent that is gone
+      description: |
+        Its discovered services are deleted too. Services added by hand are
+        kept as `unknown` without an agent. An agent that still runs registers
+        again. The built-in one can't be removed.
+      operationId: deleteAgent
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/admin/agent-groups:
     get:
       tags: [admin]
@@ -909,9 +956,16 @@ paths:
   /api/admin/incidents:
     get:
       tags: [admin]
-      summary: List all incidents
+      summary: List incidents, newest first
+      description: |
+        For the next part, ask for those `before` the `created_at` of the last
+        one. The first part also has the open incidents that are older, after
+        the others.
       operationId: listIncidents
       security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 200 } }
+        - { name: before, in: query, schema: { type: string, format: date-time } }
       responses:
         "200":
           description: Incidents with updates and service
@@ -920,6 +974,7 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Incident" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       tags: [admin]
@@ -942,7 +997,11 @@ paths:
   /api/admin/incidents/{id}:
     put:
       tags: [admin]
-      summary: Post an update to an incident (and change its status)
+      summary: Post an update to an incident, or correct it
+      description: |
+        `status` and `message` go together and are news. Another status than
+        `resolved` opens a resolved incident again. `title`, `description` and
+        `severity` correct the incident without an update.
       operationId: updateIncident
       security: [{ bearerAuth: [] }]
       parameters:
@@ -953,10 +1012,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [status, message]
               properties:
                 status: { $ref: "#/components/schemas/IncidentStatus" }
                 message: { type: string }
+                title: { type: string, minLength: 1, maxLength: 500 }
+                description: { type: string }
+                severity: { type: string, enum: [minor, major, critical] }
       responses:
         "200":
           description: Updated incident
@@ -966,6 +1027,24 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [admin]
+      summary: Delete an incident and its updates
+      operationId: deleteIncident
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: UptimeHub opened it, and the outage isn't over
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/admin/maintenance:
     get:
       tags: [admin]
@@ -1116,6 +1195,22 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/admin/alerts/log:
+    get:
+      tags: [alerts]
+      summary: The last 50 alerts, newest first, and whether they arrived
+      description: Tests and fire drills aren't in it.
+      operationId: getAlertLog
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Alerts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AlertLogEntry" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/admin/alerts/drill:
     post:
       tags: [alerts]
@@ -1167,6 +1262,12 @@ components:
       description: Agent group enrollment token, shown once when the group is created
 
   parameters:
+    Page:
+      name: X-UptimeHub-Page
+      in: header
+      required: true
+      description: Any value. Only UptimeHub's own pages can send it from a browser, so no other site can act in somebody's name.
+      schema: { type: string, example: "1" }
     Id:
       name: id
       in: path
@@ -1231,6 +1332,16 @@ components:
     AdminRole:
       type: string
       enum: [admin, viewer]
+    AlertLogEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string, description: What the alert said; empty for alerts from before 0.8 }
+        channel: { type: string, description: The name of the channel }
+        type: { type: string }
+        sent: { type: boolean }
+        error: { type: string }
+        created_at: { type: string, format: date-time }
     AdminUser:
       type: object
       properties:
@@ -1509,10 +1620,10 @@ components:
         type: { $ref: "#/components/schemas/ServiceType" }
         url: { type: string }
         agent_id: { type: [string, "null"], format: uuid }
-        check_interval: { type: integer, default: 30 }
-        timeout: { type: integer, default: 10 }
-        retries: { type: integer, default: 3 }
-        failure_threshold: { type: integer, default: 3 }
+        check_interval: { type: integer, default: 30, maximum: 86400 }
+        timeout: { type: integer, default: 10, maximum: 300 }
+        retries: { type: integer, default: 3, maximum: 10 }
+        failure_threshold: { type: integer, default: 3, maximum: 100 }
         is_public: { type: boolean, default: false }
         group_name: { type: string }
     UpdateServiceRequest:
@@ -1522,10 +1633,10 @@ components:
         name: { type: string }
         type: { $ref: "#/components/schemas/ServiceType" }
         url: { type: string }
-        check_interval: { type: integer }
-        timeout: { type: integer }
-        retries: { type: integer }
-        failure_threshold: { type: integer }
+        check_interval: { type: integer, minimum: 1, maximum: 86400 }
+        timeout: { type: integer, minimum: 1, maximum: 300 }
+        retries: { type: integer, minimum: 0, maximum: 10 }
+        failure_threshold: { type: integer, minimum: 1, maximum: 100 }
         is_public: { type: boolean }
         group_name: { type: string }
 

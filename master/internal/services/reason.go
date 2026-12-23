@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
@@ -64,11 +65,11 @@ func FailureReason(check models.CheckResult) string {
 
 // lastFailureReason returns why the service's newest check failed, or "" when
 // it passed or there is none
-func (s *MonitorService) lastFailureReason(serviceID uuid.UUID) string {
+func lastFailureReason(db *gorm.DB, serviceID uuid.UUID) (string, error) {
 	var check models.CheckResult
-	if err := s.db.Where("service_id = ?", serviceID).
+	if err := db.Where("service_id = ?", serviceID).
 		Order("checked_at DESC").Limit(1).Find(&check).Error; err != nil || check.ID == uuid.Nil {
-		return ""
+		return "", err
 	}
-	return FailureReason(check)
+	return FailureReason(check), nil
 }
