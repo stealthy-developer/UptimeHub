@@ -160,6 +160,34 @@ and a hash of the rest are sent to the master.
 
 A service that keeps restarting is one entry with a count.
 
+## Scheduled jobs
+
+A [scheduled job](scheduled-jobs.md) is a service of the type `heartbeat`. Nobody checks it: it
+calls `/ping/<key>` itself, and the call is stored with the service (`last_ping_at`,
+`last_ping_problem`). Once a minute the master turns that into the result of a check: fine, failed,
+or late when the last call is older than the interval and the grace together. From there
+on it is a service like the others, with a failure threshold of 1, because waiting was
+the grace. A failure, and the first good call after one, count at once.
+
+Nobody is late in the first 2 minutes after a start, so that jobs can make up for calls
+that the master missed. The key is left out of the logs.
+
+## News for visitors
+
+With a mail server, incident updates and maintenance that nobody has been told about
+(`mailed_at` is empty) become one email every few minutes, and that email goes to each confirmed
+subscriber. Both are stored first, so a restart loses nothing and repeats
+nothing but the one email that was under way. What goes in it follows the status page:
+public services only, without the cause. See
+[News by email](visitor-emails.md#what-visitors-get) for the limits.
+
+## Setup from a file
+
+The master reads [`CONFIG_FILE`](config-file.md) every 10 seconds, checks all of it, and then makes the
+database match it in one transaction. Services from the file have the source `file` and are
+recognized by their `id` or name, and everything else works with them as with those that
+somebody added in the admin.
+
 ## Signing in
 
 `POST /api/admin/login` checks the password, and single sign-on asks the
@@ -188,6 +216,8 @@ Scripts send an API key instead, or a token from the same login, in the
 | `changes` | New versions, restarts, certificates and addresses of services | `CHECK_RETENTION_DAYS` (90) |
 | `alert_logs` | Which alert went to which channel, and whether it arrived | `CHECK_RETENTION_DAYS` (90) |
 | `services`, `agents`, `agent_groups` | What is monitored, and by whom | Until deleted |
+| `subscribers` | Email addresses of visitors who asked for news | Until they stop it; 2 days without a confirmation |
+| `visitor_mails` | The emails to them, without addresses | 30 days |
 | `maintenance_windows`, `notification_channels`, `admin_users`, `api_keys`, `sites` | Admin data | Until deleted |
 
 A service checked every 30 seconds takes about 5 MB this way, instead of 50 to
@@ -299,6 +329,9 @@ storage service more than that of the device it is read on.
 | Checks and scheduling | [`checks/checker`](../checks/checker), [`checks/scheduler`](../checks/scheduler) |
 | Docker containers | [`master/internal/services/docker.go`](../master/internal/services/docker.go), [`master/internal/docker`](../master/internal/docker) |
 | SQL for both databases | [`master/internal/database/dialect`](../master/internal/database/dialect) |
+| Scheduled jobs | [`master/internal/services/jobs.go`](../master/internal/services/jobs.go), [`master/internal/handlers/ping.go`](../master/internal/handlers/ping.go) |
+| News by email for visitors | [`master/internal/visitors`](../master/internal/visitors), [`master/internal/mail`](../master/internal/mail) |
+| Setup from a file | [`master/internal/setup`](../master/internal/setup) |
 | Built-in checks | [`master/internal/services/builtin.go`](../master/internal/services/builtin.go) |
 | Summing up old checks | [`master/internal/services/summary.go`](../master/internal/services/summary.go) |
 | Serving the web pages | [`master/internal/web`](../master/internal/web) |

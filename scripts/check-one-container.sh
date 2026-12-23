@@ -11,7 +11,7 @@ image=ghcr.io/stealthy-developer/uptimehub-master:one-container
 export UPTIMEHUB_VERSION=one-container UPTIMEHUB_PORT=18083
 compose() { docker compose -p uh-watch -f deploy/docker/compose.containers.yaml "$@"; }
 cleanup() {
-  docker rm -f uh-one uh-one-login uh-one-storage uh-one-blog uh-one-db uh-one-inbox > /dev/null 2>&1 || true
+  docker rm -f uh-one uh-one-login uh-one-storage uh-one-mail uh-one-blog uh-one-db uh-one-inbox > /dev/null 2>&1 || true
   docker volume rm uh-one-data > /dev/null 2>&1 || true
   compose down -v > /dev/null 2>&1 || true
 }
@@ -107,7 +107,91 @@ docker rm -f uh-one > /dev/null
 docker run -d --name uh-one -v uh-one-data:/data -e SQLITE_PATH=/data/backup.db -p 18082:8080 "$image" > /dev/null
 wait_for "$base" || fail "the backup does not start"
 [ "$(api "$base/api/admin/services" | jq -r '.[].name')" = Itself ] || fail "the backup is not complete"
+
+echo "── A scheduled job"
+job=$(api "$base/api/admin/services" -d '{"name":"Backup","type":"heartbeat","job_every":3600}' | jq -r .ping_path)
+report() { curl -s -o /dev/null -w '%{http_code}' "$base$1" "${@:2}"; }
+[ "$(report "$job")" = 200 ] || fail "the job can't report"
+service_is Backup up || fail "the job reported, and is not up"
+[ "$(report "$job/3" --data-binary $'copying\nrsync: no space left on device')" = 200 ] || fail "the job can't say that it failed"
+service_is Backup down || fail "the job failed, and is not down"
+api "$base/api/admin/incidents" | jq -e '.[0] | .title == "Backup did not run as planned" and .cause == "Job failed: exit code 3"' > /dev/null || fail "the incident of the job is wrong"
+[ "$(report "$job/0")" = 200 ] && service_is Backup up || fail "the job is not up again"
+[ "$(report /ping/not-a-key-of-any-job)" = 404 ] || fail "a wrong key works"
+if docker logs uh-one 2>&1 | grep -qF "${job#/ping/}"; then fail "the job's key is in the log"; fi
 docker rm -f uh-one > /dev/null
+
+echo "── Set up from a file"
+rm -rf /tmp/uh-config && mkdir /tmp/uh-config && chmod 755 /tmp/uh-config
+config() { cat > /tmp/uh-config/new && chmod a+r /tmp/uh-config/new && mv /tmp/uh-config/new /tmp/uh-config/uptimehub.yaml; }
+config << 'YAML'
+status_page: { title: Acme }
+services:
+  - { name: Itself, url: "http://localhost:8080/livez", interval: 5s, public: true }
+  - { name: Backup, every: 24h, key: "${BACKUP_KEY}" }
+alerts:
+  - { name: Hook, type: webhook, config: { url: "${HOOK_URL}" } }
+YAML
+docker run --rm -i "$image" check-config - < /tmp/uh-config/uptimehub.yaml || fail "check-config finds mistakes in a good file"
+echo 'services: [{ name: Shop, ulr: "https://shop.example.com" }]' | docker run --rm -i "$image" check-config - 2> /tmp/uh-answer && fail "check-config takes a bad file"
+grep -q ulr /tmp/uh-answer || fail "check-config doesn't say what is wrong: $(cat /tmp/uh-answer)"
+docker run -d --name uh-one -v /tmp/uh-config:/etc/uptimehub:ro -e CONFIG_FILE=/etc/uptimehub/uptimehub.yaml -e ADMIN_PASSWORD=correct-horse-1 \
+  -e BACKUP_KEY=a-key-that-is-long-enough -e HOOK_URL=http://nowhere.invalid/ -p 18082:8080 "$image" > /dev/null
+wait_for "$base" || fail "it did not become ready with a file"
+token=$(sign_in "$base" correct-horse-1)
+service_is Itself up || fail "the service in the file is not checked"
+[ "$(report /ping/a-key-that-is-long-enough)" = 200 ] || fail "the job in the file has another key"
+[ "$(curl -fsS "$base/api/site" | jq -r .title)" = Acme ] || fail "the status page doesn't look as the file says"
+[ "$(api "$base/api/admin/alerts/channels" | jq -r '.[] | .name + " " + .source')" = "Hook file" ] || fail "the alert channel is missing"
+id=$(api "$base/api/admin/services" | jq -r '.[] | select(.name == "Itself") | .id')
+[ "$(report "/api/admin/services/$id" -X DELETE -H "Authorization: Bearer $token")" = 409 ] || fail "what is in the file can be deleted"
+api "$base/api/admin/config-file/export" | docker run --rm -i "$image" check-config - || fail "the exported file has mistakes"
+file_says() { # jq filter
+  for i in $(seq 1 30); do api "$base/api/admin/config-file" | jq -e "$1" > /dev/null && return; sleep 1; done
+  return 1
+}
+echo 'services: [{ name: Itself, url: "not an address" }]' | config
+file_says '.problems | length == 1' || fail "nobody hears about the mistake"
+[ "$(api "$base/api/admin/services" | jq length)" = 2 ] || fail "a file with a mistake changed something"
+echo 'services: [{ name: Itself, url: "http://localhost:8080/readyz", interval: 5s }]' | config
+file_says '.problems == [] and .services == 1' || fail "the new file is not in use"
+[ "$(api "$base/api/admin/services" | jq -r '.[] | .id + " " + .url')" = "$id http://localhost:8080/readyz" ] || fail "the new file is not what counts"
+docker rm -f uh-one > /dev/null
+docker volume rm uh-one-data > /dev/null
+
+echo "── News by email for visitors, with a real mail server"
+base=http://localhost:18084 inbox=http://localhost:18087
+docker run -d --name uh-one-mail -p 18087:8025 -p 18088:1025 -e MP_SMTP_AUTH="uptimehub:a-secret" -e MP_SMTP_AUTH_ALLOW_INSECURE=true axllent/mailpit:v1.31.5 > /dev/null
+docker run -d --name uh-one --network host -e APP_PORT=18084 -e ADMIN_PASSWORD=correct-horse-1 -e PUBLIC_URL=$base \
+  -e SMTP_HOST=localhost -e SMTP_PORT=18088 -e SMTP_USER=uptimehub -e SMTP_PASSWORD=a-secret -e SMTP_FROM=status@example.com "$image" > /dev/null
+wait_for "$base" || fail "it did not become ready with a mail server"
+token=$(sign_in "$base" correct-horse-1)
+builtin_agent || fail "there is no built-in agent"
+visitor() { curl -fsS -H 'X-UptimeHub-Page: 1' -H 'Content-Type: application/json' -o /dev/null "$base/api/subscribers$1" -d "$2"; }
+letter() { # words in the subject: waits for the email to the visitor
+  for i in $(seq 1 "${2:-30}"); do
+    id=$(curl -fsS "$inbox/api/v1/messages" | jq -r --arg s "$1" '[.messages[] | select(.To[0].Address == "visitor@example.com" and (.Subject | contains($s)))][0].ID // empty')
+    [ -n "$id" ] && return
+    sleep 1
+  done
+  return 1
+}
+visitor "" '{"email":"Visitor@example.com"}' || fail "nobody can sign up"
+letter "Confirm that you want news" || fail "the email with the link did not arrive"
+link=$(curl -fsS "$inbox/api/v1/message/$id" | jq -r .Text | grep -oE 'confirm=[0-9a-f]{64}' | cut -d= -f2)
+visitor /confirm "{\"token\":\"$link\"}" || fail "the link does not work"
+for service in Shop:true Payroll:false; do
+  api "$base/api/admin/services" -o /dev/null -d "{\"name\":\"${service%:*}\",\"type\":\"tcp\",\"url\":\"localhost:18089\",\"agent_id\":\"$agent\",\"check_interval\":5,\"failure_threshold\":1,\"is_public\":${service#*:}}"
+  service_is "${service%:*}" down || fail "${service%:*} is not down"
+done
+letter Shop 240 || fail "the visitor hears nothing about the incident"
+curl -fsS "$inbox/api/v1/message/$id" | jq -r .Text > /tmp/uh-answer
+grep -q "Shop was detected as down" /tmp/uh-answer || fail "the email doesn't say what happened: $(cat /tmp/uh-answer)"
+if curl -fsS "$inbox/api/v1/messages" | grep -q Payroll || grep -q "Payroll\|18089" /tmp/uh-answer; then fail "the email tells too much"; fi
+leave=$(curl -fsS "$inbox/api/v1/message/$id/headers" | jq -r '."List-Unsubscribe"[0]' | tr -d '<>')
+curl -fsS -o /dev/null "$leave" -d 'List-Unsubscribe=One-Click' || fail "the unsubscribe button of mail programs does not work"
+[ "$(api "$base/api/admin/subscribers" | jq '.confirmed + .waiting')" = 0 ] || fail "the address is still there"
+docker rm -f uh-one uh-one-mail > /dev/null
 
 echo "── A copy of the status page that outlives the server"
 # SeaweedFS stands in for the storage service: it checks signatures like the others

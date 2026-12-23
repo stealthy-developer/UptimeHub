@@ -94,6 +94,9 @@ Every per-service metric has the labels `service_id`, `service_name`,
 | `uptimehub_agent_up{agent, agent_group}` | 0 when an agent stopped reporting |
 | `uptimehub_agent_last_heartbeat_timestamp_seconds{agent, agent_group}` | When it last reported |
 | `uptimehub_status_copy_timestamp_seconds` | When the status page was last [copied](status-page-copy.md). Only there when it is |
+| `uptimehub_subscribers` | Visitors who get [news by email](visitor-emails.md). Only there with a mail server |
+| `uptimehub_visitor_mail_failing` | 1 while emails to them can't be sent. Only there with a mail server |
+| `uptimehub_config_file_ok` | 0 while [`CONFIG_FILE`](config-file.md) has mistakes. Only there with one |
 
 Always there, without names: `uptimehub_services{status}`,
 `uptimehub_agents{status}`, `uptimehub_open_incidents`,
@@ -112,6 +115,9 @@ and silences.
 | `UptimeHubAgentOffline` | An agent stopped reporting for a minute after UptimeHub marked it offline |
 | `UptimeHubServiceNotChecked` | Nobody has checked a service for 15 minutes, for example because it has no agent |
 | `UptimeHubCertificateExpiring` | A TLS certificate runs out in less than 14 days |
+| `UptimeHubStatusCopyOld` | The [copy of the status page](status-page-copy.md) hasn't been renewed for 20 minutes |
+| `UptimeHubVisitorMailFailing` | [Emails to visitors](visitor-emails.md) couldn't be sent for 30 minutes |
+| `UptimeHubConfigFileMistake` | [`CONFIG_FILE`](config-file.md) has had mistakes for 5 minutes |
 | `UptimeHubDown` | UptimeHub itself doesn't answer |
 
 `UptimeHubDown` is worth having even if you use UptimeHub's own alerts: it is

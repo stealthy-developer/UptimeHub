@@ -22,6 +22,7 @@ To refresh them:
 | `status-page-full.png` | The whole status page |
 | `status-page-branded.png` | The status page with its own name, logo and color |
 | `status-copy.png`, `status-copy-old.png` | The copy of the status page, new and out of date (needs `COPY_URL`) |
+| `subscribe.png`, `admin-subscribers.png` | Signing up for news by email, and who has (needs `MAIL_URL`) |
 | `admin-*.png` | README screenshot gallery |
 | `social-preview.png` | GitHub social preview (1280×640, upload in repository settings) and link previews |
 | `logo.svg` | Logo |

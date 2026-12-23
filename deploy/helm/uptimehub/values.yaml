@@ -89,6 +89,17 @@ master:
     url: ""             # where people open the copy; the status page links to it
     interval: 60        # seconds between two copies
 
+  # A mail server, so that visitors of the status page can get incident news by
+  # email. Needs publicUrl or the Ingress, because the emails link to the page.
+  # See docs/visitor-emails.md in the repository.
+  smtp:
+    host: ""            # such as smtp.example.com; empty = off
+    port: 587           # 587 (STARTTLS), 465 (TLS) or 25
+    user: ""
+    # Set it here, or as the key SMTP_PASSWORD in master.existingSecret
+    password: ""
+    from: ""            # such as "Example Status <status@example.com>"
+
   extraEnv: []
   resources:
     requests: { cpu: 50m, memory: 64Mi }
@@ -125,6 +136,24 @@ master:
   service:
     type: ClusterIP
     port: 8080
+
+# ─── Services, alerts and the status page from a file ──────────────
+# What docs/config-file.md in the repository describes, so that it can live in
+# Git with the rest of your values. Changes arrive within two minutes, without a
+# restart. Leave a section out to keep managing it in the admin UI. Put secrets
+# in as variables, such as ${SLACK_WEBHOOK_URL}, which master.extraEnv can take
+# from a Secret.
+config: {}
+#  status_page:
+#    title: Example Status
+#  services:
+#    - name: Website
+#      url: https://www.example.com
+#      public: true
+#  alerts:
+#    - name: Operations
+#      type: slack
+#      config: { webhook_url: "${SLACK_WEBHOOK_URL}" }
 
 # ─── Prometheus ─────────────────────────────────────────────────────
 # /metrics always has totals. Figures for every service and agent, by name,

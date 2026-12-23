@@ -46,12 +46,12 @@ How it compares with two popular open-source tools:
 
 | | UptimeHub | [Uptime Kuma](https://github.com/louislam/uptime-kuma) | [Gatus](https://github.com/TwiN/gatus) |
 |---|---|---|---|
-| Add a monitor | Web UI, one click for a Docker container, or a label on a container, Service, Ingress or HTTPRoute | Web UI, per URL | YAML, per endpoint ([gatus-sidecar](https://github.com/home-operations/gatus-sidecar), a separate project, can generate it from a cluster) |
+| Add a monitor | Web UI, one click for a Docker container, a label on a container, Service, Ingress or HTTPRoute, or a YAML file | Web UI, per URL | YAML, per endpoint ([gatus-sidecar](https://github.com/home-operations/gatus-sidecar), a separate project, can generate it from a cluster) |
 | Checks internal cluster services | Yes, from inside each cluster | Only if it can reach them | Only if it can reach them |
 | Lists running containers nobody watches | Yes | No | No |
 | Many clusters, one status page | Yes, one agent per cluster | No | [Experimental](https://github.com/TwiN/gatus#remote-instances-experimental), one Gatus per cluster |
 | Public status page and incidents | Yes | Yes | Yes |
-| Check types | HTTP, TCP, Docker containers | Many | Many |
+| Check types | HTTP, TCP, Docker containers, scheduled jobs | Many | Many |
 | Alert channels | 7: email, Slack, Discord, Telegram, Teams, ntfy, webhooks | Many | Many |
 
 If you need many check types today, Uptime Kuma and Gatus are great choices.
@@ -62,8 +62,11 @@ should follow what you deploy.
 
 - **Public status page:** live status per service, 90-day uptime bars, open and past incidents, scheduled maintenance, with your own name, logo and color
 - **A copy that stays up when your server is down:** the status page in cloud storage or a folder, renewed every minute, that says how old it is ([how](docs/status-page-copy.md))
+- **News by email for visitors:** people leave their address on the status page and hear about incidents and maintenance; confirmed by them, stopped with one click ([how](docs/visitor-emails.md))
 - **Badges and a feed:** show the status in a README, and let people follow incidents in a feed reader
 - **Built-in checks:** the server checks websites, APIs and TCP ports itself, no agent needed
+- **Scheduled jobs:** an alert when a backup or another cron job fails, or doesn't run at all ([how](docs/scheduled-jobs.md))
+- **Setup from a file:** keep services, alerts and the look of the status page in Git, as one YAML file, and check it in a pull request ([how](docs/config-file.md))
 - **Docker:** watches containers on its server by label, and lists the running ones that nobody is watching
 - **Kubernetes auto-discovery:** Services (checked over cluster DNS), Ingresses and Gateway API HTTPRoutes (checked on their hostnames) with a label; annotations set the name, group and interval
 - **Multi-cluster:** one master, any number of agents enrolled with group tokens
@@ -179,6 +182,19 @@ page to check, a name or the status page, are in
 Prefer PostgreSQL? [`deploy/docker/compose.yaml`](deploy/docker/compose.yaml)
 runs UptimeHub with a database server.
 
+### Watch a backup
+
+Add a **Scheduled job** under **Services**, and let the job call its address when it is
+done. If that call doesn't come in time, or brings an exit code other than 0, you get
+an alert:
+
+```crontab
+0 3 * * * /path/to/backup.sh; curl -fsS -m 10 --retry 5 -o /dev/null https://status.example.com/ping/KEY/$?
+```
+
+Examples for Kubernetes, systemd, GitHub Actions and Windows are in
+[docs/scheduled-jobs.md](docs/scheduled-jobs.md).
+
 ### Run it in your cluster
 
 1. Install UptimeHub and PostgreSQL with Helm. For a small install, add
@@ -284,7 +300,7 @@ On a phone:
 
 <img src="docs/images/admin-phone.png" alt="Status page, dashboard, services and incidents on a phone" width="900">
 
-More: [alert channels and the fire drill](docs/images/admin-alerts.png), [API keys](docs/images/admin-api-keys.png), [the look of the status page](docs/images/admin-status-page.png), [the whole status page](docs/images/status-page-full.png).
+More: [a scheduled job](docs/images/admin-job.png), [signing up for news](docs/images/subscribe.png), [alert channels and the fire drill](docs/images/admin-alerts.png), [API keys](docs/images/admin-api-keys.png), [the look of the status page](docs/images/admin-status-page.png), [the whole status page](docs/images/status-page-full.png).
 All screenshots are taken from the real app running on the demo data, by the
 [Screenshots workflow](.github/workflows/screenshots.yml).
 
@@ -302,6 +318,7 @@ flowchart LR
     master --> db[("One file<br/>or PostgreSQL")]
     master -- "alerts" --> alerts["Email · Slack · Discord · Telegram<br/>Teams · ntfy · Webhooks"]
     prom["Prometheus · Grafana<br/>(optional)"] -- "/metrics" --> master
+    jobs["Scheduled jobs"] -- "I'm done" --> master
     users(["Your users"]) --> master
 ```
 
@@ -342,11 +359,13 @@ lists all of them; the main ones:
 | `RAW_CHECK_DAYS` | `7` | Full days every single result is kept, before results are summed up in steps of 15 minutes |
 | `BUILTIN_CHECKS` | `true` | Let the master check services itself |
 | `AGENT_OFFLINE_AFTER` | `180` | Seconds without a heartbeat before an agent is marked offline |
-| `PUBLIC_URL` | empty | Where people open UptimeHub, such as `https://status.example.com`; alerts link to the service's page |
+| `PUBLIC_URL` | empty | Where people open UptimeHub, such as `https://status.example.com`; alerts and emails link to it |
 | `TRUSTED_PROXIES` | private networks | [Proxies](docs/operations.md#behind-a-proxy) whose `X-Forwarded-For` is believed; `none` for nobody |
 | `ALERT_GROUPING` | `true` | One alert for services of an agent that fail together; `false` sends one for each |
 | `CERT_WARN_DAYS` | `14` | Days before a TLS certificate runs out to warn for the first time; `0` turns the warnings off |
 | `STATUS_COPY_TO`, `STATUS_COPY_*` | empty | [A copy of the status page](docs/status-page-copy.md) for when the server is down, such as `s3://my-status-page` |
+| `SMTP_HOST`, `SMTP_*` | empty | A mail server, so that visitors can get [news by email](docs/visitor-emails.md) |
+| `CONFIG_FILE` | empty | [A YAML file](docs/config-file.md) with services, alerts and the look of the status page |
 | `OIDC_ISSUER`, `OIDC_*` | empty | [Single sign-on](docs/single-sign-on.md) with a company login |
 | `PASSWORD_LOGIN` | `true` | `false` leaves single sign-on as the only way in |
 | `METRICS_TOKEN` | empty | When set, `/metrics` needs `Authorization: Bearer <token>` |

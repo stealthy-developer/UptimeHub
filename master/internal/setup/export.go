@@ -41,13 +41,15 @@ func Export(db *gorm.DB) ([]byte, error) {
 	if err := db.Where("source <> ?", models.SourceDiscovered).Order("group_name, name, created_at").Find(&svcs).Error; err != nil {
 		return nil, err
 	}
-	taken := map[string]bool{}
+	names := map[string]int{}
+	for _, svc := range svcs {
+		names[svc.Name]++
+	}
 	for _, svc := range svcs {
 		s := exportService(svc, agents)
-		if taken[s.Name] && s.ID == "" {
+		if names[svc.Name] > 1 && svc.Source == models.SourceManual {
 			s.ID = svc.ID.String() // the file tells services apart by name
 		}
-		taken[s.Name] = true
 		file.Services = append(file.Services, s)
 	}
 

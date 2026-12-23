@@ -59,6 +59,7 @@ jobs:
       LOG_FORMAT: text
       PROMETHEUS_IMAGE: prom/prometheus:v3.17.0
       GRAFANA_IMAGE: grafana/grafana:13.4.0
+      MAIL_IMAGE: axllent/mailpit:v1.31.5
       # CORS_ORIGINS is left at its default (http://localhost:3000) on purpose:
       # signing in at http://127.0.0.1:8080 below shows that the portal works
       # at an address the master doesn't know
@@ -100,7 +101,12 @@ jobs:
           DOCKER_HOST: unix:///var/run/docker.sock
           STATUS_COPY_TO: /tmp/status-copy
           STATUS_COPY_URL: http://127.0.0.1:8090/
+          PUBLIC_URL: http://127.0.0.1:8080
+          SMTP_HOST: 127.0.0.1
+          SMTP_PORT: "1025"
+          SMTP_FROM: status@example.com
         run: |
+          docker run -d --name mailpit --label uptimehub.enable=false -p 1025:1025 -p 8025:8025 "$MAIL_IMAGE" > /dev/null
           mkdir /tmp/status-copy
           nohup python3 -m http.server 8090 --bind 127.0.0.1 --directory /tmp/status-copy > /dev/null 2>&1 &
           make web
@@ -149,6 +155,7 @@ jobs:
           BASE_URL: http://127.0.0.1:8080
           GRAFANA_URL: http://localhost:3001
           COPY_URL: http://127.0.0.1:8090/
+          MAIL_URL: http://127.0.0.1:8025
         run: |
           npm ci
           npx playwright install --with-deps chromium

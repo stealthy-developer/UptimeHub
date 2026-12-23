@@ -1,0 +1,13 @@
+{{- with .Values.config }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "uptimehub.master.fullname" $ }}-config
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "uptimehub.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: master
+data:
+  uptimehub.yaml: |
+    {{- (kindIs "string" .) | ternary . (toYaml .) | nindent 4 }}
+{{- end }}

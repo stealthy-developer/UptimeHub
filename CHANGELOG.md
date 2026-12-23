@@ -7,6 +7,44 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
+Backups that didn't run, visitors who want to know, and a setup that lives in Git.
+
+### Upgrade notes
+
+- Nothing has to be changed. News by email and the file are off until you set them up.
+- The database gets two tables and a few columns. Incidents and maintenance from before
+  the upgrade are never sent to visitors.
+- **Going back to 0.8.0** works. Delete scheduled jobs first: 0.8.0 doesn't know them and
+  would report them as down.
+- `GET /api/admin/services` can now have services with the type `heartbeat` and without a `url`, and
+  with the source `file`. Those can't be changed through the API (409).
+
+### Added
+
+- **Scheduled jobs** ([how](docs/scheduled-jobs.md)): a backup or another cron job calls an address
+  when it is done. An alert goes out when that call is late, or says that the job failed.
+- **News by email for visitors** ([how](docs/visitor-emails.md)): people sign up on the status page and hear
+  about incidents and planned maintenance of public services. They confirm their address first, and
+  stop the emails with one click, which deletes it. Needs a mail server (`SMTP_HOST`, `SMTP_FROM`).
+- **Setup from a file** ([how](docs/config-file.md)): services, alert channels and the look of the status page in
+  one YAML file (`CONFIG_FILE`), read again whenever it changes. **Admin → Services** has your
+  present setup as a file to start with, and `server check-config` finds mistakes in a pull request.
+- Helm: `master.smtp` and `config`.
+- Metrics `uptimehub_subscribers`, `uptimehub_visitor_mail_failing` and `uptimehub_config_file_ok`, and alert rules
+  for the last two.
+
+### Changed
+
+- When the time of planned maintenance is changed, visitors who get emails hear about the new
+  time.
+
+### Fixed
+
+- Alerts by email now have a date and an ID, which some mail servers insist on, and letters such as
+  é arrive whole in the subject. Port 465 works.
+
 ## [0.8.0] - 2026-12-23
 
 Steady and safe for strangers to run. Sessions, sign-in limits and pages are harder
@@ -452,7 +490,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.5.0...v0.6.0
