@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -63,6 +64,10 @@ func JWTAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 		}
 
 		user, err := SessionUser(db, jwtSecret, tokenString)
+		if errors.Is(err, errNoDatabase) {
+			unavailable(c)
+			return
+		}
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 			c.Abort()
@@ -87,7 +92,14 @@ const (
 	errInvalidClaims sessionError = "Invalid token claims"
 	errUserGone      sessionError = "User no longer exists"
 	errSignedOut     sessionError = "Session expired, please sign in again"
+	errNoDatabase    sessionError = "The database doesn't answer"
 )
+
+// unavailable answers when nobody can say whether a session is good. A 401
+// would send people to the sign-in page, where they can't sign in either.
+func unavailable(c *gin.Context) {
+	c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": errNoDatabase.Error(), "message": "Try again in a moment."})
+}
 
 // SessionUser returns the user a session token belongs to
 func SessionUser(db *gorm.DB, jwtSecret, tokenString string) (*models.AdminUser, error) {
@@ -114,8 +126,10 @@ func SessionUser(db *gorm.DB, jwtSecret, tokenString string) (*models.AdminUser,
 	}
 
 	var user models.AdminUser
-	if err := db.First(&user, "id = ?", userID).Error; err != nil {
+	if err := db.First(&user, "id = ?", userID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, errUserGone
+	} else if err != nil {
+		return nil, errNoDatabase
 	}
 	// Tokens issued before token versions existed carry no "ver" and count
 	// as version 0, which is every user's starting version.
@@ -139,6 +153,10 @@ func apiKeyAuth(c *gin.Context, db *gorm.DB, presented string) {
 	now := time.Now()
 	var key models.APIKey
 	err := db.Preload("User").Where("token = ?", security.HashToken(presented)).First(&key).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		unavailable(c)
+		return
+	}
 	if err != nil || key.User == nil || (key.ExpiresAt != nil && !now.Before(*key.ExpiresAt)) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired API key"})
 		c.Abort()

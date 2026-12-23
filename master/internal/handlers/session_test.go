@@ -104,6 +104,16 @@ func TestSessionInACookie(t *testing.T) {
 	if code := b.code("GET", "/api/admin/me", ""); code != http.StatusOK {
 		t.Errorf("signed out by the own new password: %d", code)
 	}
+	// While the database is away nobody is sent to the sign-in page
+	if err := a.db.Migrator().RenameTable("admin_users", "away"); err != nil {
+		t.Fatal(err)
+	}
+	if code := b.code("GET", "/api/admin/me", ""); code != http.StatusServiceUnavailable {
+		t.Errorf("without the database: %d, want 503", code)
+	}
+	if err := a.db.Migrator().RenameTable("away", "admin_users"); err != nil {
+		t.Fatal(err)
+	}
 	if code := b.code("POST", "/api/admin/logout", ""); code != http.StatusOK || len(b.cookies) != 1 {
 		t.Errorf("sign out: %d, %d cookies left, want only the one of the known browser", code, len(b.cookies))
 	}

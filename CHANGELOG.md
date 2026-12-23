@@ -60,7 +60,7 @@ a password is lost.
   are up. It said "All Systems Operational" above it.
 - Viewers no longer see buttons that they can't use.
 - After signing in you come back to the page that you wanted to open.
-- The admin pages say when they can't reach the server.
+- The admin pages say when the server or its database doesn't answer, instead of asking you to sign in again.
 - Helm: `master.trustedProxies`.
 
 ### Fixed
