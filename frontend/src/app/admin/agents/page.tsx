@@ -147,7 +147,7 @@ export default function AgentsPage() {
                                         </div>
                                         {!agent.built_in && typeof agent.metadata?.version === 'string' && (
                                             <p className="text-slate-400">
-                                                Version {agent.metadata.version}
+                                                Version {agent.metadata.version.replace(/^v/, '')}
                                                 {isOlder(agent.metadata.version, me?.version ?? '') && <span className="text-amber-400">, older than this server. Upgrade it when you can.</span>}
                                             </p>
                                         )}

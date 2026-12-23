@@ -588,8 +588,8 @@ func (d *demo) seedChannels() error {
 	}{
 		{47 * time.Minute, 0, "Product Search is slow", ""},
 		{47 * time.Minute, 1, "Product Search is slow", ""},
-		{26 * time.Hour, 0, "2 of 2 services are back", ""},
-		{26 * time.Hour, 1, "2 of 2 services are back", "dial tcp: connection refused"},
+		{26 * time.Hour, 0, "Both services are back", ""},
+		{26 * time.Hour, 1, "Both services are back", "dial tcp: connection refused"},
 		{27 * time.Hour, 0, "2 services are down", ""},
 	} {
 		row := models.AlertLog{
