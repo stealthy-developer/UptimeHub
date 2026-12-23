@@ -43,8 +43,17 @@ vulnerabilities in dependencies that UptimeHub doesn't use in an affected way
 - Set `APP_ENV=production` and a random `JWT_SECRET` of at least 32 characters.
 - Change or set the first admin password (`ADMIN_PASSWORD`); in production a
   random one is printed once to the logs.
-- Put the master behind HTTPS. It serves the status page, the admin pages and the API.
+- Put the master behind a proxy with HTTPS before other people use it. It
+  serves the status page, the admin pages and the API.
+- A backup or the data file holds everything: password hashes, the secret that
+  signs sessions, and the addresses and tokens of alert channels. Keep it as
+  safe as a password.
+- Whoever can use Docker's socket controls the whole server. Give UptimeHub the
+  read-only proxy from `deploy/docker/compose.containers.yaml` instead.
 - Set `METRICS_TOKEN` if `/metrics` is reachable from outside your network.
   Without one, the master refuses it to requests that a proxy passed on.
   With `METRICS_SERVICES=true` it lists all services by name, private ones too.
-- Set `TRUSTED_PROXIES` to your ingress controller so login rate limits see real client IPs.
+- Set `TRUSTED_PROXIES` when the proxy in front isn't in a private network, or
+  a CDN is in front of it, so that the limits on signing in see who is asking.
+
+[docs/operations.md](docs/operations.md) explains these, with a checklist.

@@ -30,6 +30,18 @@ export interface Incident {
     updated_at: string;
     updates?: IncidentUpdate[];
     service?: ServiceBasic;
+    outage_id?: string | null; // the same for services that failed together; admin API only
+    changes?: Change[]; // what happened to the service just before; admin API only
+}
+
+// Something that happened to a service and may explain an outage
+export interface Change {
+    id: string;
+    service_id: string;
+    kind: 'version' | 'restart' | 'certificate' | 'settings';
+    summary: string; // such as "New version: shop:1.4 → shop:1.5"
+    times: number;
+    happened_at: string;
 }
 
 export interface IncidentUpdate {
@@ -75,12 +87,14 @@ export interface Agent {
     created_at: string;
 }
 
+export type ServiceType = 'http' | 'tcp' | 'container' | 'heartbeat';
+
 export interface Service {
     id: string;
     agent_id: string | null;
     name: string;
-    type: 'http' | 'tcp';
-    source: 'manual' | 'discovered';
+    type: ServiceType;
+    source: 'manual' | 'discovered' | 'file';
     url: string;
     check_interval: number;
     timeout: number;
@@ -89,36 +103,89 @@ export interface Service {
     status: string;
     is_public: boolean;
     group_name: string;
+    discovery_key?: string; // starts with docker/ for a container
+    version?: string; // what runs behind it, such as its image
+    cert_expires_at?: string; // for https addresses
+    // For scheduled jobs (type heartbeat), in seconds
+    job_every?: number;
+    job_grace?: number;
+    last_ping_at?: string; // left out until the first report
+    last_ping_problem?: string;
     created_at: string;
     updated_at: string;
     agent?: Agent;
 }
 
-export type AdminRole = 'admin' | 'viewer';
-
-export interface LoginResponse {
-    token: string;
+// A running Docker container that no service checks
+export interface UnwatchedContainer {
     name: string;
-    email: string;
-    role: AdminRole;
+    title: string; // what to call its service
+    group: string;
+    image: string;
+    status: string; // such as "Up 2 hours (healthy)"
 }
+
+export interface ContainersResponse {
+    connected: boolean; // the server has a DOCKER_HOST
+    unwatched: UnwatchedContainer[];
+}
+
+export type AdminRole = 'admin' | 'viewer';
 
 export interface AdminUser {
     id: string;
     email: string;
     name: string;
     role: AdminRole;
+    sso: boolean; // signs in with single sign-on
+    has_password: boolean;
     created_at: string;
 }
+
+// The signed-in user, and the version of the server
+export interface Me extends AdminUser {
+    version: string;
+}
+
+export interface SignInOptions {
+    sso: string; // what to call it on the button; empty without single sign-on
+    password: boolean;
+}
+
+export interface ApiKey {
+    id: string;
+    name: string;
+    hint: string; // the key's first characters
+    role: AdminRole;
+    created_by: string;
+    expires_at: string | null;
+    last_used_at: string | null;
+    created_at: string;
+    token?: string; // the key itself, only returned when it is made
+}
+
+export type ChannelType = 'email' | 'slack' | 'discord' | 'telegram' | 'teams' | 'ntfy' | 'webhook';
 
 export interface NotificationChannel {
     id: string;
     name: string;
-    type: 'email' | 'slack' | 'webhook';
+    type: ChannelType;
     config: Record<string, any>;
     enabled: boolean;
+    source: 'manual' | 'file';
     created_at: string;
     updated_at: string;
+}
+
+// An alert that went out, or didn't
+export interface AlertLogEntry {
+    id: string;
+    title: string; // empty before 0.8
+    channel: string;
+    type: ChannelType;
+    sent: boolean;
+    error?: string;
+    created_at: string;
 }
 
 // ─── One service in the admin UI ────────────────────────────────────
@@ -142,6 +209,7 @@ export interface CheckPoint {
 
 export interface ServiceDetail {
     service: Service;
+    ping_path?: string; // for admins: what a scheduled job calls
     last_check: CheckDetail | null;
     failures: CheckDetail[]; // of the last 7 days, newest first
     uptime: { day: number | null; week: number | null; month: number | null; quarter: number | null };
@@ -149,4 +217,58 @@ export interface ServiceDetail {
     step_seconds: number;
     points: CheckPoint[];
     incidents: Incident[];
+    changes: Change[]; // newest first
+}
+
+// ─── Fire drill ─────────────────────────────────────────────────────
+
+export interface DrillResult {
+    channel: string;
+    type: ChannelType;
+    sent: boolean;
+    ms: number;
+    error?: string;
+}
+
+export interface DrillResponse {
+    service: string;
+    channels: DrillResult[];
+    noticed_from: number; // seconds until a real outage is noticed, at best
+    noticed_to: number; // and at worst
+}
+
+// How copying the status page goes; the rest is only there when it is on
+export interface StatusCopyState {
+    enabled: boolean;
+    target: string;
+    url: string;
+    interval_seconds: number;
+    copied_at: string | null;
+    bytes: number;
+    problem: string;
+    problem_since: string | null;
+    address_problem: string;
+}
+
+// Visitors who get news by email; the rest is only there with a mail server
+export interface SubscribersState {
+    enabled: boolean;
+    confirmed: number;
+    waiting: number; // haven't opened the link yet
+    problem: string;
+    problem_since: string | null;
+    last_mail_at: string | null;
+    subscribers: { id: string; email: string; confirmed_at: string; failures: number }[];
+}
+
+// What became of CONFIG_FILE; the rest is only there with a file
+export interface ConfigFileState {
+    enabled: boolean;
+    file: string;
+    applied_at: string | null;
+    problems: string[];
+    warnings: string[];
+    services: number;
+    alerts: number;
+    status_page: boolean;
 }

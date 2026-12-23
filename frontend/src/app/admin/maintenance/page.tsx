@@ -11,6 +11,7 @@ import {
     deleteMaintenance,
     apiErrorMessage,
 } from '@/lib/api';
+import { useCanChange } from '@/lib/useMe';
 import type { MaintenanceWindow, Service } from '@/types';
 import { Wrench, Plus, Pencil, Trash2, X } from 'lucide-react';
 
@@ -38,6 +39,7 @@ const stateStyles = {
 
 export default function MaintenancePage() {
     const queryClient = useQueryClient();
+    const canChange = useCanChange();
     const [editing, setEditing] = useState<MaintenanceWindow | null>(null);
     const [showForm, setShowForm] = useState(false);
     const [selected, setSelected] = useState<string[]>([]);
@@ -108,20 +110,22 @@ export default function MaintenancePage() {
 
     return (
         <div className="space-y-6 animate-fade-in">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-white flex items-center gap-3">
                         <Wrench className="w-7 h-7 text-brand-400" />
                         Maintenance
                     </h1>
                     <p className="text-slate-400 mt-1">
-                        During a window, outages of its services open no incident and send no alert.
+                        During a window, outages of its services open no incident, send no alert and don’t count as downtime.
                     </p>
                 </div>
-                <button onClick={() => openForm(null)} className="btn-primary flex items-center gap-2">
-                    <Plus className="w-4 h-4" />
-                    Schedule
-                </button>
+                {canChange && (
+                    <button onClick={() => openForm(null)} className="btn-primary flex items-center gap-2">
+                        <Plus className="w-4 h-4" />
+                        Schedule
+                    </button>
+                )}
             </div>
 
             {error && (
@@ -132,29 +136,29 @@ export default function MaintenancePage() {
                 <div className="glass-card p-6 animate-slide-up">
                     <div className="flex items-center justify-between mb-4">
                         <h3 className="text-lg font-semibold text-white">{editing ? 'Edit maintenance' : 'New maintenance'}</h3>
-                        <button onClick={() => { setShowForm(false); setEditing(null); }} className="text-slate-400 hover:text-white">
+                        <button onClick={() => { setShowForm(false); setEditing(null); }} className="text-slate-400 hover:text-white" aria-label="Close">
                             <X className="w-5 h-5" />
                         </button>
                     </div>
                     <form key={editing?.id ?? 'new'} onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div className="md:col-span-2">
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Title</label>
-                            <input name="title" className="input-field" defaultValue={editing?.title} placeholder="Database upgrade" required />
+                            <label htmlFor="field-title" className="block text-sm font-medium text-slate-300 mb-1">Title</label>
+                            <input id="field-title" name="title" className="input-field" defaultValue={editing?.title} placeholder="Database upgrade" required />
                         </div>
                         <div className="md:col-span-2">
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Description (shown on the status page)</label>
-                            <textarea name="description" className="input-field" rows={2} defaultValue={editing?.description} />
+                            <label htmlFor="field-description" className="block text-sm font-medium text-slate-300 mb-1">Description (shown on the status page)</label>
+                            <textarea id="field-description" name="description" className="input-field" rows={2} defaultValue={editing?.description} />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Starts</label>
-                            <input name="scheduled_start" type="datetime-local" className="input-field" defaultValue={toLocalInput(editing?.scheduled_start)} required />
+                            <label htmlFor="field-scheduled-start" className="block text-sm font-medium text-slate-300 mb-1">Starts</label>
+                            <input id="field-scheduled-start" name="scheduled_start" type="datetime-local" className="input-field" defaultValue={toLocalInput(editing?.scheduled_start)} required />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Ends</label>
-                            <input name="scheduled_end" type="datetime-local" className="input-field" defaultValue={toLocalInput(editing?.scheduled_end)} required />
+                            <label htmlFor="field-scheduled-end" className="block text-sm font-medium text-slate-300 mb-1">Ends</label>
+                            <input id="field-scheduled-end" name="scheduled_end" type="datetime-local" className="input-field" defaultValue={toLocalInput(editing?.scheduled_end)} required />
                         </div>
                         <div className="md:col-span-2">
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Services</label>
+                            <p className="block text-sm font-medium text-slate-300 mb-1">Services</p>
                             <p className="text-xs text-slate-500 mb-2">Leave all unticked to cover every service.</p>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-56 overflow-y-auto">
                                 {services?.map((svc) => (
@@ -189,7 +193,7 @@ export default function MaintenancePage() {
                             return (
                                 <div key={w.id} className="p-5 flex items-start justify-between gap-4 hover:bg-slate-800/30 transition-colors">
                                     <div>
-                                        <div className="flex items-center gap-3">
+                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                                             <span className="font-medium text-white">{w.title}</span>
                                             <span className={`text-xs px-2 py-0.5 rounded-full border ${stateStyles[state]}`}>{state}</span>
                                         </div>
@@ -202,7 +206,7 @@ export default function MaintenancePage() {
                                                 : 'All services'}
                                         </p>
                                     </div>
-                                    <div className="flex items-center gap-1 shrink-0">
+                                    {canChange && <div className="flex items-center gap-1 shrink-0">
                                         <button
                                             onClick={() => openForm(w)}
                                             className="p-2 text-slate-400 hover:text-white hover:bg-slate-700/50 rounded-lg transition-colors"
@@ -217,7 +221,7 @@ export default function MaintenancePage() {
                                         >
                                             <Trash2 className="w-4 h-4" />
                                         </button>
-                                    </div>
+                                    </div>}
                                 </div>
                             );
                         })}

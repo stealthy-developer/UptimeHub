@@ -15,37 +15,70 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
+// historyDays is how many days of uptime the status page shows
+const historyDays = 90
+
 // PublicHandler handles public status page API endpoints (no auth required)
 type PublicHandler struct {
 	db *gorm.DB
+	// publicURL is where people open UptimeHub; empty when it is not set
+	publicURL string
 }
 
 // NewPublicHandler creates a new PublicHandler
-func NewPublicHandler(db *gorm.DB) *PublicHandler {
-	return &PublicHandler{db: db}
+func NewPublicHandler(db *gorm.DB, publicURL string) *PublicHandler {
+	return &PublicHandler{db: db, publicURL: publicURL}
 }
 
 // Status handles GET /api/status — returns current status of all public services
 func (h *PublicHandler) Status(c *gin.Context) {
+	result, err := publicStatus(h.db)
+	if err != nil {
+		log.Printf("Error reading the status of the public services: %v", err)
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load the status"})
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+// publicStatus returns the public services with their last 90 days
+func publicStatus(db *gorm.DB) ([]dto.PublicServiceStatus, error) {
 	var svcs []models.Service
-	h.db.Where("is_public = true").Order("group_name, name").Find(&svcs)
+	if err := db.Where("is_public = true").Order("group_name, name").Find(&svcs).Error; err != nil {
+		return nil, err
+	}
+	// The days of all services at once: this is read often, and most of all
+	// during an outage
+	public := db.Model(&models.Service{}).Select("id").Where("is_public = true")
+	var days []models.UptimeAggregation
+	if err := db.Where("service_id IN (?) AND period_type = 'daily' AND period_start > ?", public, time.Now().AddDate(0, 0, -historyDays)).
+		Order("period_start ASC").
+		Find(&days).Error; err != nil {
+		return nil, err
+	}
+	history := make(map[uuid.UUID][]dto.UptimeDayStatus, len(svcs))
+	sums := make(map[uuid.UUID]float64, len(svcs))
+	for _, day := range days {
+		history[day.ServiceID] = append(history[day.ServiceID], dayStatus(day))
+		sums[day.ServiceID] += day.UptimePct
+	}
 
 	result := make([]dto.PublicServiceStatus, 0, len(svcs))
 	for _, svc := range svcs {
-		// Get last 90 days of daily history
-		history := h.getDailyHistory(svc.ID, 90)
-
-		result = append(result, dto.PublicServiceStatus{
+		status := dto.PublicServiceStatus{
 			ID:        svc.ID,
 			Name:      svc.Name,
 			Status:    svc.Status,
 			GroupName: svc.GroupName,
-			UptimePct: h.averageUptime(svc.ID),
-			History:   history,
-		})
+			History:   history[svc.ID],
+		}
+		if n := len(status.History); n > 0 {
+			average := sums[svc.ID] / float64(n)
+			status.UptimePct = &average
+		}
+		result = append(result, status)
 	}
-
-	c.JSON(http.StatusOK, result)
+	return result, nil
 }
 
 // ServiceHistory handles GET /api/status/:id/history
@@ -62,7 +95,7 @@ func (h *PublicHandler) ServiceHistory(c *gin.Context) {
 		return
 	}
 
-	history := h.getDailyHistory(id, 90)
+	history := h.getDailyHistory(id, historyDays)
 
 	c.JSON(http.StatusOK, gin.H{
 		"service": dto.PublicServiceStatus{
@@ -81,27 +114,34 @@ func (h *PublicHandler) ServiceHistory(c *gin.Context) {
 // services are left out, and internal details (URLs, agent IDs, discovery
 // keys) are never returned.
 func (h *PublicHandler) Incidents(c *gin.Context) {
-	publicServices := h.db.Model(&models.Service{}).Select("id").Where("is_public = true")
+	result, err := publicIncidents(h.db)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load incidents"})
+		return
+	}
+	c.JSON(http.StatusOK, result)
+}
+
+func publicIncidents(db *gorm.DB) ([]dto.PublicIncident, error) {
+	publicServices := db.Model(&models.Service{}).Select("id").Where("is_public = true")
 
 	var incidents []models.Incident
-	if err := h.db.Preload("Updates", func(db *gorm.DB) *gorm.DB {
-		return db.Order("created_at ASC")
+	if err := db.Preload("Updates", func(updates *gorm.DB) *gorm.DB {
+		return updates.Order("created_at ASC")
 	}).Preload("Service").
 		Where("started_at > ?", time.Now().AddDate(0, 0, -90)).
 		Where("service_id IS NULL OR service_id IN (?)", publicServices).
 		Order("started_at DESC").
 		Limit(50).
 		Find(&incidents).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load incidents"})
-		return
+		return nil, err
 	}
 
 	result := make([]dto.PublicIncident, 0, len(incidents))
 	for _, inc := range incidents {
 		result = append(result, toPublicIncident(inc))
 	}
-
-	c.JSON(http.StatusOK, result)
+	return result, nil
 }
 
 // toPublicIncident converts an incident to its public representation
@@ -127,7 +167,7 @@ func toPublicIncident(inc models.Incident) dto.PublicIncident {
 		// Older automatic incidents embedded the service URL in their
 		// description; always show the URL-free wording publicly
 		if !inc.IsManual {
-			out.Description = services.AutoIncidentDescription(inc.Service.Name)
+			out.Description = services.AutoIncidentDescription(inc.Service)
 		}
 	}
 
@@ -145,23 +185,29 @@ func toPublicIncident(inc models.Incident) dto.PublicIncident {
 
 // Maintenance handles GET /api/maintenance — returns upcoming and active maintenance
 func (h *PublicHandler) Maintenance(c *gin.Context) {
-	var windows []models.MaintenanceWindow
-	h.db.Where("scheduled_end > ?", time.Now()).
-		Order("scheduled_start ASC").
-		Find(&windows)
-
+	windows, err := publicMaintenance(h.db)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load maintenance"})
+		return
+	}
 	c.JSON(http.StatusOK, windows)
 }
 
-// averageUptime returns a service's average daily uptime over the last 90
-// days, or nil when it has no data yet
-func (h *PublicHandler) averageUptime(serviceID uuid.UUID) *float64 {
+func publicMaintenance(db *gorm.DB) ([]models.MaintenanceWindow, error) {
+	windows := []models.MaintenanceWindow{}
+	err := db.Where("scheduled_end > ?", time.Now()).Order("scheduled_start ASC").Find(&windows).Error
+	return windows, err
+}
+
+// averageUptime returns the average daily uptime of one or more services over
+// the last 90 days, or nil when there is no data yet
+func (h *PublicHandler) averageUptime(serviceIDs ...uuid.UUID) *float64 {
 	var avg sql.NullFloat64
 	if err := h.db.Model(&models.UptimeAggregation{}).
-		Where("service_id = ? AND period_type = 'daily' AND period_start > ?", serviceID, time.Now().AddDate(0, 0, -90)).
+		Where("service_id IN ? AND period_type = 'daily' AND period_start > ?", serviceIDs, time.Now().AddDate(0, 0, -90)).
 		Select("AVG(uptime_pct)").
 		Row().Scan(&avg); err != nil {
-		log.Printf("Error reading uptime of service %s: %v", serviceID, err)
+		log.Printf("Error reading uptime of services %v: %v", serviceIDs, err)
 		return nil
 	}
 	if !avg.Valid {
@@ -181,23 +227,25 @@ func (h *PublicHandler) getDailyHistory(serviceID uuid.UUID, days int) []dto.Upt
 
 	history := make([]dto.UptimeDayStatus, 0, len(aggregations))
 	for _, agg := range aggregations {
-		status := "up"
-		if agg.UptimePct < 99.0 {
-			status = "partial"
-		}
-		if agg.UptimePct < 95.0 {
-			status = "degraded"
-		}
-		if agg.UptimePct < 50.0 {
-			status = "down"
-		}
-
-		history = append(history, dto.UptimeDayStatus{
-			Date:      agg.PeriodStart.Format("2006-01-02"),
-			UptimePct: agg.UptimePct,
-			Status:    status,
-		})
+		history = append(history, dayStatus(agg))
 	}
-
 	return history
+}
+
+func dayStatus(day models.UptimeAggregation) dto.UptimeDayStatus {
+	status := "up"
+	if day.UptimePct < 99.0 {
+		status = "partial"
+	}
+	if day.UptimePct < 95.0 {
+		status = "degraded"
+	}
+	if day.UptimePct < 50.0 {
+		status = "down"
+	}
+	return dto.UptimeDayStatus{
+		Date:      day.PeriodStart.Format("2006-01-02"),
+		UptimePct: day.UptimePct,
+		Status:    status,
+	}
 }

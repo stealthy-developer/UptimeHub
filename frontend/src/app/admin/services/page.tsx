@@ -1,17 +1,33 @@
 'use client';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getAdminServices, getAdminAgents, createService, updateService, deleteService, apiErrorMessage } from '@/lib/api';
-import type { Service, Agent } from '@/types';
+import { getAdminServices, getAdminAgents, getContainers, createService, updateService, deleteService, apiErrorMessage } from '@/lib/api';
+import { useCanChange } from '@/lib/useMe';
+import type { Service, ServiceType, Agent, ContainersResponse } from '@/types';
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { formatDistanceToNow } from 'date-fns';
+import ConfigFile from '@/components/ConfigFile';
+import UnwatchedContainers from '@/components/UnwatchedContainers';
+import { isJob, lateText, spanText, toSpan, units } from '@/lib/jobs';
 import { Server, Plus, Trash2, Pencil, Eye, EyeOff, X } from 'lucide-react';
+
+// What the address of each type of check looks like
+const addressFields: Record<ServiceType, { label: string; placeholder: string }> = {
+    http: { label: 'URL', placeholder: 'https://api.example.com/health' },
+    tcp: { label: 'Address (Host:Port)', placeholder: 'redis.default.svc:6379' },
+    container: { label: 'Container name', placeholder: 'postgres' },
+    heartbeat: { label: '', placeholder: '' }, // a job has no address: it calls UptimeHub
+};
 
 export default function ServicesPage() {
     const queryClient = useQueryClient();
+    const router = useRouter();
+    const canChange = useCanChange();
     const [showForm, setShowForm] = useState(false);
     const [editing, setEditing] = useState<Service | null>(null);
-    const [checkType, setCheckType] = useState<'http' | 'tcp'>('http');
+    const [checkType, setCheckType] = useState<ServiceType>('http');
     const [error, setError] = useState('');
 
     const { data: services, isLoading } = useQuery<Service[]>({
@@ -24,12 +40,21 @@ export default function ServicesPage() {
         queryFn: () => getAdminAgents().then((r) => r.data),
     });
 
+    const { data: containers } = useQuery<ContainersResponse>({
+        queryKey: ['admin-containers'],
+        queryFn: () => getContainers().then((r) => r.data),
+    });
+
+    const refresh = () => {
+        queryClient.invalidateQueries({ queryKey: ['admin-services'] });
+        queryClient.invalidateQueries({ queryKey: ['admin-containers'] });
+    };
     const closeForm = () => {
         setShowForm(false);
         setEditing(null);
     };
     const onSaved = () => {
-        queryClient.invalidateQueries({ queryKey: ['admin-services'] });
+        refresh();
         closeForm();
         setError('');
     };
@@ -37,7 +62,11 @@ export default function ServicesPage() {
 
     const createMutation = useMutation({
         mutationFn: (data: Record<string, unknown>) => createService(data),
-        onSuccess: onSaved,
+        onSuccess: (res) => {
+            onSaved();
+            // Its page has the address that the job has to call
+            if (isJob(res.data)) router.push(`/admin/services/detail?id=${res.data.id}`);
+        },
         onError,
     });
 
@@ -50,7 +79,7 @@ export default function ServicesPage() {
     const deleteMutation = useMutation({
         mutationFn: (id: string) => deleteService(id),
         onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['admin-services'] });
+            refresh();
         },
         onError,
     });
@@ -71,6 +100,19 @@ export default function ServicesPage() {
     const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         const formData = new FormData(e.currentTarget);
+        if (checkType === 'heartbeat') {
+            const seconds = (name: string) => Number(formData.get(name)) * Number(formData.get(`${name}_unit`));
+            const job = {
+                name: formData.get('name'),
+                group_name: formData.get('group_name'),
+                is_public: formData.get('is_public') === 'on',
+                job_every: seconds('job_every'),
+                job_grace: seconds('job_grace'),
+            };
+            if (editing) updateMutation.mutate({ id: editing.id, data: job });
+            else createMutation.mutate({ ...job, type: 'heartbeat' });
+            return;
+        }
         const data: Record<string, unknown> = {
             name: formData.get('name'),
             group_name: formData.get('group_name'),
@@ -96,13 +138,14 @@ export default function ServicesPage() {
     };
 
     const discovered = editing?.source === 'discovered';
+    const job = checkType === 'heartbeat';
     // New services are checked by the server itself unless an agent is picked
     const builtIn = agents?.find((a) => a.built_in && a.status !== 'inactive');
     const saving = createMutation.isPending || updateMutation.isPending;
 
     return (
         <div className="space-y-6 animate-fade-in">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-white flex items-center gap-3">
                         <Server className="w-7 h-7 text-brand-400" />
@@ -110,10 +153,12 @@ export default function ServicesPage() {
                     </h1>
                     <p className="text-slate-400 mt-1">Manage monitored endpoints</p>
                 </div>
-                <button onClick={openCreate} className="btn-primary flex items-center gap-2">
-                    <Plus className="w-4 h-4" />
-                    Add Service
-                </button>
+                {canChange && (
+                    <button onClick={openCreate} className="btn-primary flex items-center gap-2">
+                        <Plus className="w-4 h-4" />
+                        Add Service
+                    </button>
+                )}
             </div>
 
             {error && (
@@ -125,51 +170,61 @@ export default function ServicesPage() {
                 <div className="glass-card p-6 animate-slide-up">
                     <div className="flex items-center justify-between mb-4">
                         <h3 className="text-lg font-semibold text-white">{editing ? `Edit ${editing.name}` : 'New Service'}</h3>
-                        <button onClick={closeForm} className="text-slate-400 hover:text-white">
+                        <button onClick={closeForm} className="text-slate-400 hover:text-white" aria-label="Close">
                             <X className="w-5 h-5" />
                         </button>
                     </div>
                     {discovered && (
                         <p className="text-sm text-slate-400 mb-4">
-                            This service was discovered in the cluster, so its type and address come from Kubernetes.
+                            {editing?.discovery_key?.startsWith('docker/')
+                                ? 'This service was found in Docker, so its type and address come from the container’s labels.'
+                                : 'This service was discovered in the cluster, so its type and address come from Kubernetes.'}
                         </p>
                     )}
                     <form key={editing?.id ?? 'new'} onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Check Type</label>
-                            <select
+                            <label htmlFor="field-type" className="block text-sm font-medium text-slate-300 mb-1">Check Type</label>
+                            <select id="field-type"
                                 name="type"
                                 className="input-field appearance-none"
                                 value={checkType}
-                                onChange={(e) => setCheckType(e.target.value as 'http' | 'tcp')}
-                                disabled={discovered}
+                                onChange={(e) => setCheckType(e.target.value as ServiceType)}
+                                disabled={discovered || (editing !== null && job)}
                                 required
                             >
                                 <option value="http">HTTP / HTTPS</option>
                                 <option value="tcp">TCP Port</option>
+                                {(containers?.connected || checkType === 'container') && <option value="container">Docker container</option>}
+                                {(!editing || job) && builtIn && <option value="heartbeat">Scheduled job (cron, backup)</option>}
                             </select>
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Name</label>
-                            <input name="name" className="input-field" placeholder="My Service" defaultValue={editing?.name} required />
+                            <label htmlFor="field-name" className="block text-sm font-medium text-slate-300 mb-1">Name</label>
+                            <input id="field-name" name="name" className="input-field" placeholder="My Service" defaultValue={editing?.name} required />
                         </div>
-                        <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">
-                                {checkType === 'http' ? 'URL' : 'Address (Host:Port)'}
+                        {job && (
+                            <>
+                                <SpanField name="job_every" label="It runs every" seconds={editing?.job_every ?? 86400} />
+                                <SpanField name="job_grace" label="It may be late by" seconds={editing?.job_grace ?? 3600} />
+                            </>
+                        )}
+                        {!job && <div>
+                            <label htmlFor="field-url" className="block text-sm font-medium text-slate-300 mb-1">
+                                {addressFields[checkType].label}
                             </label>
-                            <input
+                            <input id="field-url"
                                 name="url"
                                 className="input-field"
-                                placeholder={checkType === 'http' ? 'https://api.example.com/health' : 'redis.default.svc:6379'}
+                                placeholder={addressFields[checkType].placeholder}
                                 defaultValue={editing?.url}
                                 disabled={discovered}
                                 required
                             />
-                        </div>
-                        {!discovered && (
+                        </div>}
+                        {!discovered && !job && (
                             <div>
-                                <label className="block text-sm font-medium text-slate-300 mb-1">Checked by</label>
-                                <select
+                                <label htmlFor="field-agent-id" className="block text-sm font-medium text-slate-300 mb-1">Checked by</label>
+                                <select id="field-agent-id"
                                     // Agents may load after the form opens
                                     key={agents ? 'loaded' : 'loading'}
                                     name="agent_id"
@@ -186,40 +241,51 @@ export default function ServicesPage() {
                                     ))}
                                 </select>
                                 <p className="text-xs text-slate-400 mt-1">
-                                    Pick an agent for an address that only its cluster can reach.
+                                    {checkType === 'container'
+                                        ? 'Up while it runs and its health check, if it has one, passes. Only this server can check it.'
+                                        : 'Pick an agent for an address that only its cluster can reach.'}
                                 </p>
                             </div>
                         )}
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Group</label>
-                            <input name="group_name" className="input-field" placeholder="Production" defaultValue={editing?.group_name} />
+                            <label htmlFor="field-group-name" className="block text-sm font-medium text-slate-300 mb-1">Group</label>
+                            <input id="field-group-name" name="group_name" className="input-field" placeholder="Production" defaultValue={editing?.group_name} />
+                        </div>
+                        {!job && <>
+                        <div>
+                            <label htmlFor="field-check-interval" className="block text-sm font-medium text-slate-300 mb-1">Check Interval (s)</label>
+                            <input id="field-check-interval" name="check_interval" type="number" min={5} max={86400} className="input-field" defaultValue={editing?.check_interval ?? 30} />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Check Interval (s)</label>
-                            <input name="check_interval" type="number" min={5} className="input-field" defaultValue={editing?.check_interval ?? 30} />
+                            <label htmlFor="field-timeout" className="block text-sm font-medium text-slate-300 mb-1">Timeout (s)</label>
+                            <input id="field-timeout" name="timeout" type="number" min={1} max={300} className="input-field" defaultValue={editing?.timeout ?? 10} />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Timeout (s)</label>
-                            <input name="timeout" type="number" min={1} className="input-field" defaultValue={editing?.timeout ?? 10} />
+                            <label htmlFor="field-retries" className="block text-sm font-medium text-slate-300 mb-1">Retries</label>
+                            <input id="field-retries" name="retries" type="number" min={1} max={10} className="input-field" defaultValue={editing?.retries || 3} />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Retries</label>
-                            <input name="retries" type="number" min={0} className="input-field" defaultValue={editing?.retries ?? 3} />
+                            <label htmlFor="field-failure-threshold" className="block text-sm font-medium text-slate-300 mb-1">Failure Threshold</label>
+                            <input id="field-failure-threshold" name="failure_threshold" type="number" min={1} max={100} className="input-field" defaultValue={editing?.failure_threshold ?? 3} />
                         </div>
-                        <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Failure Threshold</label>
-                            <input name="failure_threshold" type="number" min={1} className="input-field" defaultValue={editing?.failure_threshold ?? 3} />
-                        </div>
+                        </>}
                         <div className="flex items-center gap-3 pt-6">
                             <input
                                 id="is_public"
                                 name="is_public"
                                 type="checkbox"
-                                defaultChecked={editing ? editing.is_public : true}
+                                key={job ? 'job' : 'check'}
+                                defaultChecked={editing ? editing.is_public : !job}
                                 className="w-4 h-4 rounded border-slate-600 text-brand-500 focus:ring-brand-500"
                             />
                             <label htmlFor="is_public" className="text-sm text-slate-300">Show on public status page</label>
                         </div>
+                        {job && !editing && (
+                            <p className="md:col-span-2 text-sm text-slate-400">
+                                The job calls an address of its own when it is done. You get that address in the next step. If the call doesn’t come in time, or says that
+                                the job failed, you get an alert.
+                            </p>
+                        )}
                         <div className="md:col-span-2">
                             <button type="submit" className="btn-primary" disabled={saving}>
                                 {saving ? 'Saving...' : editing ? 'Save Changes' : 'Create Service'}
@@ -229,6 +295,12 @@ export default function ServicesPage() {
                 </div>
             )}
 
+            {canChange && containers && containers.unwatched.length > 0 && builtIn && (
+                <UnwatchedContainers containers={containers.unwatched} agentId={builtIn.id} onWatched={refresh} />
+            )}
+
+            <ConfigFile />
+
             {/* Services Table */}
             <div className="glass-card overflow-hidden">
                 {isLoading ? (
@@ -237,43 +309,54 @@ export default function ServicesPage() {
                     <table className="w-full">
                         <thead>
                             <tr className="border-b border-slate-700/50">
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Service</th>
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">URL</th>
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Group</th>
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Status</th>
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Interval</th>
-                                <th className="text-right py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Actions</th>
+                                <th className="text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Service</th>
+                                <th className="hidden md:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">URL</th>
+                                <th className="hidden md:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Group</th>
+                                <th className="hidden sm:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Status</th>
+                                <th className="hidden md:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Interval</th>
+                                {canChange && <th className="text-right py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Actions</th>}
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-700/30">
                             {services.map((svc) => (
                                 <tr key={svc.id} className="hover:bg-slate-800/30 transition-colors">
-                                    <td className="py-4 px-6">
-                                        <div className="flex items-center gap-3">
-                                            <span className={`status-dot-${svc.status}`} />
+                                    <td className="py-4 px-4 lg:px-6">
+                                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                            <span className={`status-dot-${svc.status} shrink-0`} title={svc.status} />
                                             <Link href={`/admin/services/detail?id=${svc.id}`} className="font-medium text-white hover:text-brand-300 hover:underline underline-offset-4">
                                                 {svc.name}
                                             </Link>
                                             {svc.source === 'discovered' && (
-                                                <span className="text-[10px] uppercase tracking-wide text-slate-500 border border-slate-700 rounded px-1.5 py-0.5">discovered</span>
+                                                <span className="hidden sm:inline text-[10px] uppercase tracking-wide text-slate-500 border border-slate-700 rounded px-1.5 py-0.5">discovered</span>
+                                            )}
+                                            {svc.source === 'file' && (
+                                                <span className="hidden sm:inline text-[10px] uppercase tracking-wide text-slate-500 border border-slate-700 rounded px-1.5 py-0.5" title="Set up in the file, so change it there">file</span>
                                             )}
                                             {!svc.agent_id && (
                                                 <span className="text-[10px] uppercase tracking-wide text-amber-400 border border-amber-500/30 rounded px-1.5 py-0.5" title="No agent checks this service. Edit it to pick one.">no agent</span>
                                             )}
                                         </div>
+                                        <p className="sm:hidden text-xs text-slate-400 mt-1 pl-[1.375rem]">
+                                            {svc.status}{svc.group_name && ` · ${svc.group_name}`}
+                                        </p>
                                     </td>
-                                    <td className="py-4 px-6 text-sm text-slate-400">
+                                    <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400">
                                         <span className="px-2 py-0.5 bg-slate-700/50 rounded text-xs uppercase mr-2 border border-slate-600/50">
-                                            {svc.type || 'http'}
+                                            {isJob(svc) ? 'job' : svc.type || 'http'}
                                         </span>
-                                        {svc.url.length > 40 ? svc.url.slice(0, 40) + '...' : svc.url}
+                                        {isJob(svc)
+                                            ? svc.last_ping_at ? `Last report ${formatDistanceToNow(new Date(svc.last_ping_at), { addSuffix: true })}` : 'Waits for its first report'
+                                            : svc.url.length > 40 ? svc.url.slice(0, 40) + '...' : svc.url}
                                     </td>
-                                    <td className="py-4 px-6 text-sm text-slate-400">{svc.group_name || '—'}</td>
-                                    <td className="py-4 px-6">
+                                    <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400">{svc.group_name || '—'}</td>
+                                    <td className="hidden sm:table-cell py-4 px-4 lg:px-6">
                                         <span className={`status-badge status-${svc.status}`}>{svc.status}</span>
                                     </td>
-                                    <td className="py-4 px-6 text-sm text-slate-400 font-mono">{svc.check_interval}s</td>
-                                    <td className="py-4 px-6 text-right whitespace-nowrap">
+                                    <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400 whitespace-nowrap" title={isJob(svc) ? `May be ${lateText(svc.job_grace ?? 0)} late` : undefined}>
+                                        {isJob(svc) ? `every ${spanText(svc.job_every ?? 0)}` : <span className="font-mono">{svc.check_interval}s</span>}
+                                    </td>
+                                    {canChange && svc.source === 'file' && <td />}
+                                    {canChange && svc.source !== 'file' && <td className="py-4 px-4 lg:px-6 text-right whitespace-nowrap">
                                         <button
                                             onClick={() => updateMutation.mutate({ id: svc.id, data: { is_public: !svc.is_public } })}
                                             className={`p-2 rounded-lg transition-colors ${svc.is_public ? 'text-brand-400 hover:bg-brand-500/10' : 'text-slate-500 hover:text-white hover:bg-slate-700/50'}`}
@@ -295,16 +378,32 @@ export default function ServicesPage() {
                                         >
                                             <Trash2 className="w-4 h-4" />
                                         </button>
-                                    </td>
+                                    </td>}
                                 </tr>
                             ))}
                         </tbody>
                     </table>
                 ) : (
                     <div className="p-8 text-center text-slate-400">
-                        Nothing is being checked yet. Click &ldquo;Add Service&rdquo; and enter an address to start.
+                        {canChange ? 'Nothing is being checked yet. Click “Add Service” and enter an address to start.' : 'Nothing is being checked yet.'}
                     </div>
                 )}
+            </div>
+        </div>
+    );
+}
+
+// SpanField asks for a time as a number and a unit
+function SpanField({ name, label, seconds }: { name: string; label: string; seconds: number }) {
+    const span = toSpan(seconds);
+    return (
+        <div>
+            <label htmlFor={`field-${name}`} className="block text-sm font-medium text-slate-300 mb-1">{label}</label>
+            <div className="flex gap-2">
+                <input id={`field-${name}`} name={name} type="number" min={1} max={9999} className="input-field" defaultValue={span.amount} required />
+                <select name={`${name}_unit`} aria-label={`${label}: unit`} className="input-field appearance-none" defaultValue={span.unit}>
+                    {units.map((u) => <option key={u.name} value={u.seconds}>{u.name}</option>)}
+                </select>
             </div>
         </div>
     );

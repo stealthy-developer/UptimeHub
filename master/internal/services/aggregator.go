@@ -10,6 +10,8 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/stealthy-developer/UptimeHub/master/internal/database"
+	"github.com/stealthy-developer/UptimeHub/master/internal/database/dialect"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
@@ -90,6 +92,8 @@ func (s *AggregatorService) pruneCheckResults() {
 	}{
 		{&models.CheckResult{}, "checked_at < ?", "check results"},
 		{&models.CheckSummary{}, "period_start < ?", "check summaries"},
+		{&models.Change{}, "happened_at < ?", "changes"},
+		{&models.AlertLog{}, "created_at < ?", "sent alerts"},
 	} {
 		result := s.db.Where(old.where, cutoff).Delete(old.model)
 		if result.Error != nil {
@@ -97,6 +101,9 @@ func (s *AggregatorService) pruneCheckResults() {
 		} else if result.RowsAffected > 0 {
 			log.Printf("🧹 Pruned %d %s older than %d days", result.RowsAffected, old.what, s.retentionDays)
 		}
+	}
+	if err := database.FreeSpace(s.db); err != nil {
+		log.Printf("⚠️  Giving free space in the database file back failed: %v", err)
 	}
 }
 
@@ -144,22 +151,22 @@ type periodStats struct {
 // often than healthy ones: counting checks instead of time would make every
 // outage look longer than it was. A check speaks for at most @reach seconds,
 // so time without checks (agent offline) counts neither as up nor as down.
+//
+// Times are in seconds since 1970; see package dialect for EPOCH.
 const periodStatsSQL = `
-SELECT COUNT(*) FILTER (WHERE checked_at >= @start) AS total,
-       COUNT(*) FILTER (WHERE checked_at >= @start AND is_up) AS successful,
-       COALESCE(AVG(response_time) FILTER (WHERE checked_at >= @start), 0)::float8 AS avg_response,
+SELECT COUNT(*) FILTER (WHERE at >= @start) AS total,
+       COUNT(*) FILTER (WHERE at >= @start AND is_up) AS successful,
+       CAST(COALESCE(AVG(response_time) FILTER (WHERE at >= @start), 0) AS double precision) AS avg_response,
        COALESCE(SUM(seconds), 0) AS covered,
        COALESCE(SUM(seconds) FILTER (WHERE is_up), 0) AS up
 FROM (
-    SELECT checked_at, is_up, response_time,
-           GREATEST(0, EXTRACT(EPOCH FROM
-               LEAST(next_at, checked_at + make_interval(secs => @reach), @end) - GREATEST(checked_at, @start)
-           ))::float8 AS seconds
+    SELECT at, is_up, response_time,
+           GREATEST(0, LEAST(COALESCE(next_at, @end), at + @reach, @end) - GREATEST(at, @start)) AS seconds
     FROM (
-        SELECT checked_at, is_up, response_time,
-               LEAD(checked_at) OVER (ORDER BY checked_at) AS next_at
+        SELECT EPOCH(checked_at) AS at, is_up, response_time,
+               LEAD(EPOCH(checked_at)) OVER (ORDER BY checked_at) AS next_at
         FROM check_results
-        WHERE service_id = @service AND checked_at >= @from AND checked_at < @end
+        WHERE service_id = @service AND checked_at >= @from AND checked_at < @to
     ) checks
 ) weighted`
 
@@ -188,24 +195,79 @@ func (p periodStats) uptimePct() float64 {
 	return math.Round(pct*100) / 100
 }
 
-// loadPeriodStats adds up a service's checks between two moments
+// add puts the numbers of another part of the period on top
+func (p periodStats) add(part periodStats) periodStats {
+	if total := p.Total + part.Total; total > 0 {
+		p.AvgResponse = (p.AvgResponse*float64(p.Total) + part.AvgResponse*float64(part.Total)) / float64(total)
+	}
+	p.Total += part.Total
+	p.Successful += part.Successful
+	p.Covered += part.Covered
+	p.Up += part.Up
+	return p
+}
+
+// span is the time from Start until End
+type span struct{ Start, End time.Time }
+
+// outside returns the parts of a period that are in none of the windows,
+// which are ordered by their start
+func outside(windows []models.MaintenanceWindow, start, end time.Time) []span {
+	var out []span
+	for _, w := range windows {
+		if w.ScheduledStart.After(start) {
+			out = append(out, span{start, earlier(w.ScheduledStart, end)})
+		}
+		if w.ScheduledEnd.After(start) {
+			start = w.ScheduledEnd
+		}
+		if !start.Before(end) {
+			return out
+		}
+	}
+	return append(out, span{start, end})
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+// loadPeriodStats adds up a service's checks between two moments. Planned
+// maintenance is left out: it counts neither as up nor as down.
 func loadPeriodStats(db *gorm.DB, svc models.Service, start, end time.Time) (periodStats, error) {
 	// A running period only counts up to now
-	if now := time.Now().UTC(); now.Before(end) {
-		end = now
-	}
+	end = earlier(end, time.Now().UTC())
 	reach := checkReach(svc.CheckInterval)
 
-	var stats periodStats
-	err := db.Raw(periodStatsSQL, map[string]interface{}{
-		"service": svc.ID,
-		"start":   start,
-		"end":     end,
-		"from":    start.Add(-reach), // the check before the period covers its first moments
-		"reach":   reach.Seconds(),
-	}).Scan(&stats).Error
-	return stats, err
+	var windows []models.MaintenanceWindow
+	if err := windowCoversService(db, svc.ID).Where("scheduled_start < ? AND scheduled_end > ?", end, start).
+		Order("scheduled_start").Find(&windows).Error; err != nil {
+		return periodStats{}, err
+	}
+
+	var all periodStats
+	for _, part := range outside(windows, start, end) {
+		var stats periodStats
+		if err := db.Raw(dialect.SQL(db, periodStatsSQL), map[string]interface{}{
+			"service": svc.ID,
+			"start":   epoch(part.Start),
+			"end":     epoch(part.End),
+			"from":    part.Start.Add(-reach), // the check before the period covers its first moments
+			"to":      part.End,
+			"reach":   reach.Seconds(),
+		}).Scan(&stats).Error; err != nil {
+			return periodStats{}, err
+		}
+		all = all.add(stats)
+	}
+	return all, nil
 }
+
+// epoch returns t the way EPOCH does in a query
+func epoch(t time.Time) float64 { return float64(t.UnixMicro()) / 1e6 }
 
 // UptimeSince returns a service's uptime percentage from start until now,
 // worked out from its check results, or nil when it wasn't checked

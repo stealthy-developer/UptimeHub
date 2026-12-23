@@ -26,7 +26,7 @@ jobs:
     env:
       TAG: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Check versions match the tag
         run: |
@@ -48,7 +48,7 @@ jobs:
           fi
           exit $fail
 
-      - uses: azure/setup-helm@v4
+      - uses: azure/setup-helm@v5
 
       - name: Package charts
         run: |
@@ -65,9 +65,16 @@ jobs:
         run: |
           echo "$REGISTRY_PASSWORD" | helm registry login ghcr.io -u "$REGISTRY_USER" --password-stdin
           owner=$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')
-          for pkg in dist/*.tgz; do
-            helm push "$pkg" "oci://ghcr.io/$owner/charts"
-          done
+          # The registry sometimes doesn't find what it was sent a moment ago
+          push() {
+            for pause in 10 20 40 0; do
+              helm push "$1" "oci://ghcr.io/$owner/charts" && return
+              echo "::warning::Pushing $1 failed"
+              sleep "$pause"
+            done
+            return 1
+          }
+          for pkg in dist/*.tgz; do push "$pkg"; done
 
       - name: Create GitHub release
         env:

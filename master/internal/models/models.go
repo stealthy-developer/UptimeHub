@@ -1,6 +1,7 @@
 package models
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -50,15 +51,50 @@ type Service struct {
 	FailureThreshold int        `gorm:"default:3" json:"failure_threshold"`
 	Status           string     `gorm:"size:20;default:'unknown'" json:"status"` // up, down, degraded, unknown
 	// No gorm default: GORM would replace an explicit false with it
-	IsPublic     bool           `gorm:"not null" json:"is_public"`
-	GroupName    string         `gorm:"size:255" json:"group_name"`
-	Source       string         `gorm:"size:20;not null;default:'manual'" json:"source"` // manual, discovered
-	DiscoveryKey string         `gorm:"size:512;index" json:"discovery_key,omitempty"`
-	CreatedAt    time.Time      `json:"created_at"`
-	UpdatedAt    time.Time      `json:"updated_at"`
-	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
-	Agent        *Agent         `gorm:"foreignKey:AgentID" json:"agent,omitempty"`
+	IsPublic  bool   `gorm:"not null" json:"is_public"`
+	GroupName string `gorm:"size:255" json:"group_name"`
+	Source    string `gorm:"size:20;not null;default:'manual'" json:"source"` // manual, discovered, file
+	// DiscoveryKey is what a discovered service is recognized by, or one from
+	// the file
+	DiscoveryKey string `gorm:"size:512;index" json:"discovery_key,omitempty"`
+	// Annotated holds what the annotations in the cluster asked for the last
+	// time, see services.ApplyAnnotations
+	Annotated string `gorm:"type:text;not null;default:''" json:"-"`
+	// Version is what runs behind the service, such as its image. Empty when
+	// nobody can tell. ReleaseState holds the parts that are compared to notice
+	// restarts, see services.Release.
+	Version      string `gorm:"type:text;not null;default:''" json:"version,omitempty"`
+	ReleaseState string `gorm:"type:text;not null;default:''" json:"-"`
+	// CertExpiresAt is when the TLS certificate runs out, for https addresses
+	CertExpiresAt *time.Time `json:"cert_expires_at,omitempty"`
+	// CertWarned is the number of days of the last warning about it, 0 for none
+	CertWarned int `gorm:"not null;default:0" json:"-"`
+
+	// The next ones are for scheduled jobs, see services.Heartbeat. JobEvery is
+	// how often the job runs and JobGrace how late it may be, in seconds.
+	JobEvery int `gorm:"not null;default:0" json:"job_every,omitempty"`
+	JobGrace int `gorm:"not null;default:0" json:"job_grace,omitempty"`
+	// PingKey is the secret part of the address that the job calls. Whoever
+	// has it can only say that the job ran.
+	PingKey string `gorm:"size:100;not null;default:''" json:"-"`
+	// LastPingAt is when the job reported last, and LastPingProblem what went
+	// wrong, as the job told it; empty when it said that all went well
+	LastPingAt      *time.Time `json:"last_ping_at,omitempty"`
+	LastPingProblem string     `gorm:"type:text;not null;default:''" json:"last_ping_problem,omitempty"`
+
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+	Agent     *Agent         `gorm:"foreignKey:AgentID" json:"agent,omitempty"`
 }
+
+// Where a service or an alert channel comes from
+const (
+	SourceManual     = "manual"
+	SourceDiscovered = "discovered" // services only
+	// SourceFile is CONFIG_FILE. What is in it can't be changed in the admin.
+	SourceFile = "file"
+)
 
 // CheckResult stores an individual health check result
 type CheckResult struct {
@@ -71,6 +107,29 @@ type CheckResult struct {
 	ErrorMessage string    `gorm:"type:text" json:"error_message,omitempty"`
 	CheckedAt    time.Time `gorm:"not null;index:idx_check_service_time" json:"checked_at"`
 	CreatedAt    time.Time `json:"created_at"`
+
+	// CertExpiresAt is kept with the service, not with every check
+	CertExpiresAt *time.Time `gorm:"-" json:"-"`
+}
+
+// Change is something that happened to a service and may explain an outage:
+// a new version, a restart, a new certificate or another address
+type Change struct {
+	ID         uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	ServiceID  uuid.UUID `gorm:"type:uuid;not null" json:"service_id"`
+	Kind       string    `gorm:"size:20;not null" json:"kind"` // version, restart, certificate, settings
+	Summary    string    `gorm:"type:text;not null" json:"summary"`
+	Times      int       `gorm:"not null;default:1" json:"times"` // more than 1 when it kept happening
+	HappenedAt time.Time `gorm:"not null" json:"happened_at"`     // the last time
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// Text is the summary, with how often it happened
+func (c Change) Text() string {
+	if c.Times > 1 {
+		return fmt.Sprintf("%s (%d times)", c.Summary, c.Times)
+	}
+	return c.Summary
 }
 
 // CheckSummary adds up the checks of a service in 15 minutes. Check results
@@ -113,6 +172,21 @@ type Incident struct {
 	UpdatedAt   time.Time        `json:"updated_at"`
 	Updates     []IncidentUpdate `gorm:"foreignKey:IncidentID" json:"updates,omitempty"`
 	Service     *Service         `gorm:"foreignKey:ServiceID" json:"service,omitempty"`
+
+	// OutageID is the same for incidents that belong to one outage, which
+	// people get one alert about. Empty for incidents opened by hand.
+	OutageID *uuid.UUID `gorm:"type:uuid" json:"outage_id"`
+	// AlertedAt and RecoveryAlertedAt are when people were told that the
+	// service is down and back up; empty while that is still to be done
+	AlertedAt         *time.Time `json:"-"`
+	RecoveryAlertedAt *time.Time `json:"-"`
+
+	// Changes are what happened to the service just before, newest first
+	Changes []Change `gorm:"-" json:"changes,omitempty"`
+	// Link is a page for alerts that aren't about one service
+	Link string `gorm:"-" json:"-"`
+	// Drill marks the alerts of a fire drill
+	Drill bool `gorm:"-" json:"-"`
 }
 
 // IncidentUpdate represents a status update on an incident
@@ -122,6 +196,10 @@ type IncidentUpdate struct {
 	Status     string    `gorm:"size:20;not null" json:"status"`
 	Message    string    `gorm:"type:text;not null" json:"message"`
 	CreatedAt  time.Time `json:"created_at"`
+
+	// MailedAt is when it was put in an email to the status page's visitors,
+	// or left out of one; empty while that is still to be done
+	MailedAt *time.Time `json:"-"`
 }
 
 // MaintenanceWindow represents a scheduled maintenance period
@@ -133,28 +211,90 @@ type MaintenanceWindow struct {
 	ScheduledStart time.Time `gorm:"not null" json:"scheduled_start"`
 	ScheduledEnd   time.Time `gorm:"not null" json:"scheduled_end"`
 	CreatedAt      time.Time `json:"created_at"`
+
+	MailedAt *time.Time `json:"-"` // see IncidentUpdate.MailedAt
+}
+
+// Subscriber is a visitor of the status page who gets incident news by email.
+// Unsubscribing deletes the row.
+type Subscriber struct {
+	ID    uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	Email string    `gorm:"size:255;not null" json:"email"` // in lower case
+	// Token is in the links of their emails, to confirm and to unsubscribe.
+	// It can do nothing else, so it is kept as it is.
+	Token       string     `gorm:"size:64;not null" json:"-"`
+	ConfirmedAt *time.Time `json:"confirmed_at"`      // empty until they open the link in the first email
+	AskedAt     time.Time  `gorm:"not null" json:"-"` // when they were last sent such a link
+	// MailedAt is the time of the newest VisitorMail they were sent
+	MailedAt *time.Time `json:"-"`
+	// Failures counts emails in a row that the mail server refused
+	Failures  int       `gorm:"not null;default:0" json:"failures"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// VisitorMail is one email to all confirmed subscribers
+type VisitorMail struct {
+	ID        uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()"`
+	Subject   string     `gorm:"type:text;not null"`
+	Body      string     `gorm:"type:text;not null"`
+	CreatedAt time.Time  `gorm:"not null"`
+	DoneAt    *time.Time // when everybody had it
 }
 
 // AdminUser represents an admin dashboard user
 type AdminUser struct {
-	ID           uuid.UUID      `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	Email        string         `gorm:"size:255;not null;uniqueIndex" json:"email"`
-	PasswordHash string         `gorm:"size:255;not null" json:"-"`
-	Name         string         `gorm:"size:255" json:"name"`
-	Role         string         `gorm:"size:20;default:'admin'" json:"role"`
-	TokenVersion int            `gorm:"not null;default:0" json:"-"` // bumped to sign out all sessions
-	CreatedAt    time.Time      `json:"created_at"`
-	UpdatedAt    time.Time      `json:"updated_at"`
-	DeletedAt    gorm.DeletedAt `gorm:"index" json:"-"`
+	ID           uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	Email        string    `gorm:"size:255;not null;uniqueIndex" json:"email"`
+	PasswordHash string    `gorm:"size:255;not null" json:"-"`
+	Name         string    `gorm:"size:255" json:"name"`
+	Role         string    `gorm:"size:20;default:'admin'" json:"role"`
+	TokenVersion int       `gorm:"not null;default:0" json:"-"` // bumped to sign out all sessions
+	// SSOSubject is who they are at the single sign-on provider: its address
+	// and their ID there. Empty for people who only have a password.
+	SSOSubject string         `gorm:"column:sso_subject;type:text;not null;default:''" json:"-"`
+	CreatedAt  time.Time      `json:"created_at"`
+	UpdatedAt  time.Time      `json:"updated_at"`
+	DeletedAt  gorm.DeletedAt `gorm:"index" json:"-"`
+}
+
+// APIKey lets a script or pipeline use the admin API. It never does more than
+// the person who made it may do, and is deleted together with them.
+type APIKey struct {
+	ID         uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
+	Name       string     `gorm:"size:255;not null" json:"name"`
+	Token      string     `gorm:"size:512;not null;uniqueIndex" json:"-"`  // SHA-256 digest, see security.HashToken
+	Hint       string     `gorm:"size:20;not null;default:''" json:"hint"` // its first characters, to tell keys apart
+	Role       string     `gorm:"size:20;not null" json:"role"`
+	UserID     uuid.UUID  `gorm:"type:uuid;not null;index" json:"user_id"`
+	ExpiresAt  *time.Time `json:"expires_at"` // null: never
+	LastUsedAt *time.Time `json:"last_used_at"`
+	CreatedAt  time.Time  `json:"created_at"`
+	User       *AdminUser `gorm:"foreignKey:UserID" json:"-"`
+}
+
+// SiteID is the ID of the only Site row
+const SiteID = 1
+
+// Site is how the status page looks. Empty fields keep UptimeHub's own look.
+type Site struct {
+	ID          int       `gorm:"primaryKey;autoIncrement:false" json:"-"`
+	Title       string    `gorm:"size:255;not null;default:''" json:"title"`
+	Description string    `gorm:"type:text;not null;default:''" json:"description"`
+	Homepage    string    `gorm:"type:text;not null;default:''" json:"homepage"`
+	Color       string    `gorm:"size:20;not null;default:''" json:"color"` // such as #2563eb
+	Logo        []byte    `gorm:"type:bytea" json:"-"`
+	LogoType    string    `gorm:"size:50;not null;default:''" json:"-"` // its MIME type
+	UpdatedAt   time.Time `json:"-"`
 }
 
 // NotificationChannel represents a destination for alerts (email, slack, etc.)
 type NotificationChannel struct {
 	ID        uuid.UUID      `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
 	Name      string         `gorm:"size:255;not null" json:"name"`
-	Type      string         `gorm:"size:50;not null" json:"type"` // email, slack, webhook
+	Type      string         `gorm:"size:50;not null" json:"type"` // see notifier.KnownType
 	Config    JSON           `gorm:"type:jsonb;default:'{}'" json:"config"`
-	Enabled   bool           `gorm:"not null" json:"enabled"` // no gorm default, see Service.IsPublic
+	Enabled   bool           `gorm:"not null" json:"enabled"`                         // no gorm default, see Service.IsPublic
+	Source    string         `gorm:"size:20;not null;default:'manual'" json:"source"` // manual, file
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
@@ -164,10 +304,10 @@ type NotificationChannel struct {
 type AlertLog struct {
 	ID         uuid.UUID            `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
 	ChannelID  uuid.UUID            `gorm:"type:uuid;not null;index" json:"channel_id"`
-	IncidentID uuid.UUID            `gorm:"type:uuid;not null;index" json:"incident_id"`
-	Status     string               `gorm:"size:50;not null" json:"status"` // sent, failed
+	IncidentID uuid.UUID            `gorm:"type:uuid;not null;index" json:"incident_id"` // or the outage, or an alert no incident is stored for
+	Title      string               `gorm:"type:text;not null;default:''" json:"title"`  // what the alert said, in one line
+	Status     string               `gorm:"size:50;not null" json:"status"`              // sent, failed
 	Error      string               `gorm:"type:text" json:"error,omitempty"`
 	CreatedAt  time.Time            `json:"created_at"`
 	Channel    *NotificationChannel `gorm:"foreignKey:ChannelID" json:"channel,omitempty"`
-	Incident   *Incident            `gorm:"foreignKey:IncidentID" json:"incident,omitempty"`
 }

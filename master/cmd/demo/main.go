@@ -8,7 +8,7 @@
 //	go run ./cmd/demo -reset    # delete existing data first, then seed
 //	go run ./cmd/demo -live     # seed, then keep writing fresh check results
 //
-// It reads the same DB_* environment variables as the master and refuses to
+// It reads the same database settings as the master and refuses to
 // run unless APP_ENV is "development". Every name, URL and address it writes
 // is made up.
 package main
@@ -98,16 +98,24 @@ func main() {
 // resetData deletes every row the demo writes (and anything else in those
 // tables), keeping the schema
 func resetData(db *gorm.DB) error {
-	return db.Exec(`TRUNCATE alert_logs, notification_channels, incident_updates, incidents,
-		maintenance_windows, uptime_aggregations, check_summaries, check_results, services, agents, agent_groups`).Error
+	return db.Transaction(func(tx *gorm.DB) error {
+		for _, table := range []string{"alert_logs", "notification_channels", "incident_updates", "incidents", "changes",
+			"maintenance_windows", "uptime_aggregations", "check_summaries", "check_results", "services", "agents", "agent_groups",
+			"visitor_mails", "subscribers"} {
+			if err := tx.Exec("DELETE FROM " + table).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // demoService describes one sample service and how it behaves
 type demoService struct {
 	Name     string
 	Group    string
-	Agent    string // key into demo.agents
-	Type     string // http or tcp
+	Agent    string // key into demo.agents; "self" is the master itself
+	Type     string // http, tcp or heartbeat
 	URL      string
 	Public   bool
 	Source   string // manual or discovered
@@ -115,6 +123,9 @@ type demoService struct {
 	Status   string // current status
 	Latency  int    // typical response time in ms
 	Interval int    // check interval in seconds
+	Version  string // what runs behind it
+	CertDays int    // days until its TLS certificate runs out, 0 without one
+	JobEvery int    // for a scheduled job, in seconds
 	// BadDays maps "days ago" to that day's uptime percentage, for days that
 	// were not a clean 100%
 	BadDays map[int]float64
@@ -124,15 +135,19 @@ var demoServices = []demoService{
 	// Storefront: what customers see
 	{Name: "Web App", Group: "Storefront", Agent: "eu", Type: "http", URL: "http://storefront.shop.svc.cluster.local:3000/health",
 		Public: true, Source: "discovered", Key: "svc/shop/storefront", Status: "up", Latency: 84, Interval: 30,
+		Version: "demo-shop/storefront:5.12.0",
 		BadDays: map[int]float64{41: 99.62, 17: 99.89}},
 	{Name: "Checkout API", Group: "Storefront", Agent: "eu", Type: "http", URL: "http://checkout.shop.svc.cluster.local:8080/healthz",
 		Public: true, Source: "discovered", Key: "svc/shop/checkout", Status: "up", Latency: 121, Interval: 30,
+		Version: "demo-shop/checkout:2.8.1",
 		BadDays: map[int]float64{63: 98.40, 6: 97.92}},
 	{Name: "Product Search", Group: "Storefront", Agent: "eu", Type: "http", URL: "http://search.shop.svc.cluster.local:9200/_cluster/health",
 		Public: true, Source: "discovered", Key: "svc/shop/search", Status: "degraded", Latency: 640, Interval: 30,
+		Version: "demo-shop/search:4.2.0",
 		BadDays: map[int]float64{52: 99.31, 23: 96.70, 1: 98.95, 0: 94.80}},
 	{Name: "Image CDN", Group: "Storefront", Agent: "us", Type: "http", URL: "https://images.demo-shop.example/health",
-		Public: true, Source: "discovered", Key: "ing/media/images/images.demo-shop.example", Status: "up", Latency: 38, Interval: 60},
+		Public: true, Source: "discovered", Key: "ing/media/images/images.demo-shop.example", Status: "up", Latency: 38, Interval: 60,
+		CertDays: 9},
 
 	// Platform: shared backend services
 	{Name: "Auth Service", Group: "Platform", Agent: "eu", Type: "http", URL: "http://auth.platform.svc.cluster.local:8080/health",
@@ -144,7 +159,7 @@ var demoServices = []demoService{
 	{Name: "Notifications", Group: "Platform", Agent: "us", Type: "http", URL: "http://notifications.platform.svc.cluster.local:8080/health",
 		Public: true, Source: "discovered", Key: "svc/platform/notifications", Status: "up", Latency: 72, Interval: 60},
 	{Name: "Public API", Group: "Platform", Agent: "us", Type: "http", URL: "https://api.demo-shop.example/v1/health",
-		Public: true, Source: "manual", Status: "up", Latency: 133, Interval: 30,
+		Public: true, Source: "manual", Status: "up", Latency: 133, Interval: 30, CertDays: 71,
 		BadDays: map[int]float64{70: 99.10, 12: 99.72}},
 
 	// Data: databases and caches, checked over TCP
@@ -161,6 +176,9 @@ var demoServices = []demoService{
 		Public: false, Source: "discovered", Key: "svc/argocd/argocd-server", Status: "up", Latency: 64, Interval: 60},
 	{Name: "Staging Storefront", Group: "Internal", Agent: "staging", Type: "http", URL: "http://storefront.shop.svc.cluster.local:3000/health",
 		Public: false, Source: "discovered", Key: "svc/shop/storefront", Status: "unknown", Latency: 95, Interval: 60},
+	{Name: "Nightly database backup", Group: "Internal", Agent: "self", Type: services.Heartbeat,
+		Public: false, Source: "manual", Status: "up", Interval: 60, JobEvery: 86400,
+		BadDays: map[int]float64{33: 91.67}},
 }
 
 // demoAgent describes one sample agent
@@ -200,7 +218,7 @@ func newDemo(db *gorm.DB, now time.Time) *demo {
 }
 
 func (d *demo) seed() error {
-	steps := []func() error{d.seedAgents, d.seedServices, d.seedHistory, d.seedIncidents, d.seedMaintenance, d.seedChannels}
+	steps := []func() error{d.seedAgents, d.seedServices, d.seedHistory, d.seedIncidents, d.seedChanges, d.seedMaintenance, d.seedChannels, d.seedSubscribers}
 	for _, step := range steps {
 		if err := step(); err != nil {
 			return err
@@ -211,12 +229,14 @@ func (d *demo) seed() error {
 
 // randomTokenHash returns the stored form of a fresh random token. Demo
 // tokens are never shown, so nothing can enroll with them.
-func randomTokenHash() string {
+func randomTokenHash() string { return security.HashToken(randomToken()) }
+
+func randomToken() string {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
 	}
-	return security.HashToken(hex.EncodeToString(b))
+	return hex.EncodeToString(b)
 }
 
 func (d *demo) seedAgents() error {
@@ -246,7 +266,7 @@ func (d *demo) seedAgents() error {
 			Token:         randomTokenHash(),
 			Status:        status,
 			LastHeartbeat: &heartbeat,
-			Metadata:      models.JSON{"version": "0.3.0", "cluster": a.Cluster},
+			Metadata:      models.JSON{"version": "v0.9.0", "cluster": a.Cluster},
 			CreatedAt:     d.now.AddDate(0, -4, 2),
 		}
 		if err := d.db.Create(&agent).Error; err != nil {
@@ -254,6 +274,18 @@ func (d *demo) seedAgents() error {
 		}
 		d.agents[a.Key] = id
 	}
+
+	// The master makes its own agent when it starts, so it may be there already
+	self := services.BuiltinAgentID(d.db)
+	if self == uuid.Nil {
+		agent := models.Agent{ID: uuid.New(), Name: services.BuiltinAgentName, Token: randomTokenHash(), Status: services.AgentStatusActive,
+			LastHeartbeat: &d.now, BuiltIn: true}
+		if err := d.db.Create(&agent).Error; err != nil {
+			return fmt.Errorf("built-in agent: %w", err)
+		}
+		self = agent.ID
+	}
+	d.agents["self"] = self
 	return nil
 }
 
@@ -276,7 +308,23 @@ func (d *demo) seedServices() error {
 			GroupName:        s.Group,
 			Source:           s.Source,
 			DiscoveryKey:     s.Key,
+			Version:          s.Version,
 			CreatedAt:        d.now.AddDate(0, -3, 0),
+		}
+		if s.CertDays > 0 {
+			expires := d.now.AddDate(0, 0, s.CertDays).Add(5 * time.Hour)
+			svc.CertExpiresAt = &expires
+			svc.CertWarned = 14 // the first warning went out already
+		}
+		if s.JobEvery > 0 {
+			if err := services.SetUpJob(&svc, s.JobEvery, 0); err != nil {
+				return fmt.Errorf("job %s: %w", s.Name, err)
+			}
+			last := time.Date(d.now.Year(), d.now.Month(), d.now.Day(), 2, 4, 0, 0, time.UTC)
+			if last.After(d.now) {
+				last = last.AddDate(0, 0, -1)
+			}
+			svc.LastPingAt = &last
 		}
 		if err := d.db.Create(&svc).Error; err != nil {
 			return fmt.Errorf("service %s: %w", s.Name, err)
@@ -355,12 +403,22 @@ func (d *demo) seedHistory() error {
 
 	// Today's daily row, matching the check results just written, so the
 	// status page is complete before the aggregator's first run
-	return d.db.Exec(`
-		INSERT INTO uptime_aggregations (id, service_id, period_start, period_end, period_type, total_checks, successful, uptime_pct, avg_response_ms)
-		SELECT gen_random_uuid(), service_id, ?::timestamptz, ?::timestamptz, 'daily', COUNT(*), COUNT(*) FILTER (WHERE is_up),
-		       ROUND(100.0 * COUNT(*) FILTER (WHERE is_up) / COUNT(*), 2), ROUND(AVG(response_time))
-		FROM check_results WHERE checked_at >= ? GROUP BY service_id`,
-		today, today.AddDate(0, 0, 1), today).Error
+	var days []models.UptimeAggregation
+	if err := d.db.Raw(`
+		SELECT service_id, COUNT(*) AS total_checks, COUNT(*) FILTER (WHERE is_up) AS successful,
+		       CAST(AVG(response_time) AS integer) AS avg_response_ms
+		FROM check_results WHERE checked_at >= ? GROUP BY service_id`, today).Scan(&days).Error; err != nil {
+		return err
+	}
+	for i := range days {
+		day := &days[i]
+		day.PeriodType, day.PeriodStart, day.PeriodEnd = "daily", today, today.AddDate(0, 0, 1)
+		day.UptimePct = math.Round(float64(day.Successful)/float64(day.TotalChecks)*10000) / 100
+	}
+	if len(days) == 0 { // just after midnight
+		return nil
+	}
+	return d.db.Create(&days).Error
 }
 
 // checkResult makes one check result for a service whose day has the given
@@ -372,6 +430,10 @@ func (d *demo) checkResult(s demoService, id, agentID uuid.UUID, at time.Time, d
 	case up && s.Type == "http":
 		r.StatusCode = 200
 		r.ResponseTime = d.jitter(s.Latency)
+	case s.Type == services.Heartbeat:
+		if !up {
+			r.ErrorMessage = "Job is late: last report 26h ago, expected every 24h"
+		}
 	case up:
 		r.ResponseTime = d.jitter(s.Latency)
 	case s.Type == "http":
@@ -410,6 +472,7 @@ func (d *demo) seedIncidents() error {
 		duration time.Duration // 0 = still open
 		status   string
 		updates  []update
+		outage   int // the same for services that failed together
 	}{
 		{
 			service: "Product Search", title: "Slow search results",
@@ -421,11 +484,19 @@ func (d *demo) seedIncidents() error {
 			},
 		},
 		{
-			service: "Checkout API", title: "Checkout API is experiencing issues", cause: "Connection refused",
+			service: "Checkout API", title: "Checkout API is experiencing issues", cause: "Connection refused", outage: 1,
 			severity: "major", started: 6*24*time.Hour + 3*time.Hour, duration: 31 * time.Minute, status: "resolved",
 			updates: []update{
 				{6*24*time.Hour + 3*time.Hour, "investigating", "Service Checkout API was detected as down. Investigating the issue."},
 				{6*24*time.Hour + 2*time.Hour + 29*time.Minute, "resolved", "Service Checkout API has recovered and is operational."},
+			},
+		},
+		{
+			service: "Session Cache", title: "Session Cache is experiencing issues", cause: "Connection refused", outage: 1,
+			severity: "major", started: 6*24*time.Hour + 3*time.Hour - 20*time.Second, duration: 5 * time.Minute, status: "resolved",
+			updates: []update{
+				{6*24*time.Hour + 3*time.Hour - 20*time.Second, "investigating", "Service Session Cache was detected as down. Investigating the issue."},
+				{6*24*time.Hour + 2*time.Hour + 55*time.Minute - 20*time.Second, "resolved", "Service Session Cache has recovered and is operational."},
 			},
 		},
 		{
@@ -448,12 +519,13 @@ func (d *demo) seedIncidents() error {
 		},
 	}
 
+	outages := map[int]uuid.UUID{}
 	for _, inc := range incidents {
 		serviceID := d.services[inc.service]
 		started := d.now.Add(-inc.started)
 		desc := inc.desc
 		if !inc.manual {
-			desc = services.AutoIncidentDescription(inc.service)
+			desc = services.AutoIncidentDescription(&models.Service{Name: inc.service})
 		}
 		row := models.Incident{
 			ID: uuid.New(), ServiceID: &serviceID, Title: inc.title, Description: desc,
@@ -464,15 +536,48 @@ func (d *demo) seedIncidents() error {
 			resolved := started.Add(inc.duration)
 			row.ResolvedAt = &resolved
 		}
+		if !inc.manual {
+			outage, ok := outages[inc.outage]
+			if !ok || inc.outage == 0 {
+				outage = uuid.New()
+				outages[inc.outage] = outage
+			}
+			// Nobody has to be told about these any more
+			row.OutageID, row.AlertedAt, row.RecoveryAlertedAt = &outage, &row.StartedAt, row.ResolvedAt
+		}
 		if err := d.db.Create(&row).Error; err != nil {
 			return fmt.Errorf("incident %q: %w", inc.title, err)
 		}
 		for _, u := range inc.updates {
 			upd := models.IncidentUpdate{ID: uuid.New(), IncidentID: row.ID, Status: u.status, Message: u.message,
-				CreatedAt: d.now.Add(-u.ago)}
+				CreatedAt: d.now.Add(-u.ago), MailedAt: &d.now}
 			if err := d.db.Create(&upd).Error; err != nil {
 				return fmt.Errorf("incident update: %w", err)
 			}
+		}
+	}
+	return nil
+}
+
+// seedChanges writes what happened to services before their incidents
+func (d *demo) seedChanges() error {
+	const day = 24 * time.Hour
+	for _, c := range []struct {
+		service, kind, summary string
+		times                  int
+		ago                    time.Duration
+	}{
+		{"Checkout API", services.ChangeVersion, "New version: demo-shop/checkout:2.7.4 → demo-shop/checkout:2.8.0", 1, 6*day + 3*time.Hour + 4*time.Minute},
+		{"Checkout API", services.ChangeVersion, "New version: demo-shop/checkout:2.8.0 → demo-shop/checkout:2.8.1", 1, 6*day + 2*time.Hour + 30*time.Minute},
+		{"Product Search", services.ChangeVersion, "New version: demo-shop/search:4.1.3 → demo-shop/search:4.2.0", 1, 23*day + 9*time.Hour + 6*time.Minute},
+		{"Product Search", services.ChangeRestart, "Restarted", 3, 23*day + 8*time.Hour + 20*time.Minute},
+		{"Product Search", services.ChangeRestart, "Started again with new settings", 1, 26 * time.Hour},
+		{"Public API", services.ChangeCertificate, "New TLS certificate, valid until " + d.now.AddDate(0, 0, 71).Format("Jan 2, 2006"), 1, 19 * day},
+	} {
+		at := d.now.Add(-c.ago)
+		change := models.Change{ID: uuid.New(), ServiceID: d.services[c.service], Kind: c.kind, Summary: c.summary, Times: c.times, HappenedAt: at, CreatedAt: at}
+		if err := d.db.Create(&change).Error; err != nil {
+			return fmt.Errorf("change of %s: %w", c.service, err)
 		}
 	}
 	return nil
@@ -488,6 +593,7 @@ func (d *demo) seedMaintenance() error {
 		ScheduledStart: start,
 		ScheduledEnd:   start.Add(time.Hour),
 		CreatedAt:      d.now.AddDate(0, 0, -2),
+		MailedAt:       &d.now,
 	}
 	return d.db.Create(&window).Error
 }
@@ -505,6 +611,43 @@ func (d *demo) seedChannels() error {
 	for i := range channels {
 		if err := d.db.Create(&channels[i]).Error; err != nil {
 			return fmt.Errorf("channel %s: %w", channels[i].Name, err)
+		}
+	}
+
+	// What went out last. The mail server had a bad moment.
+	for _, alert := range []struct {
+		ago            time.Duration
+		channel        int
+		title, problem string
+	}{
+		{47 * time.Minute, 0, "Product Search is slow", ""},
+		{47 * time.Minute, 1, "Product Search is slow", ""},
+		{26 * time.Hour, 0, "Both services are back", ""},
+		{26 * time.Hour, 1, "Both services are back", "dial tcp: connection refused"},
+		{27 * time.Hour, 0, "2 services are down", ""},
+	} {
+		row := models.AlertLog{
+			ID: uuid.New(), ChannelID: channels[alert.channel].ID, IncidentID: uuid.New(), Title: alert.title,
+			Status: "sent", Error: alert.problem, CreatedAt: d.now.Add(-alert.ago),
+		}
+		if alert.problem != "" {
+			row.Status = "failed"
+		}
+		if err := d.db.Create(&row).Error; err != nil {
+			return fmt.Errorf("alert %q: %w", alert.title, err)
+		}
+	}
+	return nil
+}
+
+// seedSubscribers adds visitors who get news by email. They have had all of it,
+// and example.com takes no mail anyway.
+func (d *demo) seedSubscribers() error {
+	for i, email := range []string{"dana@example.com", "it-desk@example.com", "robin@example.com"} {
+		at := d.now.AddDate(0, 0, -9*(i+1))
+		row := models.Subscriber{ID: uuid.New(), Email: email, Token: randomToken(), ConfirmedAt: &at, AskedAt: at, MailedAt: &d.now, CreatedAt: at}
+		if err := d.db.Create(&row).Error; err != nil {
+			return fmt.Errorf("subscriber %s: %w", email, err)
 		}
 	}
 	return nil
@@ -534,6 +677,14 @@ func runLive(ctx context.Context, db *gorm.DB) error {
 		var results []models.CheckResult
 		for _, svc := range svcs {
 			if svc.AgentID == nil || svc.Agent == nil || svc.Agent.Status != services.AgentStatusActive {
+				continue
+			}
+			if svc.Type == services.Heartbeat {
+				// The master judges it, by when it last reported
+				due := now.Add(-time.Duration(svc.JobEvery) * time.Second)
+				if err := db.Model(&models.Service{}).Where("id = ? AND last_ping_at < ?", svc.ID, due).UpdateColumn("last_ping_at", now).Error; err != nil {
+					log.Printf("⚠️  Reporting a job failed: %v", err)
+				}
 				continue
 			}
 			s, ok := byName[svc.Name]

@@ -15,7 +15,9 @@ on:
   pull_request:
     paths:
       - "frontend/src/**"
+      - "frontend/package-lock.json"
       - "master/cmd/demo/**"
+      - "master/internal/statuscopy/**"
       - "scripts/screenshots/**"
       - "deploy/helm/uptimehub/files/grafana-dashboard.json"
       - ".github/workflows/screenshots.yml"
@@ -46,6 +48,7 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U postgres"
           --health-interval 5s --health-timeout 5s --health-retries 10
+          --label uptimehub.enable=false
     env:
       APP_ENV: development
       DB_HOST: localhost
@@ -57,22 +60,23 @@ jobs:
       LOG_FORMAT: text
       PROMETHEUS_IMAGE: prom/prometheus:v3.17.0
       GRAFANA_IMAGE: grafana/grafana:13.4.0
+      MAIL_IMAGE: axllent/mailpit:v1.31.5
       # CORS_ORIGINS is left at its default (http://localhost:3000) on purpose:
       # signing in at http://127.0.0.1:8080 below shows that the portal works
       # at an address the master doesn't know
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           # The branch's own commit (not the merge commit), so images can be
           # committed on top of it
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: master/go.sum
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: |
             frontend/package-lock.json
@@ -82,8 +86,30 @@ jobs:
         working-directory: master
         run: go run ./cmd/demo
 
-      - name: Start master with the web pages
+      - name: Start containers that nobody is watching
         run: |
+          docker pull -q nginx:alpine
+          sample() { # Compose project, service, image
+            docker tag nginx:alpine "$3"
+            docker run -d --name "$1-$2-1" --label "com.docker.compose.project=$1" --label "com.docker.compose.service=$2" "$3" > /dev/null
+          }
+          sample photos web example/photos:2.8
+          sample photos database example/database:17
+          sample wiki app example/wiki:1.4
+
+      - name: Start master with the web pages
+        env:
+          DOCKER_HOST: unix:///var/run/docker.sock
+          STATUS_COPY_TO: /tmp/status-copy
+          STATUS_COPY_URL: http://127.0.0.1:8090/
+          PUBLIC_URL: http://127.0.0.1:8080
+          SMTP_HOST: 127.0.0.1
+          SMTP_PORT: "1025"
+          SMTP_FROM: status@example.com
+        run: |
+          docker run -d --name mailpit --label uptimehub.enable=false -p 1025:1025 -p 8025:8025 "$MAIL_IMAGE" > /dev/null
+          mkdir /tmp/status-copy
+          nohup python3 -m http.server 8090 --bind 127.0.0.1 --directory /tmp/status-copy > /dev/null 2>&1 &
           make web
           cd master
           go build -o /tmp/uptimehub-master ./cmd/server
@@ -104,10 +130,10 @@ jobs:
             tsdb create-blocks-from openmetrics /work/history.om /work/data > /dev/null
           chmod -R a+rwX /tmp/prom/data 2> /dev/null || sudo chmod -R a+rwX /tmp/prom/data
           echo 'global: {}' > /tmp/prom/empty.yml
-          docker run -d --name prometheus --network host -v /tmp/prom/data:/prometheus \
+          docker run -d --name prometheus --label uptimehub.enable=false --network host -v /tmp/prom/data:/prometheus \
             -v /tmp/prom/empty.yml:/etc/prometheus/prometheus.yml:ro "$PROMETHEUS_IMAGE"
           sed 's#http://prometheus:9090#http://localhost:9090#' deploy/monitoring/grafana/datasource.yaml > /tmp/prom/datasource.yaml
-          docker run -d --name grafana --network host \
+          docker run -d --name grafana --label uptimehub.enable=false --network host \
             -e GF_SERVER_HTTP_PORT=3001 -e GF_AUTH_ANONYMOUS_ENABLED=true -e GF_ANALYTICS_REPORTING_ENABLED=false \
             -v /tmp/prom/datasource.yaml:/etc/grafana/provisioning/datasources/uptimehub.yaml:ro \
             -v "$PWD/deploy/monitoring/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/uptimehub.yaml:ro" \
@@ -119,11 +145,18 @@ jobs:
           done
           docker logs grafana | tail -50; echo "Grafana did not become ready"; exit 1
 
+      - name: Install the fonts that the pages prefer
+        run: |
+          sudo apt-get update > /dev/null
+          sudo apt-get install -y --no-install-recommends fonts-inter fonts-jetbrains-mono > /dev/null
+
       - name: Capture
         working-directory: scripts/screenshots
         env:
           BASE_URL: http://127.0.0.1:8080
           GRAFANA_URL: http://localhost:3001
+          COPY_URL: http://127.0.0.1:8090/
+          MAIL_URL: http://127.0.0.1:8025
         run: |
           npm ci
           npx playwright install --with-deps chromium
@@ -135,12 +168,12 @@ jobs:
           pngquant --force --ext .png --skip-if-larger --quality 80-95 docs/images/*.png || true
           ls -la docs/images
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: docs/images/*.png
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: screenshot-debug

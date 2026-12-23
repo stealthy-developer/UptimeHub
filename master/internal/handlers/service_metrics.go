@@ -5,8 +5,10 @@ import (
 	"log"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/stealthy-developer/UptimeHub/master/internal/database/dialect"
 	"github.com/stealthy-developer/UptimeHub/master/internal/metrics"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
@@ -21,28 +23,23 @@ var serviceStatuses = []string{"up", "degraded", "down", "unknown"}
 var serviceLabels = []string{"service_id", "service_name", "service_group", "agent", "agent_group"}
 
 const serviceMetricsSQL = `
-SELECT s.id::text AS id, s.name, s.group_name AS "group", s.status, COALESCE(a.name, '') AS agent, COALESCE(g.name, '') AS agent_group,
-       c.checked_at, c.response_time,
+SELECT CAST(s.id AS text) AS id, s.name, s.group_name AS "group", s.status, s.cert_expires_at, COALESCE(a.name, '') AS agent, COALESCE(g.name, '') AS agent_group,
+       (SELECT checked_at FROM check_results WHERE service_id = s.id ORDER BY checked_at DESC LIMIT 1) AS checked_at,
+       (SELECT response_time FROM check_results WHERE service_id = s.id ORDER BY checked_at DESC LIMIT 1) AS response_time,
        EXISTS (
            SELECT 1 FROM maintenance_windows m
-           WHERE m.scheduled_start <= now() AND m.scheduled_end > now()
-             AND (m.service_ids IS NULL OR cardinality(m.service_ids) = 0 OR s.id = ANY(m.service_ids))
+           WHERE m.scheduled_start <= @now AND m.scheduled_end > @now AND COVERS(m.service_ids, s.id)
        ) AS in_maintenance,
        u.week, u.month, u.quarter
 FROM services s
 LEFT JOIN agents a ON a.id = s.agent_id AND a.deleted_at IS NULL
 LEFT JOIN agent_groups g ON g.id = a.agent_group_id AND g.deleted_at IS NULL
-LEFT JOIN LATERAL (
-    SELECT checked_at, response_time FROM check_results
-    WHERE service_id = s.id ORDER BY checked_at DESC LIMIT 1
-) c ON true
-LEFT JOIN LATERAL (
-    SELECT (AVG(uptime_pct) FILTER (WHERE period_start > now() - interval '7 days'))::float8 AS week,
-           (AVG(uptime_pct) FILTER (WHERE period_start > now() - interval '30 days'))::float8 AS month,
-           AVG(uptime_pct)::float8 AS quarter
+LEFT JOIN (
+    SELECT service_id, ` + averageUptimeSQL + `
     FROM uptime_aggregations
-    WHERE service_id = s.id AND period_type = 'daily' AND period_start > now() - interval '90 days'
-) u ON true
+    WHERE period_type = 'daily' AND period_start > @quarter
+    GROUP BY service_id
+) u ON u.service_id = s.id
 WHERE s.deleted_at IS NULL`
 
 const agentMetricsSQL = `
@@ -54,6 +51,7 @@ type serviceMetricsRow struct {
 	ID, Name, Group, Status string
 	Agent, AgentGroup       string
 	CheckedAt               *time.Time
+	CertExpiresAt           *time.Time
 	ResponseTime            *int
 	InMaintenance           bool
 	Week, Month, Quarter    *float64
@@ -73,7 +71,7 @@ func RegisterServiceMetrics(reg *metrics.Registry, db *gorm.DB) {
 		defer cancel()
 
 		var svcs []serviceMetricsRow
-		if err := db.WithContext(ctx).Raw(serviceMetricsSQL).Scan(&svcs).Error; err != nil {
+		if err := db.WithContext(ctx).Raw(dialect.SQL(db, serviceMetricsSQL), uptimeWindows(time.Now().UTC(), uuid.Nil)).Scan(&svcs).Error; err != nil {
 			log.Printf("⚠️  Reading service metrics failed: %v", err)
 			return nil
 		}
@@ -97,6 +95,8 @@ func serviceGauges(rows []serviceMetricsRow) []metrics.Gauge {
 		Help: "When the service was last checked (Unix time)."}
 	maintenance := metrics.Gauge{Name: "uptimehub_service_in_maintenance", Labels: serviceLabels,
 		Help: "1 while the service is in a maintenance window."}
+	certificate := metrics.Gauge{Name: "uptimehub_service_certificate_expiry_timestamp_seconds", Labels: serviceLabels,
+		Help: "When the service's TLS certificate runs out (Unix time). Only for https addresses."}
 	uptime := metrics.Gauge{Name: "uptimehub_service_uptime_ratio", Labels: with(serviceLabels, "window"),
 		Help: "Average daily uptime from 0 to 1, as on the status page. Updated every hour."}
 
@@ -109,6 +109,9 @@ func serviceGauges(rows []serviceMetricsRow) []metrics.Gauge {
 
 		if r.CheckedAt != nil {
 			checked.Samples = append(checked.Samples, metrics.Sample{LabelValues: labels, Value: unixSeconds(*r.CheckedAt)})
+		}
+		if r.CertExpiresAt != nil {
+			certificate.Samples = append(certificate.Samples, metrics.Sample{LabelValues: labels, Value: unixSeconds(*r.CertExpiresAt)})
 		}
 		// An old answer says nothing about a service nobody checks now
 		if r.Status != "unknown" {
@@ -127,7 +130,7 @@ func serviceGauges(rows []serviceMetricsRow) []metrics.Gauge {
 			}
 		}
 	}
-	return []metrics.Gauge{up, status, response, checked, maintenance, uptime}
+	return []metrics.Gauge{up, status, response, checked, certificate, maintenance, uptime}
 }
 
 func agentGauges(rows []agentMetricsRow) []metrics.Gauge {

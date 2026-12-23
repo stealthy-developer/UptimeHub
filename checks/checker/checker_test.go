@@ -221,3 +221,47 @@ func TestCheckRetriesFastFailures(t *testing.T) {
 		t.Errorf("attempts = %d, want 3", got)
 	}
 }
+
+func TestCheckHTTPReportsCertificate(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+
+	c := NewChecker(5 * time.Second)
+	if result := c.check(context.Background(), Target{Type: "http", URL: srv.URL}); result.IsUp || result.CertExpiresAt != nil {
+		t.Fatalf("an unknown certificate was accepted: %+v", result)
+	}
+
+	c.client = srv.Client() // trusts the test server
+	result := c.check(context.Background(), Target{Type: "http", URL: srv.URL})
+	if !result.IsUp || result.CertExpiresAt == nil || !result.CertExpiresAt.Equal(srv.Certificate().NotAfter) {
+		t.Fatalf("got %+v, want the certificate's end %v", result, srv.Certificate().NotAfter)
+	}
+}
+
+// A certificate is only seen when a connection begins, so connections must
+// not be kept forever
+func TestCheckerReconnects(t *testing.T) {
+	var connections atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			connections.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	c := NewChecker(5 * time.Second)
+	target := Target{Type: "http", URL: srv.URL}
+	for range 3 {
+		c.check(context.Background(), target)
+	}
+	if n := connections.Load(); n != 1 {
+		t.Fatalf("3 checks in a row used %d connections, want 1", n)
+	}
+	c.reconnect = time.Now().Add(-time.Second)
+	c.check(context.Background(), target)
+	if n := connections.Load(); n != 2 {
+		t.Fatalf("%d connections after the pause, want a new one", n)
+	}
+}

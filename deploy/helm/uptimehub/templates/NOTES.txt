@@ -36,7 +36,7 @@ For other clusters, install the uptimehub-agent chart there.
 {{- end }}
 {{- if .Release.IsUpgrade }}
 
-New in 0.3: the master serves the web pages itself, so the separate frontend
+Since 0.3 the master serves the web pages itself, so the separate frontend
 pods are gone. Check results older than {{ .Values.master.rawCheckDays | default 7 }} days are now summed up in steps of
 15 minutes, which saves most of the storage. Uptime and incidents stay as
 they were. To keep every single result, set master.rawCheckDays to

@@ -1,0 +1,69 @@
+# UptimeHub on one server, watching the containers that run there. Its data is
+# in one file, so there is no database server to look after.
+#
+#   docker compose -f compose.containers.yaml up -d
+#   docker compose -f compose.containers.yaml logs uptimehub | grep -i "admin password"
+#
+# Then open http://localhost:8080. The admin pages list running containers that
+# nobody is watching. To have one watched from the start, give it a label:
+#
+#   labels:
+#     uptimehub.enable: "true"
+#     uptimehub.port: "8080"      # optional: check a page instead of the container
+#     uptimehub.path: /health
+#
+# For other people, put a proxy with HTTPS in front of port 8080 (Caddy,
+# Traefik, nginx) and set PUBLIC_URL in .env.
+services:
+  uptimehub:
+    # "latest" follows the newest code. Put UPTIMEHUB_VERSION=X.Y.Z in .env to
+    # stay on one release.
+    image: ghcr.io/stealthy-developer/uptimehub-master:${UPTIMEHUB_VERSION:-latest}
+    restart: unless-stopped
+    ports:
+      - "${UPTIMEHUB_PORT:-8080}:8080"
+    environment:
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@uptimehub.local}
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      DOCKER_HOST: tcp://docker-reader:2375
+      # A copy of the status page for when this server is down, see
+      # docs/status-page-copy.md. Off while STATUS_COPY_TO is empty.
+      STATUS_COPY_TO: ${STATUS_COPY_TO:-}
+      STATUS_COPY_ENDPOINT: ${STATUS_COPY_ENDPOINT:-}
+      STATUS_COPY_REGION: ${STATUS_COPY_REGION:-}
+      STATUS_COPY_ACCESS_KEY_ID: ${STATUS_COPY_ACCESS_KEY_ID:-}
+      STATUS_COPY_SECRET_ACCESS_KEY: ${STATUS_COPY_SECRET_ACCESS_KEY:-}
+      STATUS_COPY_URL: ${STATUS_COPY_URL:-}
+      # News by email for visitors of the status page, see
+      # docs/visitor-emails.md. Off while SMTP_HOST is empty; needs PUBLIC_URL.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+    volumes:
+      # `docker compose down` keeps the data, `down -v` deletes it
+      - data:/data
+    networks: [default, docker]
+    depends_on: [docker-reader]
+
+  # Whoever can use Docker's socket controls the whole server. So UptimeHub
+  # doesn't get it: this small proxy only passes on questions about
+  # containers, and only to UptimeHub.
+  docker-reader:
+    image: tecnativa/docker-socket-proxy:${SOCKET_PROXY_VERSION:-v0.5.0}
+    restart: unless-stopped
+    environment:
+      CONTAINERS: 1 # list and inspect; anything that changes something needs POST
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker]
+    labels:
+      uptimehub.enable: "false" # don't list it as unwatched
+
+networks:
+  docker:
+    internal: true
+
+volumes:
+  data:

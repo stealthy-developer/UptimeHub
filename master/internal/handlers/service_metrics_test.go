@@ -14,7 +14,7 @@ func TestServiceGauges(t *testing.T) {
 	reg := metrics.NewRegistry()
 	reg.NewCollector(func() []metrics.Gauge {
 		return append(serviceGauges([]serviceMetricsRow{
-			{ID: "1", Name: "Checkout", Group: "Shop", Status: "degraded", Agent: "eu", AgentGroup: "production", CheckedAt: &at, ResponseTime: &ms, Month: &pct},
+			{ID: "1", Name: "Checkout", Group: "Shop", Status: "degraded", Agent: "eu", AgentGroup: "production", CheckedAt: &at, CertExpiresAt: &at, ResponseTime: &ms, Month: &pct},
 			{ID: "2", Name: "Search", Status: "down", Agent: "eu", CheckedAt: &at, ResponseTime: &ms, InMaintenance: true},
 			{ID: "3", Name: "Staging", Status: "unknown", Agent: "old", CheckedAt: &at, ResponseTime: &ms},
 			{ID: "4", Name: "New", Status: "unknown"},
@@ -38,6 +38,7 @@ func TestServiceGauges(t *testing.T) {
 		"uptimehub_service_response_time_seconds{" + checkout + "} 0.12\n",
 		// Timestamps keep every digit
 		"uptimehub_service_last_check_timestamp_seconds{" + checkout + "} 1.7979000005e+09\n",
+		"uptimehub_service_certificate_expiry_timestamp_seconds{" + checkout + "} 1.7979000005e+09\n",
 		"uptimehub_service_in_maintenance{" + search + "} 1\n",
 		"uptimehub_service_uptime_ratio{" + checkout + `,window="30d"} 0.995` + "\n",
 		`uptimehub_agent_up{agent="eu",agent_group="production"} 1` + "\n",
@@ -51,6 +52,7 @@ func TestServiceGauges(t *testing.T) {
 		`uptimehub_service_up{service_id="3"`,                    // unknown is neither up nor down
 		`uptimehub_service_response_time_seconds{service_id="3"`, // and its last answer is old
 		`uptimehub_service_last_check_timestamp_seconds{service_id="4"`,
+		`uptimehub_service_certificate_expiry_timestamp_seconds{service_id="2"`,
 		`window="7d"`,
 	} {
 		if strings.Contains(got, line) {

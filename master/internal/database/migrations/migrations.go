@@ -3,7 +3,8 @@
 // Each file is named NNNN_description.sql and runs once, in order, inside a
 // transaction. Applied versions are recorded in the schema_migrations table.
 // To change the schema, add a new file with the next number; never edit a
-// file that has been released.
+// file that has been released. PostgreSQL's files are in this folder and
+// SQLite's in sqlite/: a change needs one in each, with the same number.
 package migrations
 
 import (
@@ -16,7 +17,7 @@ import (
 	"strings"
 )
 
-//go:embed *.sql
+//go:embed *.sql sqlite/*.sql
 var files embed.FS
 
 // Migration is one versioned SQL file.
@@ -28,9 +29,18 @@ type Migration struct {
 
 var fileName = regexp.MustCompile(`^(\d{4})_([a-z0-9_]+)\.sql$`)
 
-// All returns every migration, ordered by version.
-func All() ([]Migration, error) {
+// Postgres returns every migration for PostgreSQL, ordered by version.
+func Postgres() ([]Migration, error) {
 	return load(files)
+}
+
+// SQLite returns every migration for SQLite, ordered by version.
+func SQLite() ([]Migration, error) {
+	sub, err := fs.Sub(files, "sqlite")
+	if err != nil {
+		return nil, err
+	}
+	return load(sub)
 }
 
 func load(fsys fs.FS) ([]Migration, error) {

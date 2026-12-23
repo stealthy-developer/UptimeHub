@@ -3,15 +3,31 @@ package config
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/stealthy-developer/UptimeHub/master/internal/mail"
+	"github.com/stealthy-developer/UptimeHub/master/internal/statuscopy"
+)
+
+// The databases UptimeHub can keep its data in
+const (
+	Postgres = "postgres"
+	SQLite   = "sqlite"
 )
 
 // Config holds all application configuration
 type Config struct {
-	AppEnv        string
-	AppPort       string
+	AppEnv  string
+	AppPort string
+
+	// DBDriver is Postgres or SQLite
+	DBDriver string
+	// SQLitePath is the database file for SQLite
+	SQLitePath string
+
 	DBHost        string
 	DBPort        string
 	DBUser        string
@@ -30,6 +46,10 @@ type Config struct {
 	// before it is summed up. CheckRetentionDays or more never sums up.
 	RawCheckDays int
 
+	// DockerHost is the Docker server whose containers are watched, such as
+	// unix:///var/run/docker.sock. Empty leaves Docker alone.
+	DockerHost string
+
 	// BuiltinChecks lets the master check services itself, for the ones
 	// assigned to the "Built-in" agent
 	BuiltinChecks bool
@@ -38,8 +58,16 @@ type Config struct {
 	// before it is marked offline and its services are set to "unknown"
 	AgentOfflineAfter time.Duration
 
-	// TrustedProxies are the proxy addresses/CIDRs allowed to set
-	// X-Forwarded-For. Empty keeps Gin's default.
+	// AlertGrouping sends one alert when several services of an agent fail
+	// together, instead of one for each
+	AlertGrouping bool
+
+	// CertWarnDays is how many days before a TLS certificate runs out the
+	// first warning goes out; 0 sends none
+	CertWarnDays int
+
+	// TrustedProxies are the addresses/CIDRs of proxies whose
+	// X-Forwarded-For is believed. Empty believes nobody.
 	TrustedProxies []string
 
 	// LogFormat is "json" (default outside development) or "text"
@@ -56,12 +84,56 @@ type Config struct {
 	// PublicURL is where people open UptimeHub, such as
 	// https://status.example.com. Alerts link to it; empty sends no links.
 	PublicURL string
+
+	// StatusCopy is where a copy of the status page is kept, for when this
+	// server is down; off without a place
+	StatusCopy statuscopy.Config
+
+	// Mail is for news to people who sign up for it on the status page; off
+	// without a server
+	Mail mail.Account
+
+	// File is a YAML file with services, alert channels and the look of the
+	// status page, see package setup; empty when all of that is in the admin
+	File string
+
+	// OIDC is single sign-on with a company login; off without an issuer
+	OIDC OIDC
+	// NoPasswords leaves single sign-on as the only way to sign in
+	NoPasswords bool
+}
+
+// OIDC is how to reach an OpenID Connect provider, and who may come in
+type OIDC struct {
+	Issuer       string
+	ClientID     string
+	ClientSecret string
+	Name         string // on the sign-in button
+	Scopes       []string
+	GroupsClaim  string
+	AdminGroups  []string
+	ViewerGroups []string
+	// DefaultRole is admin or viewer for people in none of the groups; empty
+	// lets only those in who already have an account
+	DefaultRole string
+	// TrustEmail believes addresses the provider doesn't call verified
+	TrustEmail bool
 }
 
 // Load reads configuration from environment variables
 func Load() *Config {
+	driver := databaseDriver()
+	// With a database file nothing has to be set up, so nobody would think
+	// of these two: safe settings, and a secret that is made and kept in the
+	// file (see database.StoredSecret)
+	defaultEnv, defaultSecret := "development", "change-me-in-production"
+	if driver == SQLite {
+		defaultEnv, defaultSecret = "production", ""
+	}
 	cfg := &Config{
-		AppEnv:        getEnv("APP_ENV", "development"),
+		AppEnv:        getEnv("APP_ENV", defaultEnv),
+		DBDriver:      driver,
+		SQLitePath:    getEnv("SQLITE_PATH", "uptimehub.db"),
 		AppPort:       getEnv("APP_PORT", "8080"),
 		DBHost:        getEnv("DB_HOST", "localhost"),
 		DBPort:        getEnv("DB_PORT", "5432"),
@@ -69,20 +141,60 @@ func Load() *Config {
 		DBPassword:    getEnv("DB_PASSWORD", "uptimehub_secret"),
 		DBName:        getEnv("DB_NAME", "uptimehub"),
 		DBSSLMode:     getEnv("DB_SSLMODE", "disable"),
-		JWTSecret:     getEnv("JWT_SECRET", "change-me-in-production"),
-		CORSOrigins:   getEnv("CORS_ORIGINS", "http://localhost:3000"),
+		JWTSecret:     getEnv("JWT_SECRET", defaultSecret),
 		AdminEmail:    getEnv("ADMIN_EMAIL", "admin@uptimehub.local"),
 		AdminPassword: getEnv("ADMIN_PASSWORD", ""),
 
 		CheckRetentionDays: getEnvInt("CHECK_RETENTION_DAYS", 90),
 		RawCheckDays:       getEnvInt("RAW_CHECK_DAYS", 7),
 		BuiltinChecks:      getEnvBool("BUILTIN_CHECKS", true),
+		DockerHost:         strings.TrimSpace(getEnv("DOCKER_HOST", "")),
 		AgentOfflineAfter:  time.Duration(getEnvInt("AGENT_OFFLINE_AFTER", 180)) * time.Second,
-		TrustedProxies:     splitList(getEnv("TRUSTED_PROXIES", "")),
+		AlertGrouping:      getEnvBool("ALERT_GROUPING", true),
+		CertWarnDays:       getEnvInt("CERT_WARN_DAYS", 14),
+		TrustedProxies:     trustedProxies(getEnv("TRUSTED_PROXIES", "")),
 		LogLevel:           getEnv("LOG_LEVEL", "info"),
 		MetricsToken:       getEnv("METRICS_TOKEN", ""),
 		PublicURL:          strings.TrimRight(strings.TrimSpace(getEnv("PUBLIC_URL", "")), "/"),
 	}
+	// The pages come from the master itself. Only `npm run dev` has them elsewhere.
+	defaultOrigins := ""
+	if cfg.IsDevelopment() {
+		defaultOrigins = "http://localhost:3000"
+	}
+	cfg.CORSOrigins = getEnv("CORS_ORIGINS", defaultOrigins)
+	cfg.NoPasswords = !getEnvBool("PASSWORD_LOGIN", true)
+	cfg.OIDC = OIDC{
+		Issuer:       strings.TrimSpace(getEnv("OIDC_ISSUER", "")),
+		ClientID:     strings.TrimSpace(getEnv("OIDC_CLIENT_ID", "")),
+		ClientSecret: strings.TrimSpace(getEnv("OIDC_CLIENT_SECRET", "")),
+		Name:         getEnv("OIDC_NAME", "single sign-on"),
+		Scopes:       strings.Fields(getEnv("OIDC_SCOPES", "openid email profile")),
+		GroupsClaim:  getEnv("OIDC_GROUPS_CLAIM", "groups"),
+		AdminGroups:  splitList(getEnv("OIDC_ADMIN_GROUPS", "")),
+		ViewerGroups: splitList(getEnv("OIDC_VIEWER_GROUPS", "")),
+		DefaultRole:  strings.ToLower(strings.TrimSpace(getEnv("OIDC_DEFAULT_ROLE", ""))),
+		TrustEmail:   getEnvBool("OIDC_TRUST_EMAIL", false),
+	}
+	cfg.StatusCopy = statuscopy.Config{
+		To:        strings.TrimSpace(getEnv("STATUS_COPY_TO", "")),
+		Endpoint:  strings.TrimSpace(getEnv("STATUS_COPY_ENDPOINT", "")),
+		Region:    strings.TrimSpace(getEnv("STATUS_COPY_REGION", "")),
+		KeyID:     strings.TrimSpace(getEnv("STATUS_COPY_ACCESS_KEY_ID", "")),
+		SecretKey: strings.TrimSpace(getEnv("STATUS_COPY_SECRET_ACCESS_KEY", "")),
+		URL:       strings.TrimSpace(getEnv("STATUS_COPY_URL", "")),
+		Interval:  time.Duration(getEnvInt("STATUS_COPY_INTERVAL", 60)) * time.Second,
+	}
+	cfg.Mail = mail.Account{
+		Server: mail.Server{
+			Host:     strings.TrimSpace(getEnv("SMTP_HOST", "")),
+			Port:     getEnvInt("SMTP_PORT", 587),
+			User:     strings.TrimSpace(getEnv("SMTP_USER", "")),
+			Password: getEnv("SMTP_PASSWORD", ""),
+		},
+		From: strings.TrimSpace(getEnv("SMTP_FROM", "")),
+	}
+	cfg.File = strings.TrimSpace(getEnv("CONFIG_FILE", ""))
 	cfg.MetricsServices = getEnvBool("METRICS_SERVICES", cfg.MetricsToken != "")
 	defaultFormat := "json"
 	if cfg.IsDevelopment() {
@@ -94,6 +206,47 @@ func Load() *Config {
 	return cfg
 }
 
+// privateNetworks are where a proxy in front of UptimeHub usually is: on the
+// same server, in the same cluster or in the same private network
+var privateNetworks = []string{
+	"127.0.0.0/8", "::1/128", // this machine
+	"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", // private
+	"100.64.0.0/10",               // carrier-grade NAT, which some clusters use
+	"169.254.0.0/16", "fe80::/10", // link-local
+}
+
+// trustedProxies reads TRUSTED_PROXIES. Empty trusts proxies in private
+// networks, "none" trusts nobody.
+func trustedProxies(value string) []string {
+	switch list := splitList(value); {
+	case len(list) == 0:
+		return privateNetworks
+	case len(list) == 1 && strings.EqualFold(list[0], "none"):
+		return nil
+	default:
+		return list
+	}
+}
+
+// databaseDriver works out which database to use from DB_DRIVER. Without it,
+// that is PostgreSQL. The container image sets "auto": PostgreSQL when any of
+// its settings is there, and otherwise a file.
+func databaseDriver() string {
+	switch driver := strings.ToLower(strings.TrimSpace(os.Getenv("DB_DRIVER"))); driver {
+	case "":
+		return Postgres
+	case "auto":
+		for _, key := range []string{"DB_HOST", "DB_PORT", "DB_USER", "DB_PASSWORD", "DB_NAME", "DB_SSLMODE"} {
+			if os.Getenv(key) != "" {
+				return Postgres
+			}
+		}
+		return SQLite
+	default:
+		return driver
+	}
+}
+
 // insecureJWTSecrets are placeholder values that must never reach production
 var insecureJWTSecrets = map[string]bool{
 	"":                                    true,
@@ -103,6 +256,21 @@ var insecureJWTSecrets = map[string]bool{
 
 // Validate rejects insecure settings when not running in development
 func (c *Config) Validate() error {
+	if c.DBDriver != Postgres && c.DBDriver != SQLite {
+		return fmt.Errorf("DB_DRIVER must be postgres, sqlite or auto, not %q", c.DBDriver)
+	}
+	if err := c.validateSSO(); err != nil {
+		return err
+	}
+	if err := c.StatusCopy.Validate(); err != nil {
+		return err
+	}
+	if err := c.validateMail(); err != nil {
+		return err
+	}
+	if c.DBDriver == SQLite && c.JWTSecret == "" {
+		return nil // one is made and kept in the database file
+	}
 	if c.IsDevelopment() {
 		return nil
 	}
@@ -111,6 +279,40 @@ func (c *Config) Validate() error {
 	}
 	if len(c.JWTSecret) < 32 {
 		return fmt.Errorf("JWT_SECRET must be at least 32 characters when APP_ENV is not development")
+	}
+	return nil
+}
+
+// validateMail finds settings that would only fail with the first visitor
+func (c *Config) validateMail() error {
+	if c.Mail.Server.Host == "" {
+		return nil
+	}
+	if c.PublicURL == "" {
+		return fmt.Errorf("SMTP_HOST needs PUBLIC_URL, because emails to visitors link to the status page")
+	}
+	if err := c.Mail.Validate(); err != nil {
+		return fmt.Errorf("SMTP_HOST needs SMTP_FROM, SMTP_PORT and, for a server with a login, SMTP_USER and SMTP_PASSWORD: %w", err)
+	}
+	return nil
+}
+
+// validateSSO finds settings that would only fail at the first sign-in
+func (c *Config) validateSSO() error {
+	if c.OIDC.Issuer == "" {
+		if c.NoPasswords {
+			return fmt.Errorf("PASSWORD_LOGIN=false needs single sign-on (OIDC_ISSUER), or nobody could sign in")
+		}
+		return nil
+	}
+	if c.OIDC.ClientID == "" {
+		return fmt.Errorf("OIDC_ISSUER needs OIDC_CLIENT_ID")
+	}
+	if c.PublicURL == "" {
+		return fmt.Errorf("OIDC_ISSUER needs PUBLIC_URL, the address that people open UptimeHub at")
+	}
+	if !slices.Contains([]string{"", "admin", "viewer"}, c.OIDC.DefaultRole) {
+		return fmt.Errorf("OIDC_DEFAULT_ROLE must be admin, viewer or empty, not %q", c.OIDC.DefaultRole)
 	}
 	return nil
 }

@@ -26,6 +26,13 @@ agent:
   name: ""
   # Namespace to discover services in; empty = all namespaces
   watchNamespace: ""
+  # Lets alerts name a new version, new settings or a restart just before an
+  # outage. The agent's role may then also list Deployments, StatefulSets and
+  # DaemonSets. Only their images and a hash of the rest reach the master.
+  watchChanges: false
+  # Lets the annotation monitoring.public put a service on the status page.
+  # Everyone who may annotate a Service in this cluster can then do that.
+  allowPublic: false
   # Check / sync tuning (seconds)
   defaultInterval: 30
   defaultTimeout: 10
@@ -60,7 +67,8 @@ serviceAccount:
   annotations: {}
 
 rbac:
-  # Creates a ClusterRole allowing the agent to list Services and Ingresses.
+  # Creates a ClusterRole allowing the agent to list Services, Ingresses
+  # and HTTPRoutes, and workloads with agent.watchChanges.
   # Set to false if you manage RBAC yourself.
   create: true
 

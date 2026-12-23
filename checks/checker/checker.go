@@ -22,6 +22,9 @@ type CheckResult struct {
 	ErrorMessage string
 	CheckedAt    time.Time
 
+	// CertExpiresAt is when the TLS certificate of an https address runs out
+	CertExpiresAt *time.Time
+
 	// timedOut is set when the attempt failed because the timeout ran out
 	timedOut bool
 }
@@ -42,9 +45,17 @@ type Target struct {
 // threshold decides when a service is down.
 var retryPause = time.Second
 
+// reconnectAfter is how often kept connections are closed. A server shows its
+// certificate only when a connection begins, so a new one, or one that ran
+// out, would never be noticed on a connection that stays open.
+const reconnectAfter = 10 * time.Minute
+
 // Checker performs HTTP health checks
 type Checker struct {
 	client *http.Client
+
+	mu        sync.Mutex
+	reconnect time.Time // when kept connections are closed next
 }
 
 // NewChecker creates a new Checker
@@ -59,6 +70,7 @@ func NewChecker(defaultTimeout time.Duration) *Checker {
 	}
 
 	return &Checker{
+		reconnect: time.Now().Add(reconnectAfter),
 		client: &http.Client{
 			Timeout:   defaultTimeout,
 			Transport: transport,
@@ -175,6 +187,19 @@ func (c *Checker) checkTCP(ctx context.Context, target Target) CheckResult {
 	return result
 }
 
+// closeOldConnections closes kept connections every reconnectAfter
+func (c *Checker) closeOldConnections(now time.Time) {
+	c.mu.Lock()
+	due := now.After(c.reconnect)
+	if due {
+		c.reconnect = now.Add(reconnectAfter)
+	}
+	c.mu.Unlock()
+	if due {
+		c.client.CloseIdleConnections()
+	}
+}
+
 // checkHTTP performs a single HTTP health check
 func (c *Checker) checkHTTP(ctx context.Context, target Target) CheckResult {
 	result := CheckResult{
@@ -182,6 +207,8 @@ func (c *Checker) checkHTTP(ctx context.Context, target Target) CheckResult {
 		URL:       target.URL,
 		CheckedAt: time.Now().UTC(),
 	}
+
+	c.closeOldConnections(result.CheckedAt)
 
 	// Create request with timeout
 	client := c.client
@@ -218,6 +245,10 @@ func (c *Checker) checkHTTP(ctx context.Context, target Target) CheckResult {
 
 	result.StatusCode = resp.StatusCode
 	result.IsUp = resp.StatusCode >= 200 && resp.StatusCode < 400
+	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
+		expires := resp.TLS.PeerCertificates[0].NotAfter.UTC()
+		result.CertExpiresAt = &expires
+	}
 
 	if !result.IsUp {
 		result.ErrorMessage = fmt.Sprintf("unhealthy status code: %d", resp.StatusCode)

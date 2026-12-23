@@ -11,6 +11,7 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
+	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
 type AlertHandler struct {
@@ -21,6 +22,8 @@ type AlertHandler struct {
 func NewAlertHandler(db *gorm.DB, notifier *notifier.Service) *AlertHandler {
 	return &AlertHandler{db: db, notifier: notifier}
 }
+
+var errChannelType = dto.ErrorResponse{Error: "Unknown type of channel", Message: "Use email, slack, discord, telegram, teams, ntfy or webhook."}
 
 // ListChannels returns all notification channels
 func (h *AlertHandler) ListChannels(c *gin.Context) {
@@ -40,6 +43,11 @@ func (h *AlertHandler) CreateChannel(c *gin.Context) {
 	var req dto.CreateChannelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
+		return
+	}
+
+	if !notifier.KnownType(req.Type) {
+		c.JSON(http.StatusBadRequest, errChannelType)
 		return
 	}
 
@@ -68,9 +76,19 @@ func (h *AlertHandler) UpdateChannel(c *gin.Context) {
 		return
 	}
 
+	if channel.Source == models.SourceFile {
+		c.JSON(http.StatusConflict, errInFile)
+		return
+	}
+
 	var req models.NotificationChannel
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request"})
+		return
+	}
+
+	if !notifier.KnownType(req.Type) {
+		c.JSON(http.StatusBadRequest, errChannelType)
 		return
 	}
 
@@ -93,6 +111,15 @@ func (h *AlertHandler) UpdateChannel(c *gin.Context) {
 // DeleteChannel deletes a channel
 func (h *AlertHandler) DeleteChannel(c *gin.Context) {
 	id := c.Param("id")
+	var channel models.NotificationChannel
+	if err := h.db.Limit(1).Find(&channel, "id = ?", id).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to delete channel"})
+		return
+	}
+	if channel.Source == models.SourceFile {
+		c.JSON(http.StatusConflict, errInFile)
+		return
+	}
 	if err := h.db.Delete(&models.NotificationChannel{}, "id = ?", id).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to delete channel"})
 		return
@@ -126,4 +153,49 @@ func (h *AlertHandler) TestChannel(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "Test alert sent successfully"})
+}
+
+// Drill handles POST /api/admin/alerts/drill: it plays an outage of a service
+// and returns which channels took the alert, and how fast
+func (h *AlertHandler) Drill(c *gin.Context) {
+	var req dto.DrillRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Pick a service for the fire drill"})
+		return
+	}
+	var service models.Service
+	if err := h.db.First(&service, "id = ?", req.ServiceID).Error; err != nil {
+		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Service not found"})
+		return
+	}
+	from, to := services.NoticedAfter(service)
+	c.JSON(http.StatusOK, dto.DrillResponse{
+		Service:     service.Name,
+		Channels:    h.notifier.Drill(service),
+		NoticedFrom: int(from.Seconds()),
+		NoticedTo:   int(to.Seconds()),
+	})
+}
+
+// alertsLogged is how many alerts the log shows
+const alertsLogged = 50
+
+// Log handles GET /api/admin/alerts/log: the last alerts, newest first, and
+// whether they arrived
+func (h *AlertHandler) Log(c *gin.Context) {
+	var logs []models.AlertLog
+	if err := h.db.Preload("Channel", func(db *gorm.DB) *gorm.DB { return db.Unscoped() }).
+		Order("created_at DESC").Limit(alertsLogged).Find(&logs).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load the last alerts"})
+		return
+	}
+	out := make([]dto.AlertLogEntry, 0, len(logs))
+	for _, l := range logs {
+		entry := dto.AlertLogEntry{ID: l.ID, Title: l.Title, Sent: l.Status == "sent", Error: l.Error, CreatedAt: l.CreatedAt}
+		if l.Channel != nil {
+			entry.Channel, entry.Type = l.Channel.Name, l.Channel.Type
+		}
+		out = append(out, entry)
+	}
+	c.JSON(http.StatusOK, out)
 }

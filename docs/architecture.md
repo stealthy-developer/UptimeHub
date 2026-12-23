@@ -4,13 +4,16 @@ UptimeHub has two parts, and small setups only need the first:
 
 | Part | Runs where | Tech | Job |
 |------|-----------|------|-----|
-| **Master** | Once, anywhere the agents can reach | Go, Gin, GORM, PostgreSQL; pages in Next.js, Tailwind, React Query | Serves the status page, the admin pages and the API, checks services itself, stores results, works out each service's status, opens and resolves incidents, sends alerts |
+| **Master** | Once, anywhere the agents can reach | Go, Gin, GORM, PostgreSQL or SQLite; pages in Next.js, Tailwind, React Query | Serves the status page, the admin pages and the API, checks services itself, stores results, works out each service's status, opens and resolves incidents, sends alerts |
 | **Agent** (optional) | Inside each Kubernetes cluster you want to monitor | Go, client-go | Finds labelled Services and Ingresses, checks them over HTTP or TCP, reports results |
 
 The web pages are built into plain files and embedded in the master's binary,
 so no Node.js runs in production. The master's own checks use the same code as
 the agent ([`checks/`](../checks)). In the admin they appear as an agent called
 "Built-in", and they only check the services assigned to them.
+
+The smallest install is the master alone. It then keeps its data in one SQLite
+file instead of PostgreSQL, and can watch the Docker containers next to it.
 
 Agents only make outgoing HTTPS calls to the master, so clusters need no
 inbound access, and one master can watch many clusters.
@@ -37,15 +40,16 @@ flowchart LR
     subgraph central["UptimeHub (one install)"]
         direction TB
         master["Master (Go)<br/>status page + admin<br/>API + built-in checks"]
-        db[("PostgreSQL")]
+        db[("PostgreSQL<br/>or one file")]
         master --> db
     end
 
+    master -- "read only, optional" --> docker["Docker containers<br/>on its server"]
     master -- "HTTP / TCP checks" --> sites["Websites, APIs, ports<br/>the master can reach"]
 
     agentA -- "register, discovery,<br/>results, heartbeat (HTTPS)" --> master
     agentB -- "HTTPS" --> master
-    master -- "alerts" --> channels["Email · Slack · Webhooks"]
+    master -- "alerts" --> channels["Email · Slack · Discord · Telegram<br/>Teams · ntfy · Webhooks"]
     prometheus["Prometheus · Grafana<br/>(optional)"] -- "/metrics" --> master
     visitors(["Your users"]) --> master
     admins(["Your team"]) --> master
@@ -61,8 +65,8 @@ sequenceDiagram
     participant K as Kubernetes API
     participant A as Agent
     participant M as Master
-    participant DB as PostgreSQL
-    participant N as Email / Slack / Webhook
+    participant DB as Database
+    participant N as Alert channels
 
     A->>M: POST /api/agent/register (group enrollment token)
     M-->>A: agent token (stored hashed)
@@ -83,8 +87,8 @@ sequenceDiagram
     M->>M: N failures in a row → down
 
     alt service went down, no maintenance window
-        M->>DB: open incident, with the reason
-        M->>N: alert
+        M->>DB: open incident, with the reason and its outage
+        M->>N: one alert per outage, with what changed before
     else service is up again
         M->>DB: resolve incident
         M->>N: recovery alert
@@ -114,7 +118,92 @@ stateDiagram-v2
 
 While a service is inside a maintenance window, going down opens no incident
 and sends no alert. If it is still down when the window ends, the incident is
-opened then.
+opened then. The time inside the window counts neither as up nor as down.
+
+## Outages
+
+Services of one agent that go down within 10 minutes of each other are one
+**outage**. Each keeps an incident of its own, with the same `outage_id`, but
+people hear about it once:
+
+- When a service goes down, the alert goes out at once, unless other services
+  of that agent are `degraded`: those may be part of the same outage. Then it
+  waits until they have recovered or failed, 45 seconds at most.
+- Services that fail later in the same outage are told about in one more alert.
+- The alert that they are back waits up to 2 minutes for the last ones.
+- When nothing that an agent checks works any more, the alert says so, because
+  the agent's own network is then the first place to look.
+
+What still has to be told is stored with the incident (`alerted_at`,
+`recovery_alerted_at`), so an alert that is due isn't lost when the master
+restarts. Webhooks get one message for every incident, because programs read
+them; `outage_id` tells which belong together.
+
+### What changed before an outage
+
+Most outages follow a change. The master keeps a list of changes for each
+service, and alerts and incidents name those from 30 minutes before the outage
+until 2 minutes after it began:
+
+| Change | Known from |
+|--------|------------|
+| New version, new build, restart | The Docker server at `DOCKER_HOST`: the image, its ID and the start time of the containers with the name in the service's address |
+| New version, new settings, restart | An agent with `WATCH_CHANGES=true` (Helm: `agent.watchChanges`): the pod template of the Deployment, StatefulSet or DaemonSet that a Service selects, or that an Ingress leads to |
+| New TLS certificate | The checks of https addresses |
+| Another address | The admin |
+
+Containers are compared every minute, and once more right before an alert goes
+out. In Kubernetes the agent looks at every config sync. It needs permission to
+list workloads for that, so it is off by default. Their settings may hold
+passwords, so only the names of images, the time of a `kubectl rollout restart`
+and a hash of the rest are sent to the master.
+
+A service that keeps restarting is one entry with a count.
+
+## Scheduled jobs
+
+A [scheduled job](scheduled-jobs.md) is a service of the type `heartbeat`. Nobody checks it: it
+calls `/ping/<key>` itself, and the call is stored with the service (`last_ping_at`,
+`last_ping_problem`). Once a minute the master turns that into the result of a check: fine, failed,
+or late when the last call is older than the interval and the grace together. From there
+on it is a service like the others, with a failure threshold of 1, because waiting was
+the grace. A failure, and the first good call after one, count at once.
+
+Nobody is late in the first 2 minutes after a start, so that jobs can make up for calls
+that the master missed. The key is left out of the logs.
+
+## News for visitors
+
+With a mail server, incident updates and maintenance that nobody has been told about
+(`mailed_at` is empty) become one email every few minutes, and that email goes to each confirmed
+subscriber. Both are stored first, so a restart loses nothing and repeats
+nothing but the one email that was under way. What goes in it follows the status page:
+public services only, without the cause. See
+[News by email](visitor-emails.md#what-visitors-get) for the limits.
+
+## Setup from a file
+
+The master reads [`CONFIG_FILE`](config-file.md) every 10 seconds, checks all of it, and then makes the
+database match it in one transaction. Services from the file have the source `file` and are
+recognized by their `id` or name, and everything else works with them as with those that
+somebody added in the admin.
+
+## Signing in
+
+`POST /api/admin/login` checks the password, and single sign-on asks the
+provider. Either way the browser gets a signed session for 24 hours in a cookie
+that scripts can't read and that only UptimeHub's own pages can use:
+
+- Everything that changes something also needs the header `X-UptimeHub-Page`. A page of
+  another site can make a browser send the cookie, but not that header.
+- Every user has a number that is part of their sessions. Changing the password or the
+  role, or signing out everywhere, raises it, and older sessions end at once.
+- Another cookie remembers for 180 days that somebody has signed in with this browser.
+  Its wrong passwords are counted by themselves, so that a stranger who keeps
+  guessing can't lock the owner out.
+
+Scripts send an API key instead, or a token from the same login, in the
+`Authorization` header, and need none of this.
 
 ## Data
 
@@ -124,13 +213,17 @@ opened then.
 | `check_summaries` | Older checks, added up in steps of 15 minutes: how many, how many failed, response times | `CHECK_RETENTION_DAYS` (90) |
 | `uptime_aggregations` | Hourly and daily uptime % (share of the checked time a service was up) and average response time | Forever |
 | `incidents`, `incident_updates` | Automatic and manual incidents with their timeline, and why the check failed (admins only) | Forever |
+| `changes` | New versions, restarts, certificates and addresses of services | `CHECK_RETENTION_DAYS` (90) |
+| `alert_logs` | Which alert went to which channel, and whether it arrived | `CHECK_RETENTION_DAYS` (90) |
 | `services`, `agents`, `agent_groups` | What is monitored, and by whom | Until deleted |
-| `maintenance_windows`, `notification_channels`, `alert_logs`, `admin_users` | Admin data | Until deleted |
+| `subscribers` | Email addresses of visitors who asked for news | Until they stop it; 2 days without a confirmation |
+| `visitor_mails` | The emails to them, without addresses | 30 days |
+| `maintenance_windows`, `notification_channels`, `admin_users`, `api_keys`, `sites` | Admin data | Until deleted |
 
 A service checked every 30 seconds takes about 5 MB this way, instead of 50 to
 70 MB when every check is kept for 90 days.
 
-Prometheus can read the current figures from `/metrics`; PostgreSQL stays the
+Prometheus can read the current figures from `/metrics`; the database stays the
 only store. [Prometheus and Grafana](prometheus-grafana.md) explains how to
 connect them, and why it is this way round.
 
@@ -138,19 +231,110 @@ The schema is managed by numbered SQL migrations in
 [`master/internal/database/migrations`](../master/internal/database/migrations),
 applied in order at startup.
 
+### PostgreSQL or a file
+
+Everything works with both, and the same tests run on both.
+
+| | SQLite file | PostgreSQL |
+|---|---|---|
+| Good for | One server, up to a few hundred services | Larger installs, or a database you already look after |
+| Runs | Nothing next to UptimeHub | A database server |
+| Backup | `/server backup -`, while it runs | `pg_dump`, or what you already use |
+
+The container image takes the file unless a `DB_*` setting is there. There is
+no tool to move data from one to the other yet.
+
+## Kubernetes annotations
+
+A Service, Ingress or Gateway API HTTPRoute with the label
+`monitoring.enabled=true` is found by the agent. These annotations go next to it:
+
+| Annotation | Meaning |
+|------------|---------|
+| `monitoring.path` | Path to check; `/health` otherwise |
+| `monitoring.port` | Port of a Service; its first one otherwise |
+| `monitoring.type` | `http`, or `tcp` to only open a connection (Services) |
+| `monitoring.scheme` | `http` for an HTTPRoute whose Gateway has no TLS |
+| `monitoring.name`, `monitoring.group` | What to call it and where to list it; `namespace/name` and the namespace otherwise |
+| `monitoring.interval` | Time between checks, such as `60`, `90s` or `5m` |
+| `monitoring.public` | `true` shows it on the status page. Only counts with `agent.allowPublic` (`ALLOW_PUBLIC`), because otherwise everyone who may annotate a Service could publish something there |
+
+An annotation counts when it is new or changes. What you change in the admin in
+between stays. A service that its annotation put on the status page leaves it
+again when the annotation goes.
+
+Hostnames with a `*` are skipped. A cluster without the Gateway API works as
+before.
+
+## API keys
+
+A key starts with `uhk_` and is stored as a hash. It has a role of its own but
+never does more than the person who made it, and is deleted with them. Keys can't
+touch users, passwords or other keys, so a leaked one can't be turned into
+lasting access.
+
+## Docker containers
+
+With `DOCKER_HOST` set, the master lists the containers of that Docker server
+every 15 seconds. It only reads.
+
+- A container with the label `uptimehub.enable=true` becomes a service by
+  itself. It is removed 10 minutes after the container is gone, so an update
+  doesn't lose its history.
+- Running containers that no service checks are listed in the admin under
+  **Services**. `uptimehub.enable=false` hides one.
+- By default a container is up while it runs and its health check, if it has
+  one, passes. With `uptimehub.port` or `uptimehub.url` it is checked over the
+  network instead, like any other address.
+
+| Label | Meaning |
+|-------|---------|
+| `uptimehub.enable` | `true` watches the container, `false` hides it from the list |
+| `uptimehub.name`, `uptimehub.group` | What to call it; the Compose service and project otherwise |
+| `uptimehub.port`, `uptimehub.path` | Check `http://<container>:<port><path>`. UptimeHub must be on the same Docker network |
+| `uptimehub.type` | `tcp` only opens a connection to that port |
+| `uptimehub.url` | Check this address instead |
+| `uptimehub.public` | `true` shows it on the status page |
+| `uptimehub.interval` | Seconds between checks |
+
+Name, group, public and interval are only read when the service is added, so
+changes in the admin stay.
+
+## The copy of the status page
+
+With `STATUS_COPY_TO` the master writes the public status page to a bucket or a
+folder every minute ([how to set it up](status-page-copy.md)). It is one page with
+everything in it, made by a Go template and not by the web pages above, because
+those ask the API for everything they show. It is filled by the same functions as
+the public API, so it can't know more.
+
+The master only ever replaces it with a complete new one. When the database doesn't
+answer, the old copy stays. The page compares the time it was made with the time
+now, and calls itself out of date after 5 minutes. It trusts the clock of the
+storage service more than that of the device it is read on.
+
 ## Where to look in the code
 
 | Area | Path |
 |------|------|
 | API routes | [`master/cmd/server/main.go`](../master/cmd/server/main.go) |
 | Status, incidents | [`master/internal/services/monitor.go`](../master/internal/services/monitor.go) |
+| Outages and their alerts | [`master/internal/services/outage.go`](../master/internal/services/outage.go) |
+| Changes, certificates | [`changes.go`](../master/internal/services/changes.go), [`certificates.go`](../master/internal/services/certificates.go) |
+| Single sign-on | [`master/internal/sso`](../master/internal/sso), [`master/internal/handlers/sso.go`](../master/internal/handlers/sso.go) |
 | Offline agents | [`master/internal/services/agent_health.go`](../master/internal/services/agent_health.go) |
 | Uptime history | [`master/internal/services/aggregator.go`](../master/internal/services/aggregator.go) |
 | Alerts | [`master/internal/notifier`](../master/internal/notifier) |
 | Kubernetes discovery | [`agent/internal/discovery`](../agent/internal/discovery) |
 | Checks and scheduling | [`checks/checker`](../checks/checker), [`checks/scheduler`](../checks/scheduler) |
+| Docker containers | [`master/internal/services/docker.go`](../master/internal/services/docker.go), [`master/internal/docker`](../master/internal/docker) |
+| SQL for both databases | [`master/internal/database/dialect`](../master/internal/database/dialect) |
+| Scheduled jobs | [`master/internal/services/jobs.go`](../master/internal/services/jobs.go), [`master/internal/handlers/ping.go`](../master/internal/handlers/ping.go) |
+| News by email for visitors | [`master/internal/visitors`](../master/internal/visitors), [`master/internal/mail`](../master/internal/mail) |
+| Setup from a file | [`master/internal/setup`](../master/internal/setup) |
 | Built-in checks | [`master/internal/services/builtin.go`](../master/internal/services/builtin.go) |
 | Summing up old checks | [`master/internal/services/summary.go`](../master/internal/services/summary.go) |
 | Serving the web pages | [`master/internal/web`](../master/internal/web) |
+| Copy of the status page | [`master/internal/statuscopy`](../master/internal/statuscopy), [`master/internal/handlers/status_copy.go`](../master/internal/handlers/status_copy.go) |
 | Status page | [`frontend/src/app/page.tsx`](../frontend/src/app/page.tsx) |
 | API reference | [`docs/openapi.yaml`](openapi.yaml) |

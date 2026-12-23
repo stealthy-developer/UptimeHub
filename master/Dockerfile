@@ -2,7 +2,7 @@
 
 # ─── Web pages ───────────────────────────────────────────────────────
 # Plain files, so one build serves every platform
-FROM --platform=$BUILDPLATFORM node:22 AS web
+FROM --platform=$BUILDPLATFORM node:24 AS web
 
 WORKDIR /app
 
@@ -34,6 +34,7 @@ ARG VERSION=dev
 ARG TARGETOS TARGETARCH
 RUN cd master && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -ldflags="-w -s -X main.version=${VERSION}" -o /server ./cmd/server
+RUN mkdir /data
 
 # ─── Runtime Stage (Distroless) ──────────────────────────────────────
 # distroless/static ships CA certificates (needed for HTTPS to Slack,
@@ -42,9 +43,16 @@ FROM gcr.io/distroless/static:nonroot
 
 COPY --from=builder /server /server
 
+# Without a PostgreSQL server (any DB_* setting), the data is in one file.
+# Mount a volume here to keep it: docker run -v uptimehub:/data ...
+COPY --from=builder --chown=nonroot:nonroot /data /data
+ENV DB_DRIVER=auto SQLITE_PATH=/data/uptimehub.db
+
 USER nonroot:nonroot
 
 # The status page, the admin pages and the API
 EXPOSE 8080
+
+HEALTHCHECK --interval=60s --timeout=5s --start-period=60s --start-interval=2s CMD ["/server", "healthcheck"]
 
 ENTRYPOINT ["/server"]

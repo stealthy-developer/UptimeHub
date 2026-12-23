@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 0.3.0
+  version: 0.9.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -11,12 +11,18 @@ info:
       check results, sync config and send heartbeats. Agents first call
       `/api/agent/register` with a group's enrollment token and get back a
       per-agent token for the other agent endpoints.
-    - **Admin** (JWT): used by the admin UI. Get a token from
-      `/api/admin/login` and send it as `Authorization: Bearer <token>`.
-      Users with the `viewer` role can only call GET endpoints (and change
-      their own password); everything else needs the `admin` role (403).
+    - **Admin** (API key or JWT): what the admin UI uses, and your scripts can
+      too. Make an API key in the admin UI under **API keys** and send it as
+      `Authorization: Bearer uhk_...`. A token from `/api/admin/login` works
+      in the same place. The admin UI itself keeps its session in a cookie,
+      and sends the header `X-UptimeHub-Page` with everything that isn't a
+      GET; without it the answer is 403. The `viewer` role can
+      only call GET endpoints (and change its own password); everything else
+      needs the `admin` role (403). API keys can't call the endpoints for
+      users, passwords and API keys (403).
 
-    Errors use the `Error` schema with an HTTP 4xx/5xx status.
+    Errors use the `Error` schema with an HTTP 4xx/5xx status. A request can
+    have 1 MB (agents: 32 MB, before signing in: 64 KB); more is a 413.
   license:
     name: MIT
     identifier: MIT
@@ -27,6 +33,8 @@ tags:
   - name: health
   - name: public
     description: Status page data, no authentication
+  - name: jobs
+    description: What scheduled jobs call; the key in the address is all they need
   - name: agent
     description: Endpoints used by UptimeHub agents
   - name: admin
@@ -35,6 +43,12 @@ tags:
     description: Alert channels (JWT)
   - name: users
     description: Admin users and roles (JWT)
+  - name: keys
+    description: API keys (JWT)
+  - name: site
+    description: How the status page looks
+  - name: sso
+    description: Single sign-on; a browser goes through these before it has a session
 
 paths:
   /livez:
@@ -163,6 +177,185 @@ paths:
                 items: { $ref: "#/components/schemas/MaintenanceWindow" }
 
   # ─── Agent ───────────────────────────────────────────────────────
+  /api/badges/{id}/{kind}:
+    get:
+      tags: [public]
+      summary: A badge for a README or a website
+      operationId: getBadge
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: A public service, or `all` for all of them together
+          schema: { type: string, example: all }
+        - name: kind
+          in: path
+          required: true
+          schema: { type: string, enum: [status.svg, uptime.svg] }
+      responses:
+        "200":
+          description: The badge. The uptime is the average of the last 90 days
+          content:
+            image/svg+xml:
+              schema: { type: string }
+        "404":
+          description: There is no such public service. This is a badge too, which says "not found"
+          content:
+            image/svg+xml:
+              schema: { type: string }
+  /feed.atom:
+    get:
+      tags: [public]
+      summary: Incidents and planned maintenance as an Atom feed
+      description: The same incidents as `/api/incidents`. An entry changes with every update of its incident.
+      operationId: getFeed
+      responses:
+        "200":
+          description: The feed
+          content:
+            application/atom+xml:
+              schema: { type: string }
+  /api/site:
+    get:
+      tags: [site]
+      summary: The name, logo and color of the status page
+      operationId: getSite
+      responses:
+        "200":
+          description: Empty fields keep UptimeHub's own look
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+  /api/site/logo:
+    get:
+      tags: [site]
+      summary: The logo
+      operationId: getLogo
+      responses:
+        "200":
+          description: The image
+          content:
+            image/*:
+              schema: { type: string, format: binary }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/subscribers:
+    post:
+      tags: [public]
+      summary: Sign up for news by email
+      description: |
+        Sends an email with a link to confirm the address. The answer is the
+        same for every address, whether it has signed up before or not. 404
+        when no mail server is set up.
+      operationId: subscribe
+      parameters:
+        - $ref: "#/components/parameters/Page"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "202":
+          description: An email with a link is on its way
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SuccessResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: The header `X-UptimeHub-Page` is missing
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "503":
+          description: Too many people are signing up right now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/subscribers/confirm:
+    post:
+      tags: [public]
+      summary: Confirm an address with the token from its first email
+      operationId: confirmSubscriber
+      requestBody: { $ref: "#/components/requestBodies/SubscriberToken" }
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/subscribers/unsubscribe:
+    post:
+      tags: [public]
+      summary: Stop the emails and delete the address
+      description: |
+        The token is in every email. Mail programs with an unsubscribe button
+        of their own send it in the address instead of the body.
+      operationId: unsubscribe
+      parameters:
+        - name: token
+          in: query
+          description: Instead of the one in the body
+          schema: { type: string }
+      requestBody:
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SubscriberToken" }
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /ping/{key}:
+    parameters:
+      - $ref: "#/components/parameters/PingKey"
+    get:
+      tags: [jobs]
+      summary: Tell that a scheduled job ran
+      operationId: reportJob
+      responses:
+        "200": { $ref: "#/components/responses/PingOk" }
+        "404": { $ref: "#/components/responses/PingError" }
+        "503": { $ref: "#/components/responses/PingError" }
+    post:
+      tags: [jobs]
+      summary: Tell that a scheduled job ran
+      operationId: reportJobWithOutput
+      responses:
+        "200": { $ref: "#/components/responses/PingOk" }
+        "404": { $ref: "#/components/responses/PingError" }
+        "503": { $ref: "#/components/responses/PingError" }
+  /ping/{key}/{result}:
+    parameters:
+      - $ref: "#/components/parameters/PingKey"
+      - $ref: "#/components/parameters/PingResult"
+    get:
+      tags: [jobs]
+      summary: Tell how a scheduled job went
+      operationId: reportJobResult
+      responses:
+        "200": { $ref: "#/components/responses/PingOk" }
+        "400": { $ref: "#/components/responses/PingError" }
+        "404": { $ref: "#/components/responses/PingError" }
+        "503": { $ref: "#/components/responses/PingError" }
+    post:
+      tags: [jobs]
+      summary: Tell how a scheduled job went, with its output
+      operationId: reportJobResultWithOutput
+      requestBody:
+        description: What the job printed. The end of it goes into the alert when the job failed.
+        content:
+          text/plain:
+            schema: { type: string }
+      responses:
+        "200": { $ref: "#/components/responses/PingOk" }
+        "400": { $ref: "#/components/responses/PingError" }
+        "404": { $ref: "#/components/responses/PingError" }
+        "503": { $ref: "#/components/responses/PingError" }
+
   /api/agent/register:
     post:
       tags: [agent]
@@ -282,7 +475,11 @@ paths:
     post:
       tags: [admin]
       summary: Log in and get a JWT (valid 24 hours)
-      description: Failed attempts are limited per client IP and per account; when blocked the answer is 429 with Retry-After.
+      description: |
+        Failed attempts are limited per client IP and per account; when blocked
+        the answer is 429 with Retry-After. A browser that the user has signed
+        in with before is counted by itself, so that strangers can't lock
+        anybody out.
       operationId: adminLogin
       requestBody:
         required: true
@@ -294,6 +491,10 @@ paths:
               properties:
                 email: { type: string, format: email }
                 password: { type: string, format: password }
+                cookie:
+                  type: boolean
+                  default: false
+                  description: For pages. Puts the session in a cookie that scripts can't read, and leaves `token` out. Needs the header `X-UptimeHub-Page`.
       responses:
         "200":
           description: Logged in
@@ -309,6 +510,206 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "429": { $ref: "#/components/responses/TooManyRequests" }
+  /api/admin/logout:
+    post:
+      tags: [admin]
+      summary: Remove the session cookie
+      description: Needs no session. Tokens can't be ended one by one; see `/api/admin/me/sign-out-others`.
+      operationId: adminLogout
+      parameters:
+        - $ref: "#/components/parameters/Page"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/sso:
+    get:
+      tags: [sso]
+      summary: The ways to sign in
+      operationId: getSignInOptions
+      responses:
+        "200":
+          description: Ways to sign in
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sso: { type: string, description: What to call single sign-on; empty when it is not set up }
+                  password: { type: boolean }
+  /api/admin/sso/start:
+    get:
+      tags: [sso]
+      summary: Start signing in with the company login
+      operationId: startSSO
+      parameters:
+        - { name: next, in: query, description: "The admin page to open afterwards, such as `/admin/incidents`", schema: { type: string, default: /admin } }
+      responses:
+        "302": { description: On to the provider }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/sso/callback:
+    get:
+      tags: [sso]
+      summary: Where the provider sends the browser back to
+      operationId: finishSSOAtProvider
+      parameters:
+        - { name: state, in: query, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+      responses:
+        "302": { description: "Signed in: to the admin page, with the session in a cookie. Otherwise to the sign-in page, with what went wrong as `sso`" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/api-keys:
+    get:
+      tags: [keys]
+      summary: List API keys
+      operationId: listApiKeys
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Keys, newest first, without the keys themselves
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ApiKey" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+    post:
+      tags: [keys]
+      summary: Make an API key (admin role)
+      description: The key never does more than the user who made it, and goes away with them.
+      operationId: createApiKey
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, role]
+              properties:
+                name: { type: string, maxLength: 100 }
+                role: { $ref: "#/components/schemas/AdminRole" }
+                expires_in_days: { type: integer, minimum: 0, maximum: 3650, default: 0, description: 0 for no end }
+      responses:
+        "201":
+          description: Created. `token` is the key; it is not shown again
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiKey" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/api-keys/{id}:
+    delete:
+      tags: [keys]
+      summary: Delete an API key (admin role); it stops working at once
+      operationId: deleteApiKey
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/site:
+    put:
+      tags: [site]
+      summary: Change the name, text, website and color of the status page (admin role)
+      operationId: updateSite
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string, maxLength: 80 }
+                description: { type: string, maxLength: 300 }
+                homepage: { type: string, format: uri }
+                color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/InFile" }
+  /api/admin/site/logo:
+    put:
+      tags: [site]
+      summary: Set the logo (admin role)
+      operationId: setLogo
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        description: A PNG, JPEG, WebP, GIF or SVG image, up to 256 KB
+        content:
+          image/*:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "413":
+          description: The image is too big
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [site]
+      summary: Go back to UptimeHub's own logo (admin role)
+      operationId: deleteLogo
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Saved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Site" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/admin/status-copy:
+    get:
+      tags: [site]
+      summary: How copying the status page goes
+      operationId: getStatusCopy
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The state of the copy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusCopy" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+    post:
+      tags: [site]
+      summary: Copy the status page right away (admin role)
+      operationId: copyStatusPage
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: How it went; `problem` is empty when it worked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StatusCopy" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: No copy is set up
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/admin/me:
     get:
       tags: [users]
@@ -320,8 +721,32 @@ paths:
           description: User
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/AdminUser" }
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/AdminUser"
+                  - type: object
+                    properties:
+                      version: { type: string, description: Of the server, example: v0.8.0 }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/me/sign-out-others:
+    post:
+      tags: [users]
+      summary: End all your other sessions
+      description: Returns a new token for this one, or renews its cookie. Any role may call it.
+      operationId: signOutOthers
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The other sessions are over
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  token: { type: string }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/admin/me/password:
     put:
       tags: [users]
@@ -455,6 +880,24 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/Agent" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/agents/{id}:
+    delete:
+      tags: [admin]
+      summary: Remove an agent that is gone
+      description: |
+        Its discovered services are deleted too. Services added by hand are
+        kept as `unknown` without an agent. An agent that still runs registers
+        again. The built-in one can't be removed.
+      operationId: deleteAgent
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/admin/agent-groups:
     get:
       tags: [admin]
@@ -508,6 +951,81 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Success" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/subscribers:
+    get:
+      tags: [site]
+      summary: Who gets news by email, and how sending it goes
+      description: The addresses are only there for the admin role, up to 1000 of them, newest first.
+      operationId: listSubscribers
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The subscribers
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Subscribers" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/subscribers/test:
+    post:
+      tags: [site]
+      summary: Send yourself an email the way visitors get theirs (admin role)
+      operationId: testVisitorMail
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409":
+          description: No mail server is set up
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          description: The mail server did not take it; the message tells why
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/admin/subscribers/{id}:
+    delete:
+      tags: [site]
+      summary: Delete the address of a subscriber (admin role)
+      operationId: deleteSubscriber
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/admin/config-file:
+    get:
+      tags: [admin]
+      summary: What became of the file that CONFIG_FILE names
+      operationId: getConfigFile
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The state of the file
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConfigFile" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/config-file/export:
+    get:
+      tags: [admin]
+      summary: What is set up now, as a file for CONFIG_FILE
+      description: Secrets are left out. The file has a variable such as `${SLACK_WEBHOOK_URL}` in their place.
+      operationId: exportConfigFile
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: The file
+          content:
+            application/yaml:
+              schema: { type: string }
         "401": { $ref: "#/components/responses/Unauthorized" }
   /api/admin/services:
     get:
@@ -584,6 +1102,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/InFile" }
     delete:
       tags: [admin]
       summary: Delete a service
@@ -595,12 +1114,55 @@ paths:
         "200": { $ref: "#/components/responses/Success" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/InFile" }
+  /api/admin/containers:
+    get:
+      tags: [admin]
+      summary: Running Docker containers that no service checks
+      description: |
+        Empty, with connected set to false, unless the master has a
+        DOCKER_HOST. Leaves out UptimeHub itself and containers with the label
+        uptimehub.enable=false.
+      operationId: listUnwatchedContainers
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Containers
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  connected: { type: boolean, description: The master has a DOCKER_HOST }
+                  unwatched:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name: { type: string }
+                        title: { type: string, description: "What to call its service: the Compose service, or the name" }
+                        group: { type: string, description: The Compose project }
+                        image: { type: string }
+                        status: { type: string, example: Up 2 hours (healthy) }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "502":
+          description: Docker did not answer
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/admin/incidents:
     get:
       tags: [admin]
-      summary: List all incidents
+      summary: List incidents, newest first
+      description: |
+        For the next part, ask for those `before` the `created_at` of the last
+        one. The first part also has the open incidents that are older, after
+        the others.
       operationId: listIncidents
       security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 200 } }
+        - { name: before, in: query, schema: { type: string, format: date-time } }
       responses:
         "200":
           description: Incidents with updates and service
@@ -609,6 +1171,7 @@ paths:
               schema:
                 type: array
                 items: { $ref: "#/components/schemas/Incident" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
     post:
       tags: [admin]
@@ -631,7 +1194,11 @@ paths:
   /api/admin/incidents/{id}:
     put:
       tags: [admin]
-      summary: Post an update to an incident (and change its status)
+      summary: Post an update to an incident, or correct it
+      description: |
+        `status` and `message` go together and are news. Another status than
+        `resolved` opens a resolved incident again. `title`, `description` and
+        `severity` correct the incident without an update.
       operationId: updateIncident
       security: [{ bearerAuth: [] }]
       parameters:
@@ -642,10 +1209,12 @@ paths:
           application/json:
             schema:
               type: object
-              required: [status, message]
               properties:
                 status: { $ref: "#/components/schemas/IncidentStatus" }
                 message: { type: string }
+                title: { type: string, minLength: 1, maxLength: 500 }
+                description: { type: string }
+                severity: { type: string, enum: [minor, major, critical] }
       responses:
         "200":
           description: Updated incident
@@ -655,6 +1224,24 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+    delete:
+      tags: [admin]
+      summary: Delete an incident and its updates
+      operationId: deleteIncident
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: UptimeHub opened it, and the outage isn't over
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/admin/maintenance:
     get:
       tags: [admin]
@@ -781,6 +1368,7 @@ paths:
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/InFile" }
     delete:
       tags: [alerts]
       summary: Delete an alert channel
@@ -791,6 +1379,7 @@ paths:
       responses:
         "200": { $ref: "#/components/responses/Success" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "409": { $ref: "#/components/responses/InFile" }
   /api/admin/alerts/channels/{id}/test:
     post:
       tags: [alerts]
@@ -805,13 +1394,59 @@ paths:
         "401": { $ref: "#/components/responses/Unauthorized" }
         "404": { $ref: "#/components/responses/NotFound" }
 
+  /api/admin/alerts/log:
+    get:
+      tags: [alerts]
+      summary: The last 50 alerts, newest first, and whether they arrived
+      description: Tests and fire drills aren't in it.
+      operationId: getAlertLog
+      security: [{ bearerAuth: [] }]
+      responses:
+        "200":
+          description: Alerts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AlertLogEntry" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/alerts/drill:
+    post:
+      tags: [alerts]
+      summary: Fire drill
+      operationId: fireDrill
+      security: [{ bearerAuth: [] }]
+      description: >-
+        Plays an outage of a service. Every enabled channel gets an alert that
+        it is down and one that it is back, both marked as a fire drill.
+        Nothing is stored and the status page doesn't change.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [service_id]
+              properties:
+                service_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: How each channel did
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DrillResponse" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: Admin JWT from /api/admin/login
+      description: An API key (`uhk_...`), or the JWT from /api/admin/login
     agentToken:
       type: http
       scheme: bearer
@@ -825,7 +1460,32 @@ components:
       scheme: bearer
       description: Agent group enrollment token, shown once when the group is created
 
+  requestBodies:
+    SubscriberToken:
+      required: true
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/SubscriberToken" }
+
   parameters:
+    PingKey:
+      name: key
+      in: path
+      required: true
+      description: The secret part of the job's address, see `ping_path` of the service
+      schema: { type: string }
+    PingResult:
+      name: result
+      in: path
+      required: true
+      description: "`fail`, or the job's exit code from 0 to 255, where 0 means that it went well"
+      schema: { type: string, examples: [fail, "0", "1"] }
+    Page:
+      name: X-UptimeHub-Page
+      in: header
+      required: true
+      description: Any value. Only UptimeHub's own pages can send it from a browser, so no other site can act in somebody's name.
+      schema: { type: string, example: "1" }
     Id:
       name: id
       in: path
@@ -833,6 +1493,23 @@ components:
       schema: { type: string, format: uuid }
 
   responses:
+    PingOk:
+      description: Taken
+      content:
+        text/plain:
+          schema: { type: string, example: OK }
+    PingError:
+      description: |
+        400: the address doesn't end in the key, `fail` or an exit code.
+        404: no job has this key. 503: try again in a few seconds.
+      content:
+        text/plain:
+          schema: { type: string }
+    InFile:
+      description: CONFIG_FILE has it, so it can only be changed in that file
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     Success:
       description: OK
       content:
@@ -887,9 +1564,63 @@ components:
         message: { type: string }
         data: {}
 
+    SubscriberToken:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string }
+    Subscribers:
+      type: object
+      required: [enabled, subscribers]
+      description: Without a mail server only `enabled` and an empty list are there.
+      properties:
+        enabled: { type: boolean }
+        confirmed: { type: integer }
+        waiting: { type: integer, description: Have not opened the link in their first email yet }
+        problem: { type: string, description: Why the last email could not be sent; empty when it was }
+        problem_since: { type: [string, "null"], format: date-time }
+        last_mail_at: { type: [string, "null"], format: date-time, description: The last one with news }
+        subscribers:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              email: { type: string, format: email }
+              confirmed_at: { type: string, format: date-time }
+              failures: { type: integer, description: Emails in a row that the mail server refused }
+              created_at: { type: string, format: date-time }
+    ConfigFile:
+      type: object
+      required: [enabled]
+      description: Without CONFIG_FILE only `enabled` is there.
+      properties:
+        enabled: { type: boolean }
+        file: { type: string }
+        applied_at: { type: [string, "null"], format: date-time, description: When it was last put to use }
+        problems:
+          type: array
+          description: Mistakes in the file as it is now. While there are any, the version before stays in use.
+          items: { type: string }
+        warnings:
+          type: array
+          items: { type: string }
+        services: { type: integer }
+        alerts: { type: integer }
+        status_page: { type: boolean, description: The file says how the status page looks }
     AdminRole:
       type: string
       enum: [admin, viewer]
+    AlertLogEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string, description: What the alert said; empty for alerts from before 0.8 }
+        channel: { type: string, description: The name of the channel }
+        type: { type: string }
+        sent: { type: boolean }
+        error: { type: string }
+        created_at: { type: string, format: date-time }
     AdminUser:
       type: object
       properties:
@@ -897,13 +1628,57 @@ components:
         email: { type: string, format: email }
         name: { type: string }
         role: { $ref: "#/components/schemas/AdminRole" }
+        sso: { type: boolean, description: Has signed in with single sign-on }
+        has_password: { type: boolean }
         created_at: { type: string, format: date-time }
+    ApiKey:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        hint: { type: string, description: The key's first characters, example: uhk_3f9a1c }
+        role: { $ref: "#/components/schemas/AdminRole" }
+        user_id: { type: string, format: uuid }
+        created_by: { type: string, description: Email address of who made it }
+        expires_at: { type: [string, "null"], format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time, description: To the minute }
+        created_at: { type: string, format: date-time }
+        token: { type: string, description: The key itself, only when it is made }
+    Site:
+      type: object
+      properties:
+        title: { type: string }
+        description: { type: string }
+        homepage: { type: string }
+        color: { type: string, example: "#2563eb" }
+        logo_url: { type: string, description: Empty without a logo }
+        copy_url: { type: string, description: The copy of the status page that outlives this server; empty without one }
+        emails: { type: boolean, description: Visitors can get news by email }
+        in_file: { type: boolean, description: "CONFIG_FILE says how the page looks, so it can't be changed here" }
+    StatusCopy:
+      type: object
+      required: [enabled]
+      description: How copying the status page goes. Everything but `enabled` is only there when it is on.
+      properties:
+        enabled: { type: boolean }
+        target: { type: string, example: s3://my-status-page/index.html at s3.eu-central-1.amazonaws.com }
+        url: { type: string, description: Where people open the copy; empty when it isn't set }
+        interval_seconds: { type: integer }
+        copied_at: { type: [string, "null"], format: date-time, description: The last good copy }
+        bytes: { type: integer }
+        problem: { type: string, description: Why the last try failed; empty when it worked }
+        problem_since: { type: [string, "null"], format: date-time }
+        address_problem: { type: string, description: Why people can't read the copy at `url` }
     ServiceStatus:
       type: string
       enum: [up, down, degraded, unknown]
     ServiceType:
       type: string
-      enum: [http, tcp]
+      enum: [http, tcp, container, heartbeat]
+      description: |
+        container is a Docker container on the master's server; only the
+        built-in agent checks those. heartbeat is a scheduled job, which calls
+        `/ping/{key}` itself when it is done.
     IncidentStatus:
       type: string
       enum: [investigating, identified, monitoring, resolved]
@@ -948,12 +1723,32 @@ components:
         started_at: { type: string, format: date-time }
         resolved_at: { type: [string, "null"], format: date-time }
         is_manual: { type: boolean }
+        outage_id:
+          type: [string, "null"]
+          format: uuid
+          description: The same for incidents of services that failed together; null for incidents opened by hand
+        changes:
+          type: array
+          description: What happened to the service in the 30 minutes before, newest first
+          items: { $ref: "#/components/schemas/Change" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         updates:
           type: array
           items: { $ref: "#/components/schemas/IncidentUpdate" }
         service: { $ref: "#/components/schemas/Service" }
+    Change:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        service_id: { type: string, format: uuid }
+        kind:
+          type: string
+          enum: [version, restart, certificate, settings]
+        summary: { type: string, examples: ["New version: shop:1.4 → shop:1.5"] }
+        times: { type: integer, description: How often it happened within the hour }
+        happened_at: { type: string, format: date-time, description: The last time }
+        created_at: { type: string, format: date-time }
     PublicIncident:
       type: object
       properties:
@@ -1033,7 +1828,11 @@ components:
         agent_id: { type: [string, "null"], format: uuid }
         name: { type: string }
         type: { $ref: "#/components/schemas/ServiceType" }
-        url: { type: string, description: "URL for http, host:port for tcp" }
+        url: { type: string, description: "URL for http, host:port for tcp, the container's name for container, empty for heartbeat" }
+        job_every: { type: integer, description: "For heartbeat: how often the job runs, in seconds" }
+        job_grace: { type: integer, description: "For heartbeat: how late it may be, in seconds" }
+        last_ping_at: { type: string, format: date-time, description: "For heartbeat: when the job last reported" }
+        last_ping_problem: { type: string, description: "For heartbeat: what went wrong, as the job told it" }
         check_interval: { type: integer, description: Seconds }
         timeout: { type: integer, description: Seconds }
         retries: { type: integer }
@@ -1043,8 +1842,11 @@ components:
         group_name: { type: string }
         source:
           type: string
-          enum: [manual, discovered]
+          enum: [manual, discovered, file]
+          description: file is CONFIG_FILE; those can't be changed here
         discovery_key: { type: string }
+        version: { type: string, description: "What runs behind it, such as its image; missing when unknown" }
+        cert_expires_at: { type: string, format: date-time, description: When its TLS certificate runs out; only for https }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         agent: { $ref: "#/components/schemas/Agent" }
@@ -1052,6 +1854,7 @@ components:
       type: object
       properties:
         service: { $ref: "#/components/schemas/Service" }
+        ping_path: { type: string, example: /ping/3kP9sXw2, description: "For heartbeat, and only for the admin role: the address that the job calls when it is done" }
         last_check:
           description: null until the first check
           oneOf:
@@ -1086,6 +1889,10 @@ components:
           type: array
           description: The newest 10
           items: { $ref: "#/components/schemas/Incident" }
+        changes:
+          type: array
+          description: The newest 10
+          items: { $ref: "#/components/schemas/Change" }
     CheckDetail:
       type: object
       properties:
@@ -1097,16 +1904,18 @@ components:
         error: { type: string, description: The agent's error text }
     CreateServiceRequest:
       type: object
-      required: [name, type, url]
+      required: [name, type]
       properties:
         name: { type: string }
         type: { $ref: "#/components/schemas/ServiceType" }
-        url: { type: string }
+        url: { type: string, description: Needed for every type but heartbeat }
+        job_every: { type: integer, minimum: 60, maximum: 31622400, description: "Needed for heartbeat: how often the job runs, in seconds" }
+        job_grace: { type: integer, minimum: 0, maximum: 2678400, description: "For heartbeat: how late it may be, in seconds. 0 is a tenth of job_every, but at most an hour" }
         agent_id: { type: [string, "null"], format: uuid }
-        check_interval: { type: integer, default: 30 }
-        timeout: { type: integer, default: 10 }
-        retries: { type: integer, default: 3 }
-        failure_threshold: { type: integer, default: 3 }
+        check_interval: { type: integer, default: 30, maximum: 86400 }
+        timeout: { type: integer, default: 10, maximum: 300 }
+        retries: { type: integer, default: 3, maximum: 10 }
+        failure_threshold: { type: integer, default: 3, maximum: 100 }
         is_public: { type: boolean, default: false }
         group_name: { type: string }
     UpdateServiceRequest:
@@ -1116,10 +1925,12 @@ components:
         name: { type: string }
         type: { $ref: "#/components/schemas/ServiceType" }
         url: { type: string }
-        check_interval: { type: integer }
-        timeout: { type: integer }
-        retries: { type: integer }
-        failure_threshold: { type: integer }
+        job_every: { type: integer, minimum: 60, maximum: 31622400 }
+        job_grace: { type: integer, minimum: 0, maximum: 2678400 }
+        check_interval: { type: integer, minimum: 1, maximum: 86400 }
+        timeout: { type: integer, minimum: 1, maximum: 300 }
+        retries: { type: integer, minimum: 0, maximum: 10 }
+        failure_threshold: { type: integer, minimum: 1, maximum: 100 }
         is_public: { type: boolean }
         group_name: { type: string }
 
@@ -1174,6 +1985,7 @@ components:
         is_up: { type: boolean }
         error_message: { type: string }
         checked_at: { type: string, format: date-time }
+        cert_expires_at: { type: string, format: date-time, description: When the TLS certificate of an https address runs out }
     AgentStatusRequest:
       type: object
       required: [results]
@@ -1217,7 +2029,18 @@ components:
               name: { type: string }
               namespace: { type: string }
               type: { type: string, enum: [http, tcp], default: http }
-              url: { type: string, description: "URL for http, host:port for tcp" }
+              url: { type: string, description: "URL for http, host:port for tcp, the container's name for container" }
+              title: { type: string, description: The annotation monitoring.name }
+              group: { type: string, description: The annotation monitoring.group }
+              interval: { type: integer, minimum: 5, maximum: 86400, description: "The annotation monitoring.interval, in seconds" }
+              public: { type: boolean, description: "The annotation monitoring.public, when the agent allows it (ALLOW_PUBLIC)" }
+              release:
+                type: object
+                description: What runs behind it, when the agent may look (WATCH_CHANGES). A difference is recorded as a change
+                properties:
+                  version: { type: string, description: The images }
+                  setup: { type: string, description: A hash of the rest of the pod template }
+                  started: { type: string, description: When it was last restarted by hand }
 
     NotificationChannel:
       type: object
@@ -1226,12 +2049,19 @@ components:
         name: { type: string }
         type:
           type: string
-          enum: [email, slack, webhook]
+          enum: [email, slack, discord, telegram, teams, ntfy, webhook]
         config:
           type: object
           additionalProperties: true
-          description: Channel settings (SMTP host and credentials, Slack webhook URL, or webhook URL and headers)
+          description: |
+            Settings of the channel. Secrets come back masked, and a mask sent
+            back keeps the stored value.
+            email: host, port, user, password, from, to (a list).
+            slack: webhook_url, channel. discord and teams: webhook_url.
+            telegram: bot_token, chat_id, thread_id.
+            ntfy: topic, server, token. webhook: url, headers.
         enabled: { type: boolean }
+        source: { type: string, enum: [manual, file], description: file is CONFIG_FILE; those can't be changed here }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     NotificationChannelInput:
@@ -1241,8 +2071,24 @@ components:
         name: { type: string }
         type:
           type: string
-          enum: [email, slack, webhook]
+          enum: [email, slack, discord, telegram, teams, ntfy, webhook]
         config:
           type: object
           additionalProperties: true
         enabled: { type: boolean }
+    DrillResponse:
+      type: object
+      properties:
+        service: { type: string }
+        channels:
+          type: array
+          items:
+            type: object
+            properties:
+              channel: { type: string }
+              type: { type: string }
+              sent: { type: boolean }
+              ms: { type: integer, description: Milliseconds until the other side had accepted the alert }
+              error: { type: string }
+        noticed_from: { type: integer, description: Seconds until a real outage is noticed, at best }
+        noticed_to: { type: integer, description: The same at worst }

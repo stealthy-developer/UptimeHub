@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getUsers, createUser, updateUser, deleteUser, apiErrorMessage } from '@/lib/api';
+import { useMe } from '@/lib/useMe';
 import type { AdminUser, AdminRole } from '@/types';
 import { Users, Plus, Trash2, X, KeyRound } from 'lucide-react';
 
@@ -11,9 +12,7 @@ export default function UsersPage() {
     const [showForm, setShowForm] = useState(false);
     const [error, setError] = useState('');
 
-    const me = typeof window !== 'undefined'
-        ? JSON.parse(localStorage.getItem('uptimehub_user') || '{}') as { email?: string }
-        : {};
+    const { data: me } = useMe();
 
     const { data: users, isLoading } = useQuery<AdminUser[]>({
         queryKey: ['admin-users'],
@@ -57,7 +56,7 @@ export default function UsersPage() {
 
     return (
         <div className="space-y-6 animate-fade-in">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-white flex items-center gap-3">
                         <Users className="w-7 h-7 text-brand-400" />
@@ -79,29 +78,29 @@ export default function UsersPage() {
                 <div className="glass-card p-6 animate-slide-up">
                     <div className="flex items-center justify-between mb-4">
                         <h3 className="text-lg font-semibold text-white">New User</h3>
-                        <button onClick={() => setShowForm(false)} className="text-slate-400 hover:text-white">
+                        <button onClick={() => setShowForm(false)} className="text-slate-400 hover:text-white" aria-label="Close">
                             <X className="w-5 h-5" />
                         </button>
                     </div>
                     <form onSubmit={handleCreate} className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Email</label>
-                            <input name="email" type="email" className="input-field" required />
+                            <label htmlFor="field-email" className="block text-sm font-medium text-slate-300 mb-1">Email</label>
+                            <input id="field-email" name="email" type="email" className="input-field" required />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Name</label>
-                            <input name="name" className="input-field" />
+                            <label htmlFor="field-name" className="block text-sm font-medium text-slate-300 mb-1">Name</label>
+                            <input id="field-name" name="name" className="input-field" />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Role</label>
-                            <select name="role" className="input-field appearance-none" defaultValue="viewer">
+                            <label htmlFor="field-role" className="block text-sm font-medium text-slate-300 mb-1">Role</label>
+                            <select id="field-role" name="role" className="input-field appearance-none" defaultValue="viewer">
                                 <option value="viewer">Viewer (read-only)</option>
                                 <option value="admin">Admin</option>
                             </select>
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Password</label>
-                            <input name="password" type="password" autoComplete="new-password" minLength={10} maxLength={72} className="input-field" required />
+                            <label htmlFor="field-password" className="block text-sm font-medium text-slate-300 mb-1">Password</label>
+                            <input id="field-password" name="password" type="password" autoComplete="new-password" minLength={10} maxLength={72} className="input-field" required />
                         </div>
                         <div className="md:col-span-2">
                             <button type="submit" className="btn-primary" disabled={createMutation.isPending}>
@@ -119,23 +118,25 @@ export default function UsersPage() {
                     <table className="w-full">
                         <thead>
                             <tr className="border-b border-slate-700/50">
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">User</th>
-                                <th className="text-left py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Role</th>
-                                <th className="text-right py-4 px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Actions</th>
+                                <th className="text-left py-4 px-3 sm:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">User</th>
+                                <th className="text-left py-4 px-3 sm:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Role</th>
+                                <th className="text-right py-4 px-3 sm:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Actions</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-700/30">
                             {users?.map((user) => {
-                                const isMe = user.email.toLowerCase() === (me.email || '').toLowerCase();
+                                const isMe = user.id === me?.id;
                                 return (
                                     <tr key={user.id} className="hover:bg-slate-800/30 transition-colors">
-                                        <td className="py-4 px-6">
+                                        <td className="py-4 px-3 sm:px-6">
                                             <p className="font-medium text-white">{user.name || user.email}{isMe && <span className="text-xs text-slate-500 ml-2">(you)</span>}</p>
-                                            <p className="text-xs text-slate-500">{user.email}</p>
+                                            <p className="text-xs text-slate-500 break-all">{user.email}</p>
+                                            {user.sso && <p className="text-xs text-brand-400 mt-0.5">Single sign-on</p>}
                                         </td>
-                                        <td className="py-4 px-6">
+                                        <td className="py-4 px-3 sm:px-6">
                                             <select
-                                                className="input-field appearance-none py-1.5 w-36"
+                                                aria-label={`Role of ${user.email}`}
+                                                className="input-field appearance-none py-1.5 w-28 sm:w-36"
                                                 value={user.role}
                                                 onChange={(e) => updateMutation.mutate({ id: user.id, data: { role: e.target.value as AdminRole } })}
                                             >
@@ -143,7 +144,7 @@ export default function UsersPage() {
                                                 <option value="viewer">Viewer</option>
                                             </select>
                                         </td>
-                                        <td className="py-4 px-6 text-right">
+                                        <td className="py-4 px-3 sm:px-6 text-right whitespace-nowrap">
                                             <button
                                                 onClick={() => resetPassword(user)}
                                                 className="p-2 text-slate-400 hover:text-white hover:bg-slate-700/50 rounded-lg transition-colors"

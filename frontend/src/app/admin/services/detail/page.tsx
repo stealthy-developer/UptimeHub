@@ -4,10 +4,14 @@ import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Eye, EyeOff } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Lock } from 'lucide-react';
 import { apiErrorMessage, getAdminService } from '@/lib/api';
 import { formatMs } from '@/lib/chart';
+import { certificateText, changeBefore, changeText } from '@/lib/outages';
+import { badgeMarkdown } from '@/lib/site';
+import { crontabLine, isJob, lateText, spanText } from '@/lib/jobs';
 import type { CheckDetail, ServiceDetail } from '@/types';
+import CopyField from '@/components/CopyField';
 import ResponseTimeChart from '@/components/ResponseTimeChart';
 
 const ranges = [
@@ -23,6 +27,12 @@ const statusText: Record<string, string> = {
     degraded: 'Failing, but not yet often enough in a row to count as down.',
     down: 'Not answering.',
     unknown: 'Nobody is checking this service right now.',
+};
+
+const jobStatusText: Record<string, string> = {
+    up: 'The last run went well, and the next one isn’t due yet.',
+    down: 'The job is late, or its last run failed.',
+    unknown: 'Waiting for the first report.',
 };
 
 const formatTime = (iso: string) =>
@@ -72,6 +82,9 @@ function ServiceView() {
     const { service, last_check: last, uptime } = data;
     const lastFailure: CheckDetail | undefined = data.failures[0];
     const failing = last !== null && !last.is_up;
+    const job = isJob(service);
+    const texts = job ? jobStatusText : statusText;
+    const certificate = service.cert_expires_at ? certificateText(service.cert_expires_at) : null;
 
     return (
         <div className="space-y-6 animate-fade-in">
@@ -85,22 +98,39 @@ function ServiceView() {
                         {service.is_public ? 'On the status page' : 'Private'}
                     </span>
                 </div>
-                <p className="text-sm text-slate-400 mt-1 break-all">
+                {job && (
+                    <p className="text-sm text-slate-400 mt-1">
+                        Scheduled job · runs every {spanText(service.job_every ?? 0)}, may be {lateText(service.job_grace ?? 0)} late
+                    </p>
+                )}
+                {!job && <p className="text-sm text-slate-400 mt-1 break-all">
                     <span className="uppercase text-xs">{service.type}</span> {service.url}
                     {service.agent && <span className="break-normal"> · checked by {service.agent.built_in ? 'this server' : service.agent.name} every {service.check_interval} s</span>}
-                </p>
+                </p>}
+                {service.source === 'file' && <p className="text-sm text-slate-400 mt-1">Set up in the file, so change it there.</p>}
+                {service.version && <p className="text-sm text-slate-400 mt-1 break-all">Runs {service.version}</p>}
+                {certificate && (
+                    <p
+                        className={`inline-flex items-center gap-1.5 text-sm mt-1 ${certificate.soon ? 'text-amber-400' : 'text-slate-400'}`}
+                        title={new Date(service.cert_expires_at!).toLocaleString()}
+                    >
+                        <Lock className="w-3.5 h-3.5" /> {certificate.text}
+                    </p>
+                )}
             </div>
 
             {/* What is going on */}
             <div className={`glass-card p-5 ${failing ? '!border-red-500/40' : ''}`}>
                 <p className="text-lg font-semibold text-white">
-                    {failing ? last.reason : last?.is_up && service.status !== 'unknown' ? statusText.up : statusText[service.status] ?? statusText.unknown}
+                    {failing ? last.reason : last?.is_up && service.status !== 'unknown' ? texts.up : texts[service.status] ?? texts.unknown}
                 </p>
-                {failing && <p className="text-sm text-slate-400 mt-1">{statusText[service.status]}</p>}
+                {failing && <p className="text-sm text-slate-400 mt-1">{texts[service.status]}</p>}
                 {failing && last.error && (
-                    <p className="text-sm font-mono text-slate-300 bg-slate-900/60 rounded-lg px-3 py-2 mt-3 break-all">{last.error}</p>
+                    <p className="text-sm font-mono text-slate-300 bg-slate-900/60 rounded-lg px-3 py-2 mt-3 break-all whitespace-pre-wrap max-h-60 overflow-auto">{last.error}</p>
                 )}
-                {last ? (
+                {job ? service.last_ping_at && (
+                    <p className="text-sm text-slate-400 mt-3">Last report {formatTime(service.last_ping_at)}.</p>
+                ) : last ? (
                     <p className="text-sm text-slate-400 mt-3">
                         Last checked {formatTime(last.checked_at)}
                         {last.is_up && `, answered in ${formatMs(last.response_time_ms)}`}
@@ -111,6 +141,9 @@ function ServiceView() {
                     <p className="text-sm text-slate-400 mt-3">No check has come in yet.</p>
                 )}
             </div>
+
+            {/* The address of a job */}
+            {data.ping_path && <JobAddress address={window.location.origin + data.ping_path} />}
 
             {/* Uptime */}
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -123,7 +156,7 @@ function ServiceView() {
             </div>
 
             {/* Response times */}
-            <div className="glass-card p-5">
+            {!job && <div className="glass-card p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <h2 className="text-lg font-semibold text-white">Response time</h2>
                     <div className="flex rounded-lg border border-slate-700 overflow-hidden" role="group" aria-label="Time range">
@@ -144,11 +177,11 @@ function ServiceView() {
                 ) : (
                     <p className="text-sm text-slate-400 py-8 text-center">No checks in this time range.</p>
                 )}
-            </div>
+            </div>}
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className={`grid grid-cols-1 gap-6 ${job ? '' : 'lg:grid-cols-2'}`}>
                 {/* Failed checks */}
-                <div className="glass-card p-5">
+                {!job && <div className="glass-card p-5">
                     <h2 className="text-lg font-semibold text-white">Failed checks</h2>
                     <p className="text-xs text-slate-400 mb-3">From the last 7 days, newest first</p>
                     {data.failures.length > 0 ? (
@@ -166,7 +199,7 @@ function ServiceView() {
                     ) : (
                         <p className="text-sm text-slate-400">No check failed.</p>
                     )}
-                </div>
+                </div>}
 
                 {/* Incidents */}
                 <div className="glass-card p-5">
@@ -184,6 +217,9 @@ function ServiceView() {
                                         Started {formatTime(i.started_at)}
                                         {i.resolved_at && `, resolved ${formatTime(i.resolved_at)}`}
                                     </p>
+                                    {i.changes?.map((c) => (
+                                        <p key={c.id} className="text-xs text-amber-300 mt-0.5 break-words">{changeBefore(c, i.started_at)}</p>
+                                    ))}
                                 </li>
                             ))}
                         </ul>
@@ -192,6 +228,50 @@ function ServiceView() {
                     )}
                 </div>
             </div>
+
+            {/* Changes */}
+            {data.changes.length > 0 && (
+                <div className="glass-card p-5">
+                    <h2 className="text-lg font-semibold text-white mb-3">What changed</h2>
+                    <ul className="divide-y divide-slate-700/40">
+                        {data.changes.map((c) => (
+                            <li key={c.id} className="py-2.5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
+                                <span className="text-sm text-white break-all">{changeText(c)}</span>
+                                <span className="text-xs text-slate-400 whitespace-nowrap">{formatTime(c.happened_at)}</span>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+
+            {/* Badges */}
+            {service.is_public && (
+                <div className="glass-card p-5 space-y-3">
+                    <h2 className="text-lg font-semibold text-white">Badges for a README</h2>
+                    <CopyField label="Status" value={badgeMarkdown(window.location.origin, service.id, 'status', service.name)} />
+                    <CopyField label="Uptime" value={badgeMarkdown(window.location.origin, service.id, 'uptime', service.name)} />
+                </div>
+            )}
         </div>
+    );
+}
+
+// JobAddress shows what a scheduled job calls when it is done
+function JobAddress({ address }: { address: string }) {
+    return (
+        <section className="glass-card p-5 space-y-3" aria-label="How the job reports">
+            <h2 className="text-lg font-semibold text-white">How the job reports</h2>
+            <p className="text-sm text-slate-400">
+                The job calls this address when it is done. At the end it takes <code>/fail</code> or the job’s exit code, which is what the crontab line does.
+                Keep it to yourself: whoever has it can say that the job ran.
+            </p>
+            <CopyField label="Address" value={address} />
+            <CopyField label="Example for a crontab" value={crontabLine(address)} />
+            <p className="text-sm text-slate-400">
+                <a href="https://github.com/stealthy-developer/UptimeHub/blob/main/docs/scheduled-jobs.md" target="_blank" rel="noreferrer" className="text-brand-400 hover:text-brand-300">
+                    Examples for Kubernetes, systemd, Windows and more
+                </a>
+            </p>
+        </section>
     );
 }

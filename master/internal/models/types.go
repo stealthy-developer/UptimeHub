@@ -8,14 +8,15 @@ import (
 	"github.com/google/uuid"
 )
 
-// JSON is a custom type for JSONB columns
+// JSON is a custom type for JSONB columns (text in SQLite)
 type JSON map[string]interface{}
 
 func (j JSON) Value() (driver.Value, error) {
 	if j == nil {
 		return "{}", nil
 	}
-	return json.Marshal(j)
+	b, err := json.Marshal(j)
+	return string(b), err
 }
 
 func (j *JSON) Scan(value interface{}) error {
@@ -30,7 +31,8 @@ func (j *JSON) Scan(value interface{}) error {
 	return json.Unmarshal(bytes, j)
 }
 
-// UUIDArray is a custom type for UUID[] columns in PostgreSQL
+// UUIDArray is a custom type for UUID[] columns in PostgreSQL. SQLite stores
+// the same notation, {"id","id"}, as text.
 type UUIDArray []uuid.UUID
 
 func (a UUIDArray) Value() (driver.Value, error) {

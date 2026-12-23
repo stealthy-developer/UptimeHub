@@ -59,14 +59,16 @@ gh label create "docker"           --color 2496ED --force
 ## Starter issues
 
 A handful of open, well-described issues makes it much easier for a first
-contributor to start. Good candidates from the roadmap:
+contributor to start. Good candidates:
 
-- `good first issue`: add a Discord alert channel (copy the Slack notifier)
-- `good first issue`: SVG status badge endpoint, `GET /api/status/:id/badge.svg`
-- `good first issue`: `monitoring.interval` and `monitoring.timeout` discovery annotations
-- `help wanted`: TLS certificate expiry checks for HTTPS services
+- `good first issue`: add another alert channel, such as Mattermost or Pushover
+  (copy `sendNtfy` in `master/internal/notifier/chat.go`)
+- `good first issue`: `monitoring.timeout` and `monitoring.retries` discovery annotations
+  (next to `monitoring.interval`)
+- `help wanted`: the status page in other languages
 - `help wanted`: response time chart per service on the status page
-- `help wanted`: show pod restarts and CrashLoopBackOff next to a down service
+- `help wanted`: a check that looks for a word in the answer of a website
+- `help wanted`: a tool to move from the data file to PostgreSQL
 
 For each, say what to change, where in the code, and how to test it.
 

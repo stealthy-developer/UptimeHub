@@ -7,6 +7,9 @@ metadata:
     {{- include "uptimehub.labels" . | nindent 4 }}
     app.kubernetes.io/component: master
 spec:
+  {{- if and (include "uptimehub.sqlite" .) (gt (int .Values.master.replicaCount) 1) }}
+  {{- fail "sqlite.enabled needs master.replicaCount=1: two masters can't share one data file" }}
+  {{- end }}
   replicas: {{ .Values.master.replicaCount }}
   strategy:
     # Background workers (aggregation, retention) must not run twice
@@ -35,6 +38,9 @@ spec:
       {{- with .Values.master.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
+        {{- if and (include "uptimehub.sqlite" $) (not (hasKey . "fsGroup")) }}
+        fsGroup: 65532 # so that the master may write to its volume
+        {{- end }}
       {{- end }}
       containers:
         - name: master
@@ -49,6 +55,14 @@ spec:
               value: {{ .Values.master.env | quote }}
             - name: APP_PORT
               value: {{ .Values.master.port | quote }}
+            {{- if include "uptimehub.sqlite" . }}
+            - name: DB_DRIVER
+              value: sqlite
+            - name: SQLITE_PATH
+              value: /data/uptimehub.db
+            {{- else }}
+            - name: DB_DRIVER
+              value: postgres
             - name: DB_HOST
               value: {{ include "uptimehub.db.host" . | quote }}
             - name: DB_PORT
@@ -64,6 +78,7 @@ spec:
                 secretKeyRef:
                   name: {{ include "uptimehub.db.secretName" . }}
                   key: {{ include "uptimehub.db.secretKey" . }}
+            {{- end }}
             - name: JWT_SECRET
               valueFrom:
                 secretKeyRef:
@@ -78,7 +93,11 @@ spec:
                   key: ADMIN_PASSWORD
                   optional: true
             - name: CORS_ORIGINS
-              value: {{ .Values.master.corsOrigins | default (ternary (printf "%s://%s" (ternary "https" "http" (not (empty .Values.ingress.tls))) .Values.ingress.host) "http://localhost:3000" .Values.ingress.enabled) | quote }}
+              value: {{ .Values.master.corsOrigins | default (ternary (printf "%s://%s" (ternary "https" "http" (not (empty .Values.ingress.tls))) .Values.ingress.host) "" .Values.ingress.enabled) | quote }}
+            {{- with .Values.master.trustedProxies }}
+            - name: TRUSTED_PROXIES
+              value: {{ . | quote }}
+            {{- end }}
             {{- with include "uptimehub.publicUrl" . }}
             - name: PUBLIC_URL
               value: {{ . | quote }}
@@ -98,6 +117,14 @@ spec:
             - name: BUILTIN_CHECKS
               value: {{ .Values.master.builtinChecks | quote }}
             {{- end }}
+            {{- if kindIs "bool" .Values.master.alertGrouping }}
+            - name: ALERT_GROUPING
+              value: {{ .Values.master.alertGrouping | quote }}
+            {{- end }}
+            {{- if not (kindIs "invalid" .Values.master.certWarnDays) }}
+            - name: CERT_WARN_DAYS
+              value: {{ .Values.master.certWarnDays | quote }}
+            {{- end }}
             - name: AGENT_OFFLINE_AFTER
               value: {{ .Values.master.agentOfflineAfter | quote }}
             - name: LOG_FORMAT
@@ -111,6 +138,79 @@ spec:
                   name: {{ include "uptimehub.master.secretName" . }}
                   key: METRICS_TOKEN
                   optional: true
+            {{- end }}
+            {{- with .Values.master.oidc }}
+            {{- if .issuer }}
+            - name: OIDC_ISSUER
+              value: {{ .issuer | quote }}
+            - name: OIDC_CLIENT_ID
+              value: {{ required "master.oidc.issuer needs master.oidc.clientId" .clientId | quote }}
+            - name: OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "uptimehub.master.secretName" $ }}
+                  key: OIDC_CLIENT_SECRET
+                  optional: true
+            {{- range $name, $value := dict "OIDC_NAME" .name "OIDC_SCOPES" .scopes "OIDC_GROUPS_CLAIM" .groupsClaim "OIDC_ADMIN_GROUPS" (join "," .adminGroups) "OIDC_VIEWER_GROUPS" (join "," .viewerGroups) "OIDC_DEFAULT_ROLE" .defaultRole "OIDC_TRUST_EMAIL" (ternary "true" "" (eq true .trustEmail)) }}
+            {{- if $value }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if eq (toString .Values.master.passwordLogin) "false" }}
+            - name: PASSWORD_LOGIN
+              value: "false"
+            {{- end }}
+            {{- with .Values.master.statusCopy }}
+            {{- if .to }}
+            - name: STATUS_COPY_TO
+              value: {{ .to | quote }}
+            {{- if .accessKeyId }}
+            - name: STATUS_COPY_ACCESS_KEY_ID
+              value: {{ .accessKeyId | quote }}
+            {{- end }}
+            {{- range $name := ternary (list "STATUS_COPY_SECRET_ACCESS_KEY") (list "STATUS_COPY_ACCESS_KEY_ID" "STATUS_COPY_SECRET_ACCESS_KEY") (not (empty .accessKeyId)) }}
+            - name: {{ $name }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "uptimehub.master.secretName" $ }}
+                  key: {{ $name }}
+            {{- end }}
+            {{- range $name, $value := dict "STATUS_COPY_ENDPOINT" .endpoint "STATUS_COPY_REGION" .region "STATUS_COPY_URL" .url "STATUS_COPY_INTERVAL" .interval }}
+            {{- if $value }}
+            - name: {{ $name }}
+              value: {{ $value | toString | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.master.smtp }}
+            {{- if .host }}
+            {{- if not (include "uptimehub.publicUrl" $) }}
+            {{- fail "master.smtp.host needs master.publicUrl or the Ingress: the emails link to the status page" }}
+            {{- end }}
+            - name: SMTP_HOST
+              value: {{ .host | quote }}
+            - name: SMTP_PORT
+              value: {{ .port | default 587 | toString | quote }}
+            - name: SMTP_FROM
+              value: {{ required "master.smtp.host needs master.smtp.from" .from | quote }}
+            {{- if .user }}
+            - name: SMTP_USER
+              value: {{ .user | quote }}
+            - name: SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "uptimehub.master.secretName" $ }}
+                  key: SMTP_PASSWORD
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.config }}
+            - name: CONFIG_FILE
+              value: /etc/uptimehub/uptimehub.yaml
             {{- end }}
             {{- with .Values.master.extraEnv }}
             {{- toYaml . | nindent 12 }}
@@ -134,9 +234,28 @@ spec:
           volumeMounts:
             - name: tmp
               mountPath: /tmp
+            {{- if include "uptimehub.sqlite" . }}
+            - name: data
+              mountPath: /data
+            {{- end }}
+            {{- if .Values.config }}
+            - name: config # the whole folder, so that changes arrive without a restart
+              mountPath: /etc/uptimehub
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.config }}
+        - name: config
+          configMap:
+            name: {{ include "uptimehub.master.fullname" . }}-config
+        {{- end }}
+        {{- if include "uptimehub.sqlite" . }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.sqlite.existingClaim | default (printf "%s-data" (include "uptimehub.master.fullname" .)) }}
+        {{- end }}
       {{- with .Values.master.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}

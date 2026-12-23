@@ -15,8 +15,8 @@ jobs:
     name: Full-stack chart (lint + render)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
       - name: Lint
         run: helm lint deploy/helm/uptimehub
       - name: Render default values
@@ -42,7 +42,7 @@ jobs:
             --set metrics.grafanaDashboard.enabled=true > /tmp/monitoring.yaml
           grep -A1 'name: METRICS_SERVICES' /tmp/monitoring.yaml | grep -q '"true"'
           # The files arrive whole and valid
-          yq -e 'select(.kind == "PrometheusRule") | .spec.groups[0].rules | length == 4' /tmp/monitoring.yaml
+          yq -e 'select(.kind == "PrometheusRule") | .spec.groups[0].rules | length == 8' /tmp/monitoring.yaml
           yq -e 'select(.kind == "ConfigMap") | .data["uptimehub.json"] | from_json | .uid == "uptimehub"' /tmp/monitoring.yaml
       - name: Private service names stay out of /metrics by default
         run: |
@@ -53,6 +53,72 @@ jobs:
           test "$(yq ea '[select(.kind == "Deployment")] | length' /tmp/default.yaml)" = 1
           test "$(yq 'select(.kind == "Ingress") | .spec.rules[0].http.paths[] | .path + " " + .backend.service.name' /tmp/default.yaml)" = "/ t-uptimehub-master"
           test "$(yq 'select(.kind == "Service" and .metadata.name == "t-uptimehub-frontend") | .spec.selector."app.kubernetes.io/component"' /tmp/default.yaml)" = master
+      - name: Data in a file, without PostgreSQL
+        run: |
+          helm template t deploy/helm/uptimehub --set sqlite.enabled=true > /tmp/sqlite.yaml
+          if grep -qi 'postgresql\|DB_HOST\|DB_PASSWORD' /tmp/sqlite.yaml; then echo "::error::PostgreSQL is still there"; exit 1; fi
+          test "$(yq 'select(.kind == "PersistentVolumeClaim") | .metadata.name' /tmp/sqlite.yaml)" = t-uptimehub-master-data
+          test "$(yq 'select(.kind == "Deployment") | .spec.template.spec.volumes[] | select(.name == "data") | .persistentVolumeClaim.claimName' /tmp/sqlite.yaml)" = t-uptimehub-master-data
+          test "$(yq 'select(.kind == "Deployment") | .spec.template.spec.securityContext.fsGroup' /tmp/sqlite.yaml)" = 65532
+          if helm template t deploy/helm/uptimehub --set sqlite.enabled=true --set master.replicaCount=2 > /dev/null 2>&1; then echo "::error::two masters on one file"; exit 1; fi
+      - name: The agent reads workloads only when asked to
+        run: |
+          render() { helm template t "$@" | yq 'select(.kind == "ClusterRole") | .rules[].resources[]'; }
+          agent="--set agent.enabled=true --set agent.enrollmentToken=x"
+          test "$(render deploy/helm/uptimehub $agent | tr '\n' ' ')" = "services ingresses httproutes "
+          render deploy/helm/uptimehub $agent --set agent.watchChanges=true | grep -qx deployments
+          agent="--set master.url=https://x.example.com --set master.enrollmentToken=x"
+          test "$(render deploy/helm/uptimehub-agent $agent | tr '\n' ' ')" = "services ingresses httproutes "
+          render deploy/helm/uptimehub-agent $agent --set agent.watchChanges=true | grep -qx deployments
+      - name: Single sign-on
+        run: |
+          oidc="--set master.publicUrl=https://status.example.com --set master.oidc.issuer=https://login.example.com --set master.oidc.clientId=uptimehub --set master.oidc.clientSecret=very-secret"
+          helm template t deploy/helm/uptimehub $oidc --set 'master.oidc.adminGroups={ops,sre}' --set master.passwordLogin=false > /tmp/sso.yaml
+          env() { yq "select(.kind == \"Deployment\") | .spec.template.spec.containers[0].env[] | select(.name == \"$1\") | .value" /tmp/sso.yaml; }
+          test "$(env OIDC_ISSUER)" = https://login.example.com
+          test "$(env OIDC_ADMIN_GROUPS)" = ops,sre
+          test "$(env PASSWORD_LOGIN)" = false
+          test -z "$(env OIDC_VIEWER_GROUPS)"
+          if grep -q very-secret /tmp/sso.yaml; then echo "::error::the client secret is readable outside the Secret"; exit 1; fi
+          if helm template t deploy/helm/uptimehub | grep -q OIDC_; then echo "::error::single sign-on is on by default"; exit 1; fi
+      - name: A copy of the status page
+        run: |
+          copy="--set master.statusCopy.to=s3://status --set master.statusCopy.endpoint=https://storage.example.com --set master.statusCopy.accessKeyId=key --set master.statusCopy.secretAccessKey=very-secret"
+          helm template t deploy/helm/uptimehub $copy > /tmp/copy.yaml
+          env() { yq "select(.kind == \"Deployment\") | .spec.template.spec.containers[0].env[] | select(.name == \"$1\") | $2" "$3"; }
+          test "$(env STATUS_COPY_TO .value /tmp/copy.yaml)" = s3://status
+          test "$(env STATUS_COPY_INTERVAL .value /tmp/copy.yaml)" = 60
+          test "$(env STATUS_COPY_SECRET_ACCESS_KEY .valueFrom.secretKeyRef.name /tmp/copy.yaml)" = t-uptimehub
+          if grep -q very-secret /tmp/copy.yaml; then echo "::error::the key is readable outside the Secret"; exit 1; fi
+          # Both keys from a Secret that is there already
+          helm template t deploy/helm/uptimehub --set master.statusCopy.to=s3://status --set master.existingSecret=mine > /tmp/copy2.yaml
+          test "$(env STATUS_COPY_ACCESS_KEY_ID .valueFrom.secretKeyRef.name /tmp/copy2.yaml)" = mine
+          if helm template t deploy/helm/uptimehub | grep -q STATUS_COPY_; then echo "::error::the copy is on by default"; exit 1; fi
+      - name: News by email for visitors
+        run: |
+          mail="--set master.smtp.host=smtp.example.com --set master.smtp.from=status@example.com --set master.smtp.user=me --set master.smtp.password=very-secret"
+          helm template t deploy/helm/uptimehub $mail --set master.publicUrl=https://status.example.com > /tmp/mail.yaml
+          env() { yq "select(.kind == \"Deployment\") | .spec.template.spec.containers[0].env[] | select(.name == \"$1\") | $2" /tmp/mail.yaml; }
+          test "$(env SMTP_HOST .value)" = smtp.example.com
+          test "$(env SMTP_PORT .value)" = 587
+          test "$(env SMTP_PASSWORD .valueFrom.secretKeyRef.name)" = t-uptimehub
+          if grep -q very-secret /tmp/mail.yaml; then echo "::error::the password is readable outside the Secret"; exit 1; fi
+          if helm template t deploy/helm/uptimehub $mail > /dev/null 2>&1; then echo "::error::emails without an address to link to"; exit 1; fi
+          if helm template t deploy/helm/uptimehub | grep -q "SMTP_\|CONFIG_FILE"; then echo "::error::on by default"; exit 1; fi
+      - name: Setup from a file
+        run: |
+          cat > /tmp/config-values.yaml << 'YAML'
+          config:
+            services:
+              - { name: Website, url: "https://www.example.com" }
+            alerts:
+              - { name: Operations, type: slack, config: { webhook_url: "${SLACK_WEBHOOK_URL}" } }
+          YAML
+          helm template t deploy/helm/uptimehub -f /tmp/config-values.yaml > /tmp/config.yaml
+          yq 'select(.kind == "ConfigMap") | .data["uptimehub.yaml"]' /tmp/config.yaml > /tmp/uptimehub.yaml
+          test "$(yq '.services[0].name' /tmp/uptimehub.yaml)" = Website
+          test "$(yq '.alerts[0].config.webhook_url' /tmp/uptimehub.yaml)" = '${SLACK_WEBHOOK_URL}'
+          test "$(yq 'select(.kind == "Deployment") | .spec.template.spec.volumes[] | select(.name == "config") | .configMap.name' /tmp/config.yaml)" = t-uptimehub-master-config
       - name: Upgrade from 0.1.1 with --reuse-values
         # Helm then renders with the old values, which lack newer keys and
         # still ask for the separate frontend
@@ -71,3 +137,5 @@ jobs:
             --set agent.enabled=true --set agent.enrollmentToken=x \
             --set metrics.grafanaDashboard.enabled=true \
             | ./kubeconform -strict -summary
+          helm template t deploy/helm/uptimehub --set sqlite.enabled=true | ./kubeconform -strict -summary
+          ./kubeconform -strict -summary /tmp/mail.yaml /tmp/config.yaml

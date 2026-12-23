@@ -1,11 +1,7 @@
 package notifier
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
@@ -27,6 +23,18 @@ type WebhookPayload struct {
 	StartedAt  time.Time       `json:"started_at"`
 	ResolvedAt *time.Time      `json:"resolved_at"`
 	Service    *WebhookService `json:"service,omitempty"`
+	// OutageID is the same for incidents that belong to one outage
+	OutageID string `json:"outage_id,omitempty"`
+	// Changes are what happened to the service just before, newest first
+	Changes []WebhookChange `json:"changes,omitempty"`
+	// Drill is true for a fire drill: nothing is wrong
+	Drill bool `json:"drill,omitempty"`
+}
+
+type WebhookChange struct {
+	Kind       string    `json:"kind"`
+	Summary    string    `json:"summary"`
+	HappenedAt time.Time `json:"happened_at"`
 }
 
 type WebhookService struct {
@@ -46,6 +54,13 @@ func newWebhookPayload(incident *models.Incident) WebhookPayload {
 		Cause:       incident.Cause,
 		StartedAt:   incident.StartedAt,
 		ResolvedAt:  incident.ResolvedAt,
+		Drill:       incident.Drill,
+	}
+	if incident.OutageID != nil {
+		p.OutageID = incident.OutageID.String()
+	}
+	for _, change := range incident.Changes {
+		p.Changes = append(p.Changes, WebhookChange{Kind: change.Kind, Summary: change.Text(), HappenedAt: change.HappenedAt})
 	}
 	if incident.Service != nil {
 		p.Service = &WebhookService{
@@ -76,35 +91,10 @@ func (s *Service) sendWebhook(channel models.NotificationChannel, incident *mode
 	// Send the incident as JSON payload
 	payload := newWebhookPayload(incident)
 	payload.URL = s.serviceLink(incident)
-	payloadBytes, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.URL, bytes.NewReader(payloadBytes))
-	if err != nil {
-		return err
-	}
-
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "UptimeHub-Notifier")
-	req.Header.Set("X-UptimeHub-Event", incident.Status)
-
+	headers := map[string]string{"X-UptimeHub-Event": incident.Status}
 	for k, v := range cfg.Headers {
-		req.Header.Set(k, v)
+		headers[k] = v
 	}
-
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode >= 400 {
-		return fmt.Errorf("webhook failed with status: %d", resp.StatusCode)
-	}
-
-	return nil
+	return postJSON("the webhook", cfg.URL, payload, headers)
 }

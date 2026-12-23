@@ -15,6 +15,8 @@ frontend/build
 frontend/.turbo
 frontend/coverage
 frontend/*.tsbuildinfo
+# Written by every `next build`, `next dev` and `npm run typecheck`
+frontend/next-env.d.ts
 
 # Editors / OS
 .DS_Store
@@ -28,3 +30,6 @@ scripts/screenshots/out
 # Built web pages, embedded in the master
 master/internal/web/dist/*
 !master/internal/web/dist/README.md
+
+# Data of `make master-run-file`
+master/uptimehub.db*

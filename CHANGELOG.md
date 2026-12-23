@@ -7,6 +7,314 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [Unreleased]
 
+### Changed
+
+- The web pages are built with Next.js 16. They look the same and work in the same browsers as
+  before. Next.js 15 gets no security fixes after January 2027.
+
+## [0.9.0] - 2026-12-23
+
+Backups that didn't run, visitors who want to know, and a setup that lives in Git.
+
+### Upgrade notes
+
+- Nothing has to be changed. News by email and the file are off until you set them up.
+- The database gets two tables and a few columns. Incidents and maintenance from before
+  the upgrade are never sent to visitors.
+- **Going back to 0.8.0** works. Delete scheduled jobs first: 0.8.0 doesn't know them and
+  would report them as down.
+- `GET /api/admin/services` can now have services with the type `heartbeat` and without a `url`, and
+  with the source `file`. Those can't be changed through the API (409).
+
+### Added
+
+- **Scheduled jobs** ([how](docs/scheduled-jobs.md)): a backup or another cron job calls an address
+  when it is done. An alert goes out when that call is late, or says that the job failed.
+- **News by email for visitors** ([how](docs/visitor-emails.md)): people sign up on the status page and hear
+  about incidents and planned maintenance of public services. They confirm their address first, and
+  stop the emails with one click, which deletes it. Needs a mail server (`SMTP_HOST`, `SMTP_FROM`).
+- **Setup from a file** ([how](docs/config-file.md)): services, alert channels and the look of the status page in
+  one YAML file (`CONFIG_FILE`), read again whenever it changes. **Admin → Services** has your
+  present setup as a file to start with, and `server check-config` finds mistakes in a pull request.
+- Helm: `master.smtp` and `config`.
+- Metrics `uptimehub_subscribers`, `uptimehub_visitor_mail_failing` and `uptimehub_config_file_ok`, and alert rules
+  for the last two.
+
+### Changed
+
+- When the time of planned maintenance is changed, visitors who get emails hear about the new
+  time.
+
+### Fixed
+
+- Alerts by email now have a date and an ID, which some mail servers insist on, and letters such as
+  é arrive whole in the subject. Port 465 works.
+
+## [0.8.0] - 2026-12-23
+
+Steady and safe for strangers to run. Sessions, sign-in limits and pages are harder
+to misuse, an outage can't get lost any more, and there is a way back in when
+a password is lost.
+
+### Upgrade notes
+
+- **Everybody signs in once more** after the upgrade, because the session moved to a
+  cookie. API keys and tokens in scripts keep working.
+- **Proxies:** `X-Forwarded-For` is now only believed from proxies in private
+  networks. Until now any address was believed. If the last proxy in front of
+  UptimeHub is on the internet, or a CDN is in front of your own proxy, list their
+  address ranges in `TRUSTED_PROXIES` ([more](docs/operations.md#behind-a-proxy)). Otherwise
+  the limit on failed sign-ins counts all visitors as one.
+- **`CORS_ORIGINS`** no longer contains `http://localhost:3000` in production. This only
+  matters if you host the pages on another address than the API: list it, and
+  keep both on the same site.
+- **Pages run only their own scripts.** If your proxy adds a script to them, let it
+  replace the `Content-Security-Policy` header.
+- **Planned maintenance no longer counts as downtime.** The uptime of the last 7
+  days is worked out again when the new version starts, so it may go up. Older days
+  stay as they are.
+- `GET /api/admin/incidents` returns the newest 200 and all open ones; use `limit` and
+  `before` for more. `POST /api/admin/sso/finish`, which only the sign-in
+  page used, is gone. Lists answer with an error (500) when the database can't be
+  read, instead of being empty.
+- Numbers of a service that make no sense are refused, such as a timeout of more
+  than 300 seconds or an interval of more than a day. Existing services stay as they are.
+- The database gets one column (`alert_logs.title`) and an index. Going back to
+  0.7.0 works; people sign in once more.
+- Agents of older versions keep working.
+
+### Added
+
+- **`server reset-password`** sets a new password from the command line when nobody
+  can sign in any more.
+- **Sign out everywhere else** under **Admin → Account**.
+- **Sent alerts** under **Admin → Alerts**: the last 50, to which channel, and
+  whether they arrived.
+- Incidents can be corrected, deleted, opened again and tied to a service.
+- Agents show their version, whether they are older than the server, and when
+  their clock is wrong. One that is gone can be removed.
+- [Running UptimeHub](docs/operations.md): upgrades, backup and restore, a lost password,
+  proxies, and a checklist before you open it to the internet.
+- The status page shows the uptime of the last 30 days on phones too.
+
+### Changed
+
+- The status page says "There Is an Open Incident" when there is one and all services
+  are up. It said "All Systems Operational" above it.
+- Viewers no longer see buttons that they can't use.
+- After signing in you come back to the page that you wanted to open.
+- The admin pages say when the server or its database doesn't answer, instead of asking you to sign in again.
+- Helm: `master.trustedProxies`.
+
+### Fixed
+
+- A database that was away for a moment could leave a service down without an incident,
+  and nobody was told. The status and its incident are now stored together, and
+  tried again with the next check.
+- An agent whose clock is ahead hid what its services did until that time had come.
+- An agent that was restarted after it had been offline sent no alert that it is back.
+- An agent's version was forgotten with its first heartbeat.
+- An incident that was opened again still had its old end.
+- On phones and with screen readers, form fields were not connected to their labels.
+
+### Security
+
+- Sessions are in a cookie that scripts can't read (`HttpOnly`, `SameSite=Strict`), and
+  changes need a header that no other site can send. Before, a script on the page
+  could have read the session.
+- Nobody can lock you out by guessing your password: a browser that you have signed in with
+  is counted by itself.
+- Pages have a Content-Security-Policy, and the admin pages can't be shown inside
+  another site.
+- Requests have a size limit, and slow ones end.
+- Trying out passwords in the form to change your password is limited too.
+
+## [0.7.0] - 2026-12-22
+
+A status page that outlives your server. UptimeHub can keep a copy of it somewhere
+else, for the moment people need it most.
+
+### Upgrade notes
+
+- Nothing changes until you set up the copy, and nothing has to be done. The
+  database stays as it is, and going back to 0.6.0 works.
+- Agents don't change. Those of older versions keep working.
+- `/api/status` and `/api/maintenance` now answer with an error (500) when the
+  database can't be read. Until now they said that there are no services and no
+  maintenance.
+
+### Added
+
+- **A copy of the status page** in the cloud storage of any provider that speaks the S3
+  protocol, or in a folder. It is one small page with everything in it, renewed
+  every minute. It shows what the public status page shows and nothing else, and it says
+  so itself when it is out of date ([how](docs/status-page-copy.md)).
+- **Admin → Status page** shows how copying goes, looks whether people can really
+  open the copy, and has a button to copy right away.
+- An alert when copying has failed for 15 minutes, a metric
+  (`uptimehub_status_copy_timestamp_seconds`) and an alert rule for Prometheus.
+
+### Changed
+
+- The status page reads the history of all services at once, not one after the other,
+  so it answers faster when there are many.
+
+## [0.6.0] - 2026-12-22
+
+For teams. Sign in with the company login, let pipelines use the API, set services
+up from the cluster, and give the status page your own name.
+
+### Upgrade notes
+
+- **The agent's role may now also list HTTPRoutes** of the Gateway API, next to
+  Services and Ingresses. Only labelled ones are used, and clusters without the
+  Gateway API see no difference. If you manage the role yourself, add `list` on
+  `httproutes` in `gateway.networking.k8s.io`; without it everything else works.
+- **If you already label HTTPRoutes** with `monitoring.enabled=true`, their
+  hostnames appear as private services after the agent's upgrade.
+- The pages no longer load fonts from Google. They use the ones on the visitor's
+  device, so they look a little different, and nobody but your server sees who
+  opens the status page.
+- With no public services, the status page now says "No services here yet"
+  instead of "All Systems Operational".
+- The database gets two tables (`api_keys`, `sites`) and two columns. Nothing is
+  removed, and going back to 0.5.0 works. People who only have single sign-on
+  can't sign in there.
+- Agents of older versions keep working. Upgrade them to use the new annotations
+  and HTTPRoutes.
+
+### Added
+
+- **Single sign-on** with any OpenID Connect provider, by account or by group, and
+  a setting that turns passwords off. It is off until you set it up
+  ([how](docs/single-sign-on.md)).
+- **API keys** for scripts and pipelines: read-only or not, with an end date and
+  the day they were last used.
+- **Annotations** `monitoring.name`, `monitoring.group` and `monitoring.interval`,
+  and `monitoring.public` where the agent allows it (`agent.allowPublic`).
+- **Gateway API:** labelled HTTPRoutes are found and checked at their hostnames.
+- **Your own status page:** name, logo, color, a short text and a link to your
+  website, under **Admin → Status page**.
+- **Badges** with the status or uptime of a public service, or of all of them.
+- **A feed** of incidents and planned maintenance at `/feed.atom`.
+
+### Fixed
+
+- "Last updated" on the status page was the time the page was drawn, also when the
+  server didn't answer any more. It is now the time of the data, and the page says
+  when it can't reach the server.
+- One new service that wasn't checked yet turned the whole status page to "Status
+  Unknown".
+
+## [0.5.0] - 2026-12-22
+
+Smarter about outages. One failing server or network is one alert instead of
+twenty, the alert says what changed just before, and certificates that forgot to
+renew are noticed while there is still time.
+
+### Upgrade notes
+
+- **Services that fail together now share one alert.** Services of the same
+  agent that go down within 10 minutes of each other are one outage: "5 services
+  are down", with their names and reasons, and one more alert when they are back.
+  A single service that fails is told about right away, as before. An alert only
+  waits, 45 seconds at most, while other services of that agent have begun to
+  fail too. `ALERT_GROUPING=false` (Helm: `master.alertGrouping=false`) goes back
+  to one alert for every service.
+- **Webhooks still get one message for every service**, in the form they had,
+  with a few more fields. So scripts and ticket systems keep working.
+- **Certificates of https addresses get a warning** 14 days before they run out,
+  and again 7, 3 and 1 days before. After the upgrade, one that is already that
+  close is told about within the hour. `CERT_WARN_DAYS=0` turns this off.
+- An alert that a channel doesn't accept is sent again after 10 seconds, 1 minute
+  and 5 minutes. Until now it was lost.
+- Deleting a service closes its open incident, and so does removing its label in
+  Kubernetes. Until now it stayed open for good.
+- The database gets a few more columns and a table (`changes`). Nothing is
+  removed, and going back to 0.4.0 works. No alert is sent twice for incidents
+  from before the upgrade.
+- Agents of older versions keep working. Upgrade them too to get certificate
+  warnings for the services they check.
+
+### Added
+
+- **What changed just before.** Alerts, incidents and the service's page name a
+  new version, a restart, new settings, a new certificate or another address:
+  "Changed 4m before: New version: shop:1.4 → shop:1.5".
+  - Docker: nothing to set up, for containers next to UptimeHub that it checks.
+  - Kubernetes: turn it on with `agent.watchChanges=true`. The agent may then
+    also list Deployments, StatefulSets and DaemonSets, which is why it is off
+    until you ask. Only the names of images and a hash of the other settings leave
+    the cluster.
+- **Fire drill.** Under **Alerting**, play an outage of a service: every enabled
+  channel gets the alert, marked as a drill, and the page shows which ones took
+  it, how fast, and how long a real outage would take to be noticed.
+- **Hint when everything is down.** When nothing an agent checks works any more,
+  the alert points at the agent's own network.
+- **Certificates on each service's page**, and in the metrics as
+  `uptimehub_service_certificate_expiry_timestamp_seconds`, with an alert rule.
+- Alerts that were due when UptimeHub was restarted are sent after the restart.
+
+### Changed
+
+- The master waits up to 40 seconds for a PostgreSQL server that is still
+  starting. On a fresh Helm install it restarted a few times instead.
+- The incidents page shows services that failed together as one group.
+- Checks open a new connection at least every 10 minutes, so that a renewed
+  certificate, or one that ran out, is noticed.
+
+## [0.4.0] - 2026-12-22
+
+One server is enough. UptimeHub now runs as a single container with its data in
+one file, and finds the containers next to it. PostgreSQL works as before.
+
+```bash
+docker run -d --name uptimehub --restart unless-stopped -p 8080:8080 -v uptimehub:/data \
+  ghcr.io/stealthy-developer/uptimehub-master:0.4.0
+```
+
+### Upgrade notes
+
+- **Installs with PostgreSQL stay on PostgreSQL**, and nothing has to be done.
+  The image looks for any `DB_*` setting (`DB_HOST`, `DB_PASSWORD` and so on)
+  and only uses a file when there is none. If you run the image without any of
+  them, against a database on `localhost`, set `DB_DRIVER=postgres`.
+- There is no tool yet to move the data from PostgreSQL to a file, or back.
+- The database schema didn't change, so going back to 0.3.0 works. Services of
+  the new type "container" and channels of the new types fail there.
+- Webhooks and Slack count an answer of 300 or more as a failure now, instead of
+  400 or more.
+- The API refuses to save a channel of an unknown type. Until now it was saved,
+  and every alert to it failed.
+
+### Added
+
+- **Data in one file.** Without a `DB_*` setting, the container keeps
+  everything in `/data/uptimehub.db` (SQLite). The secret that signs sessions
+  is made and kept there too, so there is nothing to configure. With 100
+  services that needs about 10 MB of memory. Helm: `sqlite.enabled=true` for a new
+  install.
+- **Backups while it runs:**
+  `docker exec uptimehub /server backup - > uptimehub-backup.db`
+- **Docker containers.** With `DOCKER_HOST` set, containers with the label
+  `uptimehub.enable=true` are watched by themselves, and the Services page lists
+  the running containers that nobody is watching, with a button to change that.
+  A container is up while it runs and its health check passes, and an alert says
+  why it isn't: "Container stopped (out of memory)".
+  [`deploy/docker/compose.containers.yaml`](deploy/docker/compose.containers.yaml)
+  sets it up so that UptimeHub can read, and never change, what runs.
+- **Alerts through Discord, Telegram, Microsoft Teams and ntfy**, next to email,
+  Slack and webhooks. ntfy sends push messages to a phone without an account.
+- The image has a health check, so `docker ps` shows whether UptimeHub is ready.
+
+### Changed
+
+- The admin pages work on phones: the menu folds away, tables fit the screen,
+  and the buttons of alert channels no longer need a mouse to appear.
+- Testing an alert channel shows the reason when it fails, such as "chat not
+  found", on the page.
+- Errors of alert channels no longer contain the channel's address.
+
 ## [0.3.0] - 2026-12-22
 
 The light release. UptimeHub now runs as two containers instead of four, with
@@ -187,7 +495,13 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.5.0...v0.6.0
+[0.5.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/stealthy-developer/UptimeHub/compare/v0.1.0...v0.1.1

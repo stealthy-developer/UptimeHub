@@ -23,6 +23,9 @@ script=$(curl -fsS "$base/" | grep -oE '/_next/static/[^"]+\.js' | head -1)
 curl -fsS -o /dev/null -D - -H 'Accept-Encoding: gzip' "$base$script" | tr -d '\r' | grep -iE '^(content-encoding|cache-control):' | tee /tmp/script-headers
 grep -qi 'content-encoding: gzip' /tmp/script-headers || fail "scripts are not sent compressed"
 [ "$(curl -s -o /dev/null -w '%{http_code}' "$base/no-such-page")" = 404 ] || fail "an unknown page must be a 404"
+curl -fsS -o /dev/null -D - "$base/admin" | tr -d '\r' > /tmp/page-headers
+grep -qiE "^content-security-policy: .*script-src 'self' 'sha256-.*frame-ancestors 'none'" /tmp/page-headers || fail "admin pages may run any script"
+echo "$(grep -i '^content-security-policy:' /tmp/page-headers | wc -c) bytes of policy"
 old="/admin/services/3f0c2a4e-9d1b-4c58-8a77-0123456789ab"
 curl -s -o /dev/null -w '%{redirect_url}' "$base$old" | grep -q '/admin/services/detail?id=3f0c2a4e' || fail "links in older alerts are broken"
 

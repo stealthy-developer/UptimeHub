@@ -71,6 +71,8 @@ type CheckResultPayload struct {
 	IsUp         bool      `json:"is_up"`
 	ErrorMessage string    `json:"error_message,omitempty"`
 	CheckedAt    time.Time `json:"checked_at"`
+
+	CertExpiresAt *time.Time `json:"cert_expires_at,omitempty"`
 }
 
 // StatusRequest is the batch request body
@@ -116,6 +118,21 @@ type DiscoveredServicePayload struct {
 	Namespace string `json:"namespace"`
 	Type      string `json:"type"`
 	URL       string `json:"url"`
+
+	// What the annotations ask for; left out when they don't
+	Title    *string `json:"title,omitempty"`
+	Group    *string `json:"group,omitempty"`
+	Interval *int    `json:"interval,omitempty"`
+	Public   *bool   `json:"public,omitempty"`
+
+	Release *ReleasePayload `json:"release,omitempty"`
+}
+
+// ReleasePayload describes what runs behind a discovered service
+type ReleasePayload struct {
+	Version string `json:"version"`
+	Setup   string `json:"setup"`
+	Started string `json:"started"`
 }
 
 // DiscoveryRequest is the batch request body for reporting discovered services

@@ -37,6 +37,12 @@ type Config struct {
 	// Kubernetes
 	KubeNamespace string // empty = all namespaces
 	InCluster     bool
+	// WatchChanges reads which images run behind discovered services, so that
+	// alerts can name a new version. It needs permission to list workloads.
+	WatchChanges bool
+	// AllowPublic lets the monitoring.public annotation put a service on the
+	// status page. Off, because then anyone who can annotate a Service can.
+	AllowPublic bool
 
 	// HealthAddr is where /livez, /readyz and /metrics are served
 	// (empty turns them off)
@@ -61,6 +67,8 @@ func Load() *Config {
 		ResultBufferSize:   getEnvInt("RESULT_BUFFER_SIZE", 10000),
 		KubeNamespace:      getEnv("KUBE_NAMESPACE", ""),
 		InCluster:          getEnvBool("IN_CLUSTER", true),
+		WatchChanges:       getEnvBool("WATCH_CHANGES", false),
+		AllowPublic:        getEnvBool("ALLOW_PUBLIC", false),
 		HealthAddr:         getEnv("HEALTH_ADDR", ":8081"),
 	}
 }

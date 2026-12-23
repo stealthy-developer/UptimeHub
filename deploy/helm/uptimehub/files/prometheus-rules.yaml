@@ -37,6 +37,45 @@ groups:
           summary: "Nobody checks {{ $labels.service_name }}"
           description: "{{ $labels.service_name }} has had no check result for 15 minutes. Check that it has an agent in the UptimeHub admin."
 
+      - alert: UptimeHubCertificateExpiring
+        expr: uptimehub_service_certificate_expiry_timestamp_seconds - time() < 14 * 86400
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "The TLS certificate of {{ $labels.service_name }} runs out in {{ $value | humanizeDuration }}"
+          description: "Certificates usually renew themselves well before this. Check what renews this one."
+
+      - alert: UptimeHubStatusCopyOld
+        # Only there when the status page is copied somewhere
+        expr: time() - uptimehub_status_copy_timestamp_seconds > 900
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "The copy of the status page is out of date"
+          description: "UptimeHub can't renew the copy that people read when it is down. Admin → Status page in UptimeHub says why."
+
+      - alert: UptimeHubVisitorMailFailing
+        # Only there with a mail server
+        expr: uptimehub_visitor_mail_failing == 1
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Visitors of the status page get no emails"
+          description: "UptimeHub's mail server takes no emails. Admin → Status page in UptimeHub says why."
+
+      - alert: UptimeHubConfigFileMistake
+        # Only there with CONFIG_FILE
+        expr: uptimehub_config_file_ok == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "UptimeHub's config file has mistakes"
+          description: "The last good version stays in use, so new changes have no effect. Admin → Services in UptimeHub says what is wrong."
+
       - alert: UptimeHubDown
         expr: absent(uptimehub_build_info)
         for: 5m

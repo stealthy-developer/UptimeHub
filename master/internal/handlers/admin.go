@@ -1,11 +1,9 @@
 package handlers
 
 import (
-	"errors"
 	"fmt"
-	"net"
+	"log"
 	"net/http"
-	"net/url"
 	"strconv"
 	"time"
 
@@ -27,9 +25,19 @@ type AdminHandler struct {
 	db        *gorm.DB
 	jwtSecret string
 
-	// Failed logins are limited per client IP and per account
+	// version of this server, shown in the admin pages
+	version string
+
+	// noPasswords leaves single sign-on as the only way in
+	noPasswords bool
+
+	// Failed logins are limited per client IP and per account, or per browser
+	// for one that the user has signed in with before
 	loginByIP      *ratelimit.Limiter
 	loginByAccount *ratelimit.Limiter
+	loginByBrowser *ratelimit.Limiter
+	// passwordChange limits guessing the current password in a session
+	passwordChange *ratelimit.Limiter
 }
 
 // NewAdminHandler creates a new AdminHandler
@@ -39,8 +47,16 @@ func NewAdminHandler(db *gorm.DB, jwtSecret string) *AdminHandler {
 		jwtSecret:      jwtSecret,
 		loginByIP:      ratelimit.New(20, 15*time.Minute),
 		loginByAccount: ratelimit.New(10, 15*time.Minute),
+		loginByBrowser: ratelimit.New(10, 15*time.Minute),
+		passwordChange: ratelimit.New(10, 15*time.Minute),
 	}
 }
+
+// SetVersion sets the version that the admin pages show
+func (h *AdminHandler) SetVersion(version string) { h.version = version }
+
+// TurnPasswordsOff leaves single sign-on as the only way to sign in
+func (h *AdminHandler) TurnPasswordsOff() { h.noPasswords = true }
 
 // dummyHash is compared against when the email is unknown, so a login for a
 // missing account takes as long as one with a wrong password.
@@ -48,18 +64,37 @@ var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("uptimehub-dummy-password"
 
 // Login handles POST /api/admin/login
 func (h *AdminHandler) Login(c *gin.Context) {
+	if h.noPasswords {
+		c.JSON(http.StatusForbidden, dto.ErrorResponse{Error: "Signing in with a password is turned off"})
+		return
+	}
 	var req dto.AdminLoginRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
 		return
 	}
 
-	ipKey := c.ClientIP()
-	accountKey := normalizeEmail(req.Email)
-	for _, l := range []struct {
-		limiter *ratelimit.Limiter
-		key     string
-	}{{h.loginByIP, ipKey}, {h.loginByAccount, accountKey}} {
+	// Otherwise another site could sign somebody in, as somebody else
+	if req.Cookie && !middleware.FromPage(c) {
+		c.JSON(http.StatusForbidden, errNotOurPage)
+		return
+	}
+
+	email := normalizeEmail(req.Email)
+	var user models.AdminUser
+	if err := h.db.Where("LOWER(email) = ?", email).Limit(1).Find(&user).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Signing in failed", Message: "The database doesn't answer."})
+		return
+	}
+
+	// The version is part of the account's key, so that a new password set by
+	// an admin or by `server reset-password` works at once
+	limits := []loginLimit{{h.loginByIP, c.ClientIP()}, {h.loginByAccount, fmt.Sprintf("%s#%d", email, user.TokenVersion)}}
+	browser := h.knownBrowser(c, &user)
+	if browser != "" {
+		limits = []loginLimit{{h.loginByBrowser, browser}}
+	}
+	for _, l := range limits {
 		if blocked, wait := l.limiter.Blocked(l.key); blocked {
 			retry := int(wait.Seconds()) + 1
 			c.Header("Retry-After", strconv.Itoa(retry))
@@ -71,38 +106,56 @@ func (h *AdminHandler) Login(c *gin.Context) {
 		}
 	}
 
-	fail := func() {
-		h.loginByIP.Fail(ipKey)
-		h.loginByAccount.Fail(accountKey)
+	// Without such an account, or one with single sign-on only, the answer is
+	// the same as for a wrong password and takes as long
+	hash := []byte(user.PasswordHash)
+	if len(hash) == 0 {
+		hash = dummyHash
+	}
+	if err := bcrypt.CompareHashAndPassword(hash, []byte(req.Password)); err != nil || user.PasswordHash == "" {
+		for _, l := range limits {
+			l.limiter.Fail(l.key)
+		}
 		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "Invalid credentials"})
-	}
-
-	var user models.AdminUser
-	if err := h.db.Where("LOWER(email) = ?", accountKey).First(&user).Error; err != nil {
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(req.Password))
-		fail()
 		return
 	}
-
-	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password)); err != nil {
-		fail()
-		return
+	for _, l := range limits {
+		if l.limiter != h.loginByIP { // somebody else may be guessing from there
+			l.limiter.Reset(l.key)
+		}
 	}
 
-	h.loginByAccount.Reset(accountKey)
-
-	token, err := middleware.GenerateJWT(&user, h.jwtSecret)
+	out := dto.AdminLoginResponse{Name: user.Name, Email: user.Email, Role: user.Role}
+	var err error
+	if req.Cookie {
+		err = h.signIn(c, &user, browser)
+	} else {
+		out.Token, err = middleware.GenerateJWT(&user, h.jwtSecret)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to generate token"})
 		return
 	}
+	c.JSON(http.StatusOK, out)
+}
 
-	c.JSON(http.StatusOK, dto.AdminLoginResponse{
-		Token: token,
-		Name:  user.Name,
-		Email: user.Email,
-		Role:  user.Role,
-	})
+var errNotOurPage = dto.ErrorResponse{Error: "This request didn't come from UptimeHub's own pages", Message: "Send the header " + middleware.PageHeader + ", or use a token."}
+
+// loginLimit is what a failed sign-in counts for
+type loginLimit struct {
+	limiter *ratelimit.Limiter
+	key     string
+}
+
+// Logout handles POST /api/admin/logout. It needs no session, so that one that
+// has ended can be put away too.
+func (h *AdminHandler) Logout(c *gin.Context) {
+	if !middleware.FromPage(c) {
+		c.JSON(http.StatusForbidden, errNotOurPage)
+		return
+	}
+	middleware.ClearSession(c, h.jwtSecret)
+	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "Signed out"})
 }
 
 // ─── Agent Groups ───────────────────────────────────────────────────
@@ -110,7 +163,9 @@ func (h *AdminHandler) Login(c *gin.Context) {
 // ListAgentGroups handles GET /api/admin/agent-groups
 func (h *AdminHandler) ListAgentGroups(c *gin.Context) {
 	var groups []models.AgentGroup
-	h.db.Order("created_at DESC").Find(&groups)
+	if !h.load(c, "agent groups", h.db.Order("created_at DESC").Find(&groups)) {
+		return
+	}
 
 	responses := make([]dto.AgentGroupResponse, 0, len(groups))
 	for _, g := range groups {
@@ -206,8 +261,55 @@ func (h *AdminHandler) DeleteAgentGroup(c *gin.Context) {
 // ListAgents handles GET /api/admin/agents
 func (h *AdminHandler) ListAgents(c *gin.Context) {
 	var agents []models.Agent
-	h.db.Preload("AgentGroup").Order("created_at DESC").Find(&agents)
+	if !h.load(c, "agents", h.db.Preload("AgentGroup").Order("created_at DESC").Find(&agents)) {
+		return
+	}
 	c.JSON(http.StatusOK, agents)
+}
+
+// DeleteAgent handles DELETE /api/admin/agents/:id, for agents that are gone.
+// Their services are treated as in DeleteAgentGroup. One that still runs
+// registers again by itself, unless its group is deleted.
+func (h *AdminHandler) DeleteAgent(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid agent ID"})
+		return
+	}
+	var agent models.Agent
+	if !h.load(c, "the agent", h.db.Limit(1).Find(&agent, "id = ?", id)) {
+		return
+	}
+	switch {
+	case agent.ID == uuid.Nil:
+		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Agent not found"})
+		return
+	case agent.BuiltIn:
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "The built-in checks can't be removed", Message: "Set BUILTIN_CHECKS=false to turn them off."})
+		return
+	}
+	err = h.db.Transaction(func(tx *gorm.DB) error {
+		if err := services.ReleaseAgentServices(tx, []uuid.UUID{id}); err != nil {
+			return err
+		}
+		return tx.Delete(&models.Agent{}, "id = ?", id).Error
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to remove the agent"})
+		return
+	}
+	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "Agent removed"})
+}
+
+// load reports whether a query worked, and answers the request when it
+// didn't. An empty list would say that there is nothing.
+func (h *AdminHandler) load(c *gin.Context, what string, result *gorm.DB) bool {
+	if result.Error == nil {
+		return true
+	}
+	log.Printf("⚠️  Loading %s failed: %v", what, result.Error)
+	c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load " + what})
+	return false
 }
 
 // ─── Services ───────────────────────────────────────────────────────
@@ -215,7 +317,9 @@ func (h *AdminHandler) ListAgents(c *gin.Context) {
 // ListServices handles GET /api/admin/services
 func (h *AdminHandler) ListServices(c *gin.Context) {
 	var svcs []models.Service
-	h.db.Preload("Agent").Order("group_name, name").Find(&svcs)
+	if !h.load(c, "services", h.db.Preload("Agent").Order("group_name, name").Find(&svcs)) {
+		return
+	}
 	c.JSON(http.StatusOK, svcs)
 }
 
@@ -227,9 +331,25 @@ func (h *AdminHandler) CreateService(c *gin.Context) {
 		return
 	}
 
-	if err := validateServiceURL(req.Type, req.URL); err != nil {
+	if err := services.ValidateAddress(req.Type, req.URL); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid URL/Address format for select type", Message: err.Error()})
 		return
+	}
+	if req.Type == services.ContainerCheck && !h.isBuiltinAgent(req.AgentID) {
+		c.JSON(http.StatusBadRequest, errContainerAgent)
+		return
+	}
+	if req.Type == services.Heartbeat {
+		// Jobs call this server, whoever checks the other services
+		var self models.Agent
+		if !h.load(c, "the agents", h.db.Where("built_in").Limit(1).Find(&self)) {
+			return
+		}
+		if self.ID == uuid.Nil || self.Status == services.AgentStatusInactive {
+			c.JSON(http.StatusConflict, errNoBuiltinAgent)
+			return
+		}
+		req.AgentID = &self.ID
 	}
 
 	service := models.Service{
@@ -245,13 +365,19 @@ func (h *AdminHandler) CreateService(c *gin.Context) {
 		GroupName:        req.GroupName,
 		Status:           "unknown",
 	}
+	if req.Type == services.Heartbeat {
+		if err := services.SetUpJob(&service, req.JobEvery, req.JobGrace); err != nil {
+			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
+			return
+		}
+	}
 
 	if err := h.db.Create(&service).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to create service"})
 		return
 	}
 
-	c.JSON(http.StatusCreated, service)
+	c.JSON(http.StatusCreated, dto.ServiceResponse{Service: service, PingPath: services.PingPath(service)})
 }
 
 // UpdateService handles PUT /api/admin/services/:id
@@ -267,6 +393,10 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Service not found"})
 		return
 	}
+	if service.Source == models.SourceFile {
+		c.JSON(http.StatusConflict, errInFile)
+		return
+	}
 
 	var req dto.UpdateServiceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -275,16 +405,37 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 	}
 
 	if req.URL != nil && req.Type != nil {
-		if err := validateServiceURL(*req.Type, *req.URL); err != nil {
+		if err := services.ValidateAddress(*req.Type, *req.URL); err != nil {
 			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid URL for selected type", Message: err.Error()})
 			return
 		}
 	} else if req.URL != nil {
 		// Verify against existing type
-		if err := validateServiceURL(service.Type, *req.URL); err != nil {
+		if err := services.ValidateAddress(service.Type, *req.URL); err != nil {
 			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid URL for selected type", Message: err.Error()})
 			return
 		}
+	}
+
+	if req.Type != nil && *req.Type != service.Type && (*req.Type == services.Heartbeat || service.Type == services.Heartbeat) {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "A scheduled job and a service that is checked can't become one another", Message: "Add a new one instead."})
+		return
+	}
+	if service.Type == services.Heartbeat {
+		h.updateJob(c, service, req)
+		return
+	}
+
+	kind, agentID := service.Type, service.AgentID
+	if req.Type != nil {
+		kind = *req.Type
+	}
+	if req.AgentID != nil {
+		agentID = req.AgentID
+	}
+	if kind == services.ContainerCheck && !h.isBuiltinAgent(agentID) {
+		c.JSON(http.StatusBadRequest, errContainerAgent)
+		return
 	}
 
 	updates := make(map[string]interface{})
@@ -328,10 +479,48 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 		updates["group_name"] = *req.GroupName
 	}
 
-	h.db.Model(&service).Updates(updates)
-	h.db.First(&service, id)
+	h.saveService(c, service, updates)
+}
 
-	c.JSON(http.StatusOK, service)
+// updateJob changes a scheduled job, which has fewer settings
+func (h *AdminHandler) updateJob(c *gin.Context, job models.Service, req dto.UpdateServiceRequest) {
+	every, grace := job.JobEvery, job.JobGrace
+	if req.JobEvery != nil {
+		every = *req.JobEvery
+	}
+	if req.JobGrace != nil {
+		grace = *req.JobGrace
+	}
+	if err := services.SetUpJob(&job, every, grace); err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
+		return
+	}
+	updates := map[string]interface{}{"job_every": job.JobEvery, "job_grace": job.JobGrace}
+	if req.Name != nil {
+		updates["name"] = *req.Name
+	}
+	if req.IsPublic != nil {
+		updates["is_public"] = *req.IsPublic
+	}
+	if req.GroupName != nil {
+		updates["group_name"] = *req.GroupName
+	}
+	h.saveService(c, job, updates)
+}
+
+// saveService stores what is new about a service and answers with all of it
+func (h *AdminHandler) saveService(c *gin.Context, service models.Service, updates map[string]interface{}) {
+	if len(updates) > 0 {
+		if err := services.ChangeService(h.db, service, updates, time.Now()); err != nil {
+			c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to update service"})
+			return
+		}
+	}
+	var saved models.Service
+	if !h.load(c, "the service", h.db.First(&saved, "id = ?", service.ID)) {
+		return
+	}
+	c.JSON(http.StatusOK, dto.ServiceResponse{Service: saved, PingPath: services.PingPath(saved)})
 }
 
 // DeleteService handles DELETE /api/admin/services/:id
@@ -342,7 +531,17 @@ func (h *AdminHandler) DeleteService(c *gin.Context) {
 		return
 	}
 
-	if err := h.db.Delete(&models.Service{}, id).Error; err != nil {
+	var inFile int64
+	if !h.load(c, "the service", h.db.Model(&models.Service{}).Where("id = ? AND source = ?", id, models.SourceFile).Count(&inFile)) {
+		return
+	}
+	if inFile > 0 {
+		c.JSON(http.StatusConflict, errInFile)
+		return
+	}
+
+	// Its open incidents end with it
+	if err := h.db.Transaction(func(tx *gorm.DB) error { return services.RemoveServices(tx, []uuid.UUID{id}) }); err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to delete service"})
 		return
 	}
@@ -350,95 +549,14 @@ func (h *AdminHandler) DeleteService(c *gin.Context) {
 	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "Service deleted"})
 }
 
-// ─── Incidents ──────────────────────────────────────────────────────
-
-// ListIncidents handles GET /api/admin/incidents
-func (h *AdminHandler) ListIncidents(c *gin.Context) {
-	var incidents []models.Incident
-	h.db.Preload("Updates").Preload("Service").Order("created_at DESC").Find(&incidents)
-	c.JSON(http.StatusOK, incidents)
-}
-
-// CreateIncident handles POST /api/admin/incidents
-func (h *AdminHandler) CreateIncident(c *gin.Context) {
-	var req dto.CreateIncidentRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
-		return
-	}
-
-	incident := models.Incident{
-		ServiceID:   req.ServiceID,
-		Title:       req.Title,
-		Description: req.Description,
-		Status:      req.Status,
-		Severity:    req.Severity,
-		StartedAt:   time.Now(),
-		IsManual:    true,
-	}
-
-	if err := h.db.Create(&incident).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to create incident"})
-		return
-	}
-
-	// Create initial update
-	update := models.IncidentUpdate{
-		IncidentID: incident.ID,
-		Status:     req.Status,
-		Message:    req.Description,
-	}
-	h.db.Create(&update)
-
-	c.JSON(http.StatusCreated, incident)
-}
-
-// UpdateIncident handles PUT /api/admin/incidents/:id
-func (h *AdminHandler) UpdateIncident(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid incident ID"})
-		return
-	}
-
-	var incident models.Incident
-	if err := h.db.First(&incident, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Incident not found"})
-		return
-	}
-
-	var req dto.UpdateIncidentRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
-		return
-	}
-
-	updates := map[string]interface{}{"status": req.Status}
-	if req.Status == "resolved" {
-		now := time.Now()
-		updates["resolved_at"] = now
-	}
-
-	h.db.Model(&incident).Updates(updates)
-
-	// Add incident update
-	update := models.IncidentUpdate{
-		IncidentID: incident.ID,
-		Status:     req.Status,
-		Message:    req.Message,
-	}
-	h.db.Create(&update)
-
-	h.db.Preload("Updates").First(&incident, id)
-	c.JSON(http.StatusOK, incident)
-}
-
 // ─── Maintenance ────────────────────────────────────────────────────
 
 // ListMaintenance handles GET /api/admin/maintenance
 func (h *AdminHandler) ListMaintenance(c *gin.Context) {
 	var windows []models.MaintenanceWindow
-	h.db.Order("scheduled_start DESC").Find(&windows)
+	if !h.load(c, "maintenance", h.db.Order("scheduled_start DESC").Find(&windows)) {
+		return
+	}
 	c.JSON(http.StatusOK, windows)
 }
 
@@ -494,6 +612,9 @@ func (h *AdminHandler) UpdateMaintenance(c *gin.Context) {
 		return
 	}
 
+	if !window.ScheduledStart.Equal(req.ScheduledStart) || !window.ScheduledEnd.Equal(req.ScheduledEnd) {
+		window.MailedAt = nil // visitors have the old time in their inbox
+	}
 	window.Title = req.Title
 	window.Description = req.Description
 	window.ServiceIDs = models.UUIDArray(req.ServiceIDs)
@@ -536,28 +657,19 @@ func defaultInt(val, def int) int {
 	return val
 }
 
-func validateServiceURL(serviceType, u string) error {
-	if serviceType == "tcp" {
-		host, port, err := net.SplitHostPort(u)
-		if err != nil {
-			return errors.New("TCP address must be in format host:port")
-		}
-		if port == "" {
-			return errors.New("TCP address must specify a port")
-		}
-		if host == "" {
-			return errors.New("TCP address must specify a host")
-		}
-		return nil
-	}
+// errInFile is the answer to changing something that CONFIG_FILE has
+var errInFile = dto.ErrorResponse{Error: "This is set up in a file", Message: "Change it in the file that CONFIG_FILE names. UptimeHub reads it again by itself."}
 
-	// Default to HTTP validation
-	parsedURL, err := url.ParseRequestURI(u)
-	if err != nil {
-		return errors.New("invalid HTTP URL format")
+var errNoBuiltinAgent = dto.ErrorResponse{Error: "This server watches nothing itself", Message: "Scheduled jobs need its built-in checks: remove BUILTIN_CHECKS=false."}
+
+var errContainerAgent = dto.ErrorResponse{Error: "Only this server can check containers", Message: "Agents check over the network. Choose the built-in agent for a container."}
+
+// isBuiltinAgent reports whether id is the master's own agent
+func (h *AdminHandler) isBuiltinAgent(id *uuid.UUID) bool {
+	if id == nil {
+		return false
 	}
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		return errors.New("URL scheme must be http or https")
-	}
-	return nil
+	var n int64
+	err := h.db.Model(&models.Agent{}).Where("id = ? AND built_in", *id).Count(&n).Error
+	return err == nil && n > 0
 }

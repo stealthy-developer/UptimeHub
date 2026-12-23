@@ -6,6 +6,7 @@ package web
 import (
 	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"io/fs"
@@ -32,6 +33,7 @@ type file struct {
 	mime string
 	etag string
 	gzip string // path of the compressed copy, empty when there is none
+	csp  string // Content-Security-Policy, only for pages
 }
 
 // Handler serves the web pages
@@ -67,6 +69,9 @@ func NewFromFS(files fs.FS) (*Handler, error) {
 		if _, err := fs.Stat(files, name+".gz"); err == nil {
 			f.gzip = name + ".gz"
 		}
+		if path.Ext(name) == ".html" {
+			f.csp = policy(name, content)
+		}
 		h.byURL["/"+name] = f
 		if page, ok := strings.CutSuffix(name, ".html"); ok {
 			h.byURL[strings.TrimSuffix("/"+page, "index")] = f
@@ -77,6 +82,42 @@ func NewFromFS(files fs.FS) (*Handler, error) {
 		err = nil
 	}
 	return h, err
+}
+
+// inlineScript matches a script that is written into a page. Next.js starts
+// its pages with a few of them.
+var inlineScript = regexp.MustCompile(`(?s)<script([^>]*)>(.*?)</script>`)
+
+// policy returns the Content-Security-Policy of a page. A browser then runs
+// only the scripts that were built into it, so text that somebody manages to
+// put on a page can't act as whoever reads it.
+func policy(name string, page []byte) string {
+	scripts := "'self'"
+	seen := map[string]bool{}
+	for _, m := range inlineScript.FindAllSubmatch(page, -1) {
+		if strings.Contains(string(m[1]), " src=") {
+			continue
+		}
+		sum := sha256.Sum256(m[2])
+		hash := " 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
+		if !seen[hash] {
+			seen[hash] = true
+			scripts += hash
+		}
+	}
+	// Charts and bars have their sizes in style attributes
+	out := "default-src 'self'; script-src " + scripts + "; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+		"object-src 'none'; base-uri 'none'; form-action 'self'"
+	if isAdmin(name) {
+		out += "; frame-ancestors 'none'"
+	}
+	return out
+}
+
+// isAdmin reports whether a page is for people who sign in. Those are never
+// shown inside another site; the status page may be.
+func isAdmin(name string) bool {
+	return name == "admin.html" || strings.HasPrefix(name, "admin/")
 }
 
 // HasPages reports whether the pages are part of this build
@@ -163,6 +204,12 @@ func (h *Handler) send(w http.ResponseWriter, r *http.Request, f file, status in
 		header.Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		header.Set("Cache-Control", "no-cache") // keep it, but ask if it changed
+	}
+	if f.csp != "" {
+		header.Set("Content-Security-Policy", f.csp)
+		if isAdmin(f.name) {
+			header.Set("X-Frame-Options", "DENY")
+		}
 	}
 	if status == http.StatusOK {
 		header.Set("ETag", f.etag)

@@ -32,8 +32,8 @@ jobs:
       run:
         working-directory: ${{ matrix.module }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: '*/go.sum'
@@ -59,12 +59,13 @@ jobs:
     env:
       DATABASE_URL: host=localhost port=5432 user=postgres password=postgres sslmode=disable
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: master/go.sum
-      - run: go test -tags=integration -race -p 1 ./internal/database/... ./internal/handlers/... ./internal/services/...
+      # The other tests job runs the same tests on SQLite
+      - run: go test -race -p 1 ./internal/database/... ./internal/handlers/... ./internal/services/... ./internal/setup/... ./internal/visitors/...
 
   lint:
     name: Go ${{ matrix.module }} (golangci-lint)
@@ -74,12 +75,12 @@ jobs:
       matrix:
         module: [checks, master, agent]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: '*/go.sum'
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: ${{ env.GOLANGCI_LINT_VERSION }}
           working-directory: ${{ matrix.module }}
@@ -105,10 +106,10 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
@@ -118,11 +119,26 @@ jobs:
       - name: Status colors are in the built CSS
         run: |
           for class in status-dot-up status-dot-down status-dot-degraded status-dot-unknown; do
-            grep -rqF ".$class" out/_next/static/css || { echo "::error::$class is missing from the built CSS"; exit 1; }
+            grep -rqF --include='*.css' ".$class" out/_next/static || { echo "::error::$class is missing from the built CSS"; exit 1; }
           done
+      - name: Older browsers can read the scripts
+        # Next.js 16 only builds for browsers from 2023 on unless "browserslist" in
+        # package.json says otherwise. A status page is also opened on old phones.
+        run: |
+          node -e '
+            const { parse } = require("next/dist/compiled/acorn");
+            const { globSync, readFileSync } = require("node:fs");
+            const files = globSync("out/_next/static/**/*.js");
+            for (const file of files) {
+              try { parse(readFileSync(file, "utf8"), { ecmaVersion: 2020, sourceType: "script" }); }
+              catch (e) { console.log(`::error::${file} needs a newer browser: ${e.message}`); process.exitCode = 1; }
+            }
+            console.log(`${files.length} scripts checked`);
+            if (!files.length) process.exitCode = 1;
+          '
       - name: Every page is a file the master can serve
         run: |
-          for page in index 404 admin admin/login admin/services admin/services/detail; do
+          for page in index 404 subscribe admin admin/login admin/services admin/services/detail; do
             test -s "out/$page.html" || { echo "::error::out/$page.html is missing"; exit 1; }
           done
       - name: npm audit (production dependencies)
@@ -132,8 +148,8 @@ jobs:
     name: Helm chart (lint)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: azure/setup-helm@v4
+      - uses: actions/checkout@v7
+      - uses: azure/setup-helm@v5
       - run: |
           helm lint deploy/helm/uptimehub-agent \
             --set master.url=https://uptime.example.com \
@@ -143,7 +159,7 @@ jobs:
     name: Prometheus and Grafana (demo stack)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Test the alert rules
         run: |
           docker run --rm -v "$PWD:/src:ro" -w /src --entrypoint promtool \
@@ -190,21 +206,39 @@ jobs:
     name: Upgrade from the last release
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Upgrade an install with 90 days of checks, and go back
         run: ./scripts/check-upgrade.sh 0.1.1
 
-  footprint:
-    name: Memory and size with 100 services
+  one-container:
+    name: One container on one server
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - run: ./scripts/check-footprint.sh
+      - uses: actions/checkout@v7
+      - run: ./scripts/check-one-container.sh
+
+  cluster:
+    name: Kubernetes cluster (install + upgrade)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./scripts/check-cluster.sh 0.3.0
+
+  footprint:
+    name: Memory and size with 100 services (${{ matrix.data }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        data: [sqlite, postgres]
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./scripts/check-footprint.sh ${{ matrix.data }}
 
   docker:
     name: Docker image (${{ matrix.component }})
     runs-on: ubuntu-latest
-    needs: [go, frontend, monitoring, upgrade]
+    needs: [go, frontend, monitoring, upgrade, one-container, cluster]
     permissions:
       contents: read
       packages: write
@@ -212,16 +246,16 @@ jobs:
       matrix:
         component: [master, agent]
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
         # Pull requests only check that the image builds; nothing is published.
         if: github.event_name == 'push'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/metadata-action@v5
+      - uses: docker/metadata-action@v6
         id: meta
         with:
           images: ghcr.io/${{ github.repository_owner }}/uptimehub-${{ matrix.component }}
@@ -231,7 +265,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           file: ${{ matrix.component }}/Dockerfile

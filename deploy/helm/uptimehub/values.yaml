@@ -25,6 +25,10 @@ master:
   env: production       # APP_ENV; "development" relaxes security checks
   port: 8080
   corsOrigins: ""       # defaults to the Ingress host when ingress is enabled
+  # Proxies whose X-Forwarded-For is believed, comma-separated. Empty is every
+  # proxy in a private network, such as an ingress controller in this cluster;
+  # "none" is nobody. Add a proxy on the internet, such as a CDN, by its ranges.
+  trustedProxies: ""
   # Where people open UptimeHub, such as https://status.example.com. Alerts
   # link to it. Defaults to the Ingress host when ingress is enabled.
   publicUrl: ""
@@ -36,6 +40,11 @@ master:
   # The master checks the services assigned to "This server" itself. false
   # leaves all checks to agents.
   builtinChecks: true
+  # Services of one agent that fail together get one alert. false sends one for
+  # every service.
+  alertGrouping: true
+  # Days before a TLS certificate runs out to warn for the first time; 0 = never
+  certWarnDays: 14
   agentOfflineAfter: 180  # seconds without a heartbeat before an agent is marked offline
 
   # Secrets: JWT_SECRET (required, 32+ chars) and ADMIN_PASSWORD (optional;
@@ -46,6 +55,50 @@ master:
   adminEmail: admin@uptimehub.local
   adminPassword: ""
   existingSecret: ""
+
+  # Single sign-on with any OpenID Connect provider. Register UptimeHub there
+  # with the redirect address <publicUrl>/api/admin/sso/callback. See
+  # docs/single-sign-on.md in the repository.
+  oidc:
+    issuer: ""          # such as https://login.example.com/realms/company; empty = off
+    clientId: ""
+    # Set it here, or as the key OIDC_CLIENT_SECRET in master.existingSecret
+    clientSecret: ""
+    name: ""            # on the sign-in button, such as Google
+    scopes: ""          # empty = "openid email profile"
+    groupsClaim: ""     # empty = groups
+    adminGroups: []
+    viewerGroups: []
+    # admin or viewer for people in none of the groups; empty lets only those
+    # in who already have an account
+    defaultRole: ""
+    trustEmail: false   # believe email addresses the provider doesn't call verified
+  passwordLogin: true   # false leaves single sign-on as the only way in
+
+  # A copy of the status page in a bucket, for when the cluster or this server is
+  # down: any storage service that speaks the S3 protocol. See
+  # docs/status-page-copy.md in the repository.
+  statusCopy:
+    to: ""              # such as s3://my-status-page; empty = off
+    endpoint: ""        # the storage service; empty = Amazon S3
+    region: ""          # empty = us-east-1, which Cloudflare R2 takes too
+    # Set them here, or as the keys STATUS_COPY_ACCESS_KEY_ID and
+    # STATUS_COPY_SECRET_ACCESS_KEY in master.existingSecret
+    accessKeyId: ""
+    secretAccessKey: ""
+    url: ""             # where people open the copy; the status page links to it
+    interval: 60        # seconds between two copies
+
+  # A mail server, so that visitors of the status page can get incident news by
+  # email. Needs publicUrl or the Ingress, because the emails link to the page.
+  # See docs/visitor-emails.md in the repository.
+  smtp:
+    host: ""            # such as smtp.example.com; empty = off
+    port: 587           # 587 (STARTTLS), 465 (TLS) or 25
+    user: ""
+    # Set it here, or as the key SMTP_PASSWORD in master.existingSecret
+    password: null
+    from: ""            # such as "Example Status <status@example.com>"
 
   extraEnv: []
   resources:
@@ -83,6 +136,24 @@ master:
   service:
     type: ClusterIP
     port: 8080
+
+# ─── Services, alerts and the status page from a file ──────────────
+# What docs/config-file.md in the repository describes, so that it can live in
+# Git with the rest of your values. Changes arrive within two minutes, without a
+# restart. Leave a section out to keep managing it in the admin UI. Put secrets
+# in as variables, such as ${SLACK_WEBHOOK_URL}, which master.extraEnv can take
+# from a Secret.
+config: {}
+#  status_page:
+#    title: Example Status
+#  services:
+#    - name: Website
+#      url: https://www.example.com
+#      public: true
+#  alerts:
+#    - name: Operations
+#      type: slack
+#      config: { webhook_url: "${SLACK_WEBHOOK_URL}" }
 
 # ─── Prometheus ─────────────────────────────────────────────────────
 # /metrics always has totals. Figures for every service and agent, by name,
@@ -132,6 +203,16 @@ ingress:
   #    hosts: [uptime.example.com]
 
 # ─── Database ───────────────────────────────────────────────────────
+# The lightest choice for a small install: the master keeps its data in one
+# file on a volume, and no PostgreSQL runs (the two sections below are then
+# ignored). Choose it for a new install. Turning it on later starts empty: it
+# doesn't copy what is in PostgreSQL.
+sqlite:
+  enabled: false
+  size: 2Gi             # 100 services checked every 30 seconds need less than 1 GB
+  storageClass: ""      # empty = cluster default; use a disk, not NFS
+  existingClaim: ""     # use this PersistentVolumeClaim instead of a new one
+
 # Bundled single-instance PostgreSQL. Fine for small installs and trials;
 # for production consider a managed database (set enabled=false and fill
 # externalDatabase).
@@ -181,6 +262,13 @@ agent:
   enrollmentToken: ""
   existingSecret: ""    # Secret with key ENROLLMENT_TOKEN
   watchNamespace: ""    # empty = all namespaces
+  # Lets alerts name a new version, new settings or a restart just before an
+  # outage. The agent's role may then also list Deployments, StatefulSets and
+  # DaemonSets. Only their images and a hash of the rest reach the master.
+  watchChanges: false
+  # Lets the annotation monitoring.public put a service on the status page.
+  # Everyone who may annotate a Service in this cluster can then do that.
+  allowPublic: false
   defaultInterval: 30
   defaultTimeout: 10
   heartbeatInterval: 60

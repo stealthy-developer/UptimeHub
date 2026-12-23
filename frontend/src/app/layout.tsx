@@ -5,6 +5,7 @@ import './globals.css';
 export const metadata: Metadata = {
     title: 'UptimeHub — Service Status',
     description: 'Real-time uptime monitoring for your services and APIs',
+    alternates: { types: { 'application/atom+xml': '/feed.atom' } },
 };
 
 export default function RootLayout({

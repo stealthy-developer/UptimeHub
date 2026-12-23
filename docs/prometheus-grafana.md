@@ -1,9 +1,9 @@
 # Prometheus and Grafana
 
-UptimeHub keeps its data in PostgreSQL and works fully on its own; nothing on
-this page is needed. If you already run Prometheus, Alertmanager or Grafana, it
-can feed them too: every service's status, response time and uptime as metrics,
-a ready-made dashboard, and alert rules.
+UptimeHub keeps its data in its own database (a file or PostgreSQL) and works
+fully on its own; nothing on this page is needed. If you already run Prometheus,
+Alertmanager or Grafana, it can feed them too: every service's status, response
+time and uptime as metrics, a ready-made dashboard, and alert rules.
 
 ![The UptimeHub dashboard in Grafana](images/grafana-dashboard.png)
 
@@ -88,10 +88,15 @@ Every per-service metric has the labels `service_id`, `service_name`,
 | `uptimehub_service_status{status}` | 1 for the current status (`up`, `degraded`, `down`, `unknown`), 0 for the others |
 | `uptimehub_service_response_time_seconds` | How long the latest check took |
 | `uptimehub_service_last_check_timestamp_seconds` | When the latest check ran |
+| `uptimehub_service_certificate_expiry_timestamp_seconds` | When the TLS certificate runs out. Only for https addresses |
 | `uptimehub_service_in_maintenance` | 1 during a maintenance window |
 | `uptimehub_service_uptime_ratio{window}` | Average daily uptime over `7d`, `30d` or `90d`, from 0 to 1, as on the status page |
 | `uptimehub_agent_up{agent, agent_group}` | 0 when an agent stopped reporting |
 | `uptimehub_agent_last_heartbeat_timestamp_seconds{agent, agent_group}` | When it last reported |
+| `uptimehub_status_copy_timestamp_seconds` | When the status page was last [copied](status-page-copy.md). Only there when it is |
+| `uptimehub_subscribers` | Visitors who get [news by email](visitor-emails.md). Only there with a mail server |
+| `uptimehub_visitor_mail_failing` | 1 while emails to them can't be sent. Only there with a mail server |
+| `uptimehub_config_file_ok` | 0 while [`CONFIG_FILE`](config-file.md) has mistakes. Only there with one |
 
 Always there, without names: `uptimehub_services{status}`,
 `uptimehub_agents{status}`, `uptimehub_open_incidents`,
@@ -109,6 +114,10 @@ and silences.
 | `UptimeHubServiceDown` | A service is down and not in maintenance |
 | `UptimeHubAgentOffline` | An agent stopped reporting for a minute after UptimeHub marked it offline |
 | `UptimeHubServiceNotChecked` | Nobody has checked a service for 15 minutes, for example because it has no agent |
+| `UptimeHubCertificateExpiring` | A TLS certificate runs out in less than 14 days |
+| `UptimeHubStatusCopyOld` | The [copy of the status page](status-page-copy.md) hasn't been renewed for 20 minutes |
+| `UptimeHubVisitorMailFailing` | [Emails to visitors](visitor-emails.md) couldn't be sent for 30 minutes |
+| `UptimeHubConfigFileMistake` | [`CONFIG_FILE`](config-file.md) has had mistakes for 5 minutes |
 | `UptimeHubDown` | UptimeHub itself doesn't answer |
 
 `UptimeHubDown` is worth having even if you use UptimeHub's own alerts: it is
@@ -117,17 +126,17 @@ the one thing UptimeHub can't tell you.
 To avoid hearing about each outage twice, use either Alertmanager or
 UptimeHub's own channels for service alerts, not both.
 
-## Why PostgreSQL stays the main store
+## Why the database stays the main store
 
 - The status page needs users, incidents, maintenance windows and settings.
-  Those are records, not metrics, so PostgreSQL would be needed anyway.
+  Those are records, not metrics, so a database would be needed anyway.
 - Uptime history should be exact and last for years. Prometheus keeps 15 days
   by default, and its documentation advises against it where every value has to
   count.
-- Agents that lose their connection send the missed results later. PostgreSQL
+- Agents that lose their connection send the missed results later. A database
   takes them; Prometheus is built for samples that arrive as they happen.
 - One database keeps the install small for people who don't run Prometheus.
 
-You can also point Grafana's PostgreSQL data source at the database, with a
+With PostgreSQL, you can also point Grafana's data source at it, with a
 read-only user, for reports of your own. The tables may change between
 releases, so prefer the metrics for anything you rely on.

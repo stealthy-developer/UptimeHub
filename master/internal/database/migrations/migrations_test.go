@@ -64,14 +64,27 @@ func TestLoadOrdersAndValidates(t *testing.T) {
 	}
 }
 
-func TestEmbeddedMigrationsLoad(t *testing.T) {
-	all, err := All()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, m := range all {
-		if m.Version != i+1 {
-			t.Fatalf("migration versions must be 1..n without gaps, got %d at position %d", m.Version, i)
+// A schema change needs a file for each database, with the same number
+func TestEmbeddedMigrations(t *testing.T) {
+	const sqliteStart = 6 // its first file stands for PostgreSQL's first six
+	last := map[string]int{}
+	for _, db := range []struct {
+		name  string
+		load  func() ([]Migration, error)
+		first int
+	}{{"PostgreSQL", Postgres, 1}, {"SQLite", SQLite, sqliteStart}} {
+		all, err := db.load()
+		if err != nil {
+			t.Fatal(err)
 		}
+		for i, m := range all {
+			if m.Version != db.first+i {
+				t.Fatalf("%s: got version %d at position %d, want %d without gaps", db.name, m.Version, i, db.first+i)
+			}
+			last[db.name] = m.Version
+		}
+	}
+	if last["PostgreSQL"] != last["SQLite"] {
+		t.Errorf("the newest migrations differ: %v", last)
 	}
 }

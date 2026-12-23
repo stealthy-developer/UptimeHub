@@ -45,7 +45,10 @@ func main() {
 	auth := &authenticator{rep: rep, cfg: cfg}
 
 	// Initialize Kubernetes discovery (optional — may fail outside K8s)
-	disc, err := discovery.NewDiscovery(cfg.InCluster, cfg.KubeNamespace)
+	disc, err := discovery.NewDiscovery(cfg.InCluster, cfg.KubeNamespace, discovery.Options{
+		WatchChanges: cfg.WatchChanges,
+		AllowPublic:  cfg.AllowPublic,
+	})
 	if err != nil {
 		log.Printf("⚠️  Kubernetes discovery unavailable: %v", err)
 		log.Println("   Agent will only monitor services configured in Master")
@@ -223,6 +226,8 @@ func toPayloads(results []checker.CheckResult) []reporter.CheckResultPayload {
 			IsUp:         r.IsUp,
 			ErrorMessage: r.ErrorMessage,
 			CheckedAt:    r.CheckedAt,
+
+			CertExpiresAt: r.CertExpiresAt,
 		})
 	}
 	return payloads
@@ -243,13 +248,22 @@ func syncDiscovery(ctx context.Context, disc *discovery.Discovery, rep *reporter
 
 	payloads := make([]reporter.DiscoveredServicePayload, 0, len(discovered))
 	for _, d := range discovered {
-		payloads = append(payloads, reporter.DiscoveredServicePayload{
+		payload := reporter.DiscoveredServicePayload{
 			Key:       d.Key,
 			Name:      d.Name,
 			Namespace: d.Namespace,
 			Type:      d.Type,
 			URL:       d.URL,
-		})
+			Title:     d.Settings.Title,
+			Group:     d.Settings.Group,
+			Interval:  d.Settings.Interval,
+			Public:    d.Settings.Public,
+		}
+		if d.Release != nil {
+			release := reporter.ReleasePayload(*d.Release)
+			payload.Release = &release
+		}
+		payloads = append(payloads, payload)
 	}
 
 	if err := rep.ReportDiscovered(ctx, payloads, complete); err != nil {
