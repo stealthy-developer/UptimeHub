@@ -61,7 +61,7 @@ func (s *MonitorService) ProcessCheckResults(agentID uuid.UUID, results []models
 		valid[i].AgentID = agentID
 	}
 	if ahead := fromTheFuture(valid, time.Now()); ahead > 0 {
-		s.warnAboutClock(agentID, ahead)
+		s.warnAboutClock(agentID)
 	}
 
 	if err := s.db.Create(&valid).Error; err != nil {
@@ -134,12 +134,12 @@ func fromTheFuture(results []models.CheckResult, now time.Time) time.Duration {
 }
 
 // warnAboutClock says once an hour that an agent's clock is ahead
-func (s *MonitorService) warnAboutClock(agentID uuid.UUID, ahead time.Duration) {
+func (s *MonitorService) warnAboutClock(agentID uuid.UUID) {
 	s.clocks.Lock()
 	defer s.clocks.Unlock()
 	if now := time.Now(); now.Sub(s.clockWarned[agentID]) >= time.Hour {
 		s.clockWarned[agentID] = now
-		log.Printf("⚠️  The clock of agent %s is %d seconds ahead. Its results are stored with the time they arrived.", agentID, int(ahead.Seconds()))
+		log.Printf("⚠️  The clock of agent %s is ahead, see Admin → Agents. Its results are stored with the time they arrived.", agentID)
 	}
 }
 
