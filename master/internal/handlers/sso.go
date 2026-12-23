@@ -22,9 +22,7 @@ import (
 const (
 	ssoPath          = "/api/admin/sso"
 	ssoAttemptCookie = "uptimehub_sso_attempt"
-	ssoSessionCookie = "uptimehub_sso_session"
 	ssoAttemptLasts  = 10 * time.Minute
-	ssoSessionLasts  = time.Minute
 )
 
 // SSOSettings says who may come in with single sign-on, and as what
@@ -81,7 +79,7 @@ func (h *SSOHandler) Start(c *gin.Context) {
 		h.fail(c, "failed", err)
 		return
 	}
-	kept, err := h.seal(attempt)
+	kept, err := h.seal(attempt, adminPage(c.Query("next")))
 	if err != nil {
 		h.fail(c, "failed", err)
 		return
@@ -99,7 +97,7 @@ func (h *SSOHandler) Callback(c *gin.Context) {
 	}
 	kept, _ := c.Cookie(ssoAttemptCookie)
 	h.setCookie(c, ssoAttemptCookie, "", -1) // for one use only
-	attempt, err := h.open(kept)
+	attempt, next, err := h.open(kept)
 	if err != nil || !attempt.SameState(c.Query("state")) {
 		h.fail(c, "expired", errors.New("no sign-in was started in this browser, or too long ago"))
 		return
@@ -130,22 +128,19 @@ func (h *SSOHandler) Callback(c *gin.Context) {
 		h.fail(c, "failed", err)
 		return
 	}
-	// The page picks the session up from the cookie, which keeps it out of
-	// the address, and so out of the browser's history and of logs
-	h.setCookie(c, ssoSessionCookie, token, ssoSessionLasts)
-	c.Redirect(http.StatusFound, "/admin/login?sso=done")
+	middleware.SetSession(c, h.jwtSecret, token, h.settings.Secure || middleware.IsHTTPS(c))
+	c.Redirect(http.StatusFound, next)
 }
 
-// Finish handles POST /api/admin/sso/finish: the sign-in page gets the session
-func (h *SSOHandler) Finish(c *gin.Context) {
-	token, _ := c.Cookie(ssoSessionCookie)
-	h.setCookie(c, ssoSessionCookie, "", -1)
-	user, err := middleware.SessionUser(h.db, h.jwtSecret, token)
-	if err != nil {
-		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "Please sign in again"})
-		return
+// adminPage returns the admin page that somebody wanted to open before they
+// had to sign in, and the first one for anything that isn't an admin page
+func adminPage(wanted string) string {
+	u, err := url.Parse(wanted)
+	if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(u.Path, "/admin/") ||
+		strings.HasPrefix(u.Path, "/admin/login") || strings.ContainsAny(u.Path, "\\\r\n") {
+		return "/admin"
 	}
-	c.JSON(http.StatusOK, dto.AdminLoginResponse{Token: token, Name: user.Name, Email: user.Email, Role: user.Role})
+	return (&url.URL{Path: u.Path, RawQuery: u.RawQuery}).String()
 }
 
 // fail sends the browser to the sign-in page, which has a sentence for each
@@ -169,6 +164,7 @@ func (h *SSOHandler) setCookie(c *gin.Context, name, value string, lasts time.Du
 
 type attemptClaims struct {
 	sso.Attempt
+	Next string `json:"next"` // the page to open afterwards
 	jwt.RegisteredClaims
 }
 
@@ -176,18 +172,18 @@ type attemptClaims struct {
 const attemptAudience = "sso-attempt"
 
 // seal signs an attempt, so that the browser can keep it but not make one up
-func (h *SSOHandler) seal(a sso.Attempt) (string, error) {
-	return jwt.NewWithClaims(jwt.SigningMethodHS256, attemptClaims{a, jwt.RegisteredClaims{
+func (h *SSOHandler) seal(a sso.Attempt, next string) (string, error) {
+	return jwt.NewWithClaims(jwt.SigningMethodHS256, attemptClaims{a, next, jwt.RegisteredClaims{
 		Audience:  jwt.ClaimStrings{attemptAudience},
 		ExpiresAt: jwt.NewNumericDate(time.Now().Add(ssoAttemptLasts)),
 	}}).SignedString([]byte(h.jwtSecret))
 }
 
-func (h *SSOHandler) open(kept string) (sso.Attempt, error) {
+func (h *SSOHandler) open(kept string) (attempt sso.Attempt, next string, err error) {
 	var claims attemptClaims
-	_, err := jwt.ParseWithClaims(kept, &claims, func(*jwt.Token) (interface{}, error) { return []byte(h.jwtSecret), nil },
+	_, err = jwt.ParseWithClaims(kept, &claims, func(*jwt.Token) (interface{}, error) { return []byte(h.jwtSecret), nil },
 		jwt.WithValidMethods([]string{"HS256"}), jwt.WithAudience(attemptAudience), jwt.WithExpirationRequired())
-	return claims.Attempt, err
+	return claims.Attempt, claims.Next, err
 }
 
 var (

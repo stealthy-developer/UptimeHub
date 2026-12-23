@@ -43,3 +43,18 @@ func TestCORS(t *testing.T) {
 		t.Errorf("foreign preflight was allowed: %v", w.Header())
 	}
 }
+
+// Nothing is allowed unless somebody asks for it
+func TestNoCORSByDefault(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(CORS(" , "))
+	r.POST("/api/admin/login", func(c *gin.Context) { c.Status(http.StatusOK) })
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/login", nil)
+	req.Header.Set("Origin", "http://localhost:3000")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Header().Get("Access-Control-Allow-Origin") != "" {
+		t.Errorf("without CORS_ORIGINS: %d %v", w.Code, w.Header())
+	}
+}

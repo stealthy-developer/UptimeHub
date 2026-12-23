@@ -37,10 +37,13 @@ const ssoProblems: Record<string, string> = {
 export const ssoProblem = (code: string) =>
     ssoProblems[code] || 'Signing in didn’t work. The UptimeHub server’s log says why.';
 
-// overall sums up the services for the top of the status page
-export function overall(statuses: string[]): 'operational' | 'outage' | 'degraded' | 'unknown' | 'empty' {
-    if (statuses.length === 0) return 'empty';
+// overall sums up the services and open incidents for the top of the status
+// page. The copy of the page does the same, see summary in
+// master/internal/statuscopy/page.go.
+export function overall(statuses: string[], openIncidents = 0): 'operational' | 'outage' | 'degraded' | 'incident' | 'unknown' | 'empty' {
     if (statuses.includes('down')) return 'outage';
     if (statuses.includes('degraded')) return 'degraded';
+    if (openIncidents > 0) return 'incident';
+    if (statuses.length === 0) return 'empty';
     return statuses.includes('up') ? 'operational' : 'unknown';
 }

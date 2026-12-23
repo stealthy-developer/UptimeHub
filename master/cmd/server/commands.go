@@ -16,12 +16,16 @@ import (
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/config"
 	"github.com/stealthy-developer/UptimeHub/master/internal/database"
+	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
 const usage = `Usage:
   server                 run UptimeHub
   server backup FILE     copy the database file while UptimeHub is running;
                          "-" writes the copy to the standard output
+  server reset-password [EMAIL]
+                         give a user a new password and print it; without
+                         EMAIL the first admin (ADMIN_EMAIL)
   server healthcheck     exit with 0 when UptimeHub is running and ready
   server version         print the version`
 
@@ -32,6 +36,12 @@ func runCommand(name string, args []string) error {
 	switch {
 	case name == "backup" && len(args) == 1:
 		return backup(cfg, args[0])
+	case name == "reset-password" && len(args) <= 1:
+		email := cfg.AdminEmail
+		if len(args) == 1 {
+			email = args[0]
+		}
+		return resetPassword(cfg, email)
 	case name == "healthcheck" && len(args) == 0:
 		return healthcheck("http://127.0.0.1:" + cfg.AppPort + "/readyz")
 	case name == "version" && len(args) == 0:
@@ -42,15 +52,42 @@ func runCommand(name string, args []string) error {
 	}
 }
 
+// openDatabase opens the database of the server that runs next to this command
+func openDatabase(cfg *config.Config) (*gorm.DB, error) {
+	if cfg.DBDriver == config.SQLite {
+		// Opening would create a missing file
+		if _, err := os.Stat(cfg.SQLitePath); err != nil {
+			return nil, fmt.Errorf("no database file: %w", err)
+		}
+	}
+	return database.Open(cfg, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+}
+
+func resetPassword(cfg *config.Config, email string) error {
+	db, err := openDatabase(cfg)
+	if err != nil {
+		return err
+	}
+	password, err := services.ResetPassword(db, email)
+	if err != nil {
+		return err
+	}
+	// The answer for whoever typed the command. It goes to their terminal, not
+	// to the server's log.
+	answer := "New password for " + email + ": " + password + "\n" +
+		"Their sessions were signed out. Choose another password under Admin → Account.\n"
+	if cfg.NoPasswords {
+		answer += "PASSWORD_LOGIN is false, so it only works after you change that.\n"
+	}
+	_, err = os.Stdout.WriteString(answer)
+	return err
+}
+
 func backup(cfg *config.Config, file string) error {
 	if cfg.DBDriver != config.SQLite {
 		return errors.New("UptimeHub keeps its data in PostgreSQL here; back it up with pg_dump")
 	}
-	// Opening would create a missing file, and the backup would be empty
-	if _, err := os.Stat(cfg.SQLitePath); err != nil {
-		return fmt.Errorf("no database file: %w", err)
-	}
-	db, err := database.OpenSQLite(cfg.SQLitePath, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	db, err := openDatabase(cfg)
 	if err != nil {
 		return err
 	}

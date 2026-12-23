@@ -223,6 +223,7 @@ func TestLogo(t *testing.T) {
 
 func TestSummary(t *testing.T) {
 	for _, tt := range []struct{ statuses, want string }{
+		// The same as in frontend/tests/site.test.mjs
 		{"", "No services here yet"},
 		{"up", "All Systems Operational"},
 		{"up unknown", "All Systems Operational"},
@@ -236,6 +237,15 @@ func TestSummary(t *testing.T) {
 		}
 		if _, got := p.summary(); got != tt.want {
 			t.Errorf("%q: %q, want %q", tt.statuses, got, tt.want)
+		}
+		// An open incident is news unless the services already look bad
+		p.Open = []Incident{{Title: "Slow"}}
+		want := "There Is an Open Incident"
+		if strings.Contains(tt.statuses, "d") { // degraded, down
+			want = tt.want
+		}
+		if _, got := p.summary(); got != want {
+			t.Errorf("%q with an open incident: %q, want %q", tt.statuses, got, want)
 		}
 	}
 }

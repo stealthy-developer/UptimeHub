@@ -2,8 +2,8 @@ apiVersion: v2
 name: uptimehub-agent
 description: UptimeHub worker agent — discovers and health-checks services in a Kubernetes cluster and reports uptime to an UptimeHub master server
 type: application
-version: 0.7.0
-appVersion: "0.7.0"
+version: 0.8.0
+appVersion: "0.8.0"
 home: https://github.com/stealthy-developer/UptimeHub
 sources:
   - https://github.com/stealthy-developer/UptimeHub

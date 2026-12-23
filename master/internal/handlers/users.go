@@ -61,11 +61,45 @@ func (h *AdminHandler) Me(c *gin.Context) {
 		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "Not signed in"})
 		return
 	}
-	c.JSON(http.StatusOK, userResponse(user))
+	c.JSON(http.StatusOK, dto.MeResponse{AdminUserResponse: userResponse(user), Version: h.version})
+}
+
+// renew gives the caller a new session after all of the user's sessions were
+// ended: the page a cookie, a script a token. ok is false after an error.
+func (h *AdminHandler) renew(c *gin.Context, user *models.AdminUser) (token string, ok bool) {
+	var err error
+	if middleware.UsesCookie(c) {
+		err = h.signIn(c, user, "")
+	} else {
+		token, err = middleware.GenerateJWT(user, h.jwtSecret)
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to generate token"})
+		return "", false
+	}
+	return token, true
+}
+
+// SignOutOthers handles POST /api/admin/me/sign-out-others: every other
+// session of this user ends at once
+func (h *AdminHandler) SignOutOthers(c *gin.Context) {
+	user := currentUser(c)
+	if user == nil {
+		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "Not signed in"})
+		return
+	}
+	user.TokenVersion++
+	if err := h.db.Model(user).Update("token_version", user.TokenVersion).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to sign out the other sessions"})
+		return
+	}
+	if token, ok := h.renew(c, user); ok {
+		c.JSON(http.StatusOK, dto.ChangePasswordResponse{Message: "Your other sessions were signed out", Token: token})
+	}
 }
 
 // ChangePassword handles PUT /api/admin/me/password. It signs out the user's
-// other sessions and returns a fresh token for this one.
+// other sessions and renews this one.
 func (h *AdminHandler) ChangePassword(c *gin.Context) {
 	user := currentUser(c)
 	if user == nil {
@@ -79,14 +113,13 @@ func (h *AdminHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 
-	// Guessing the current password counts towards the login limit
-	accountKey := normalizeEmail(user.Email)
-	if blocked, _ := h.loginByAccount.Blocked(accountKey); blocked {
+	// Whoever finds a browser signed in may not guess the password either
+	if blocked, _ := h.passwordChange.Blocked(user.ID.String()); blocked {
 		c.JSON(http.StatusTooManyRequests, dto.ErrorResponse{Error: "Too many failed attempts, try again later"})
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.CurrentPassword)); err != nil {
-		h.loginByAccount.Fail(accountKey)
+		h.passwordChange.Fail(user.ID.String())
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Current password is wrong"})
 		return
 	}
@@ -110,12 +143,10 @@ func (h *AdminHandler) ChangePassword(c *gin.Context) {
 		return
 	}
 
-	token, err := middleware.GenerateJWT(user, h.jwtSecret)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to generate token"})
-		return
+	h.passwordChange.Reset(user.ID.String())
+	if token, ok := h.renew(c, user); ok {
+		c.JSON(http.StatusOK, dto.ChangePasswordResponse{Message: "Password changed", Token: token})
 	}
-	c.JSON(http.StatusOK, dto.ChangePasswordResponse{Message: "Password changed", Token: token})
 }
 
 // ListUsers handles GET /api/admin/users

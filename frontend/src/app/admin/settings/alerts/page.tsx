@@ -2,14 +2,17 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getNotificationChannels, createNotificationChannel, updateNotificationChannel, deleteNotificationChannel, testNotificationChannel, apiErrorMessage } from '@/lib/api';
+import AlertLog from '@/components/AlertLog';
 import FireDrill from '@/components/FireDrill';
 import { channelConfig, channelKinds, channelTarget, channelTypes } from '@/lib/channels';
+import { useCanChange } from '@/lib/useMe';
 import type { ChannelType, NotificationChannel } from '@/types';
 import { useState } from 'react';
 import { Bell, Plus, Trash2, CheckCircle, AlertTriangle, Send, Pencil, X } from 'lucide-react';
 
 export default function AlertsPage() {
     const queryClient = useQueryClient();
+    const canChange = useCanChange();
     const [showForm, setShowForm] = useState(false);
     const [channelType, setChannelType] = useState<ChannelType>('email');
     const [editingChannel, setEditingChannel] = useState<NotificationChannel | null>(null);
@@ -110,10 +113,12 @@ export default function AlertsPage() {
                     </h1>
                     <p className="text-slate-400 mt-1">Configure notification channels for incidents</p>
                 </div>
-                <button onClick={handleNew} className="btn-primary flex items-center gap-2">
-                    <Plus className="w-4 h-4" />
-                    New Channel
-                </button>
+                {canChange && (
+                    <button onClick={handleNew} className="btn-primary flex items-center gap-2">
+                        <Plus className="w-4 h-4" />
+                        New Channel
+                    </button>
+                )}
             </div>
 
             {message && (
@@ -135,6 +140,7 @@ export default function AlertsPage() {
                         <button 
                             onClick={() => { setShowForm(false); setEditingChannel(null); }} 
                             className="text-slate-400 hover:text-white transition-colors"
+                            aria-label="Close"
                         >
                             <X className="w-5 h-5" />
                         </button>
@@ -159,12 +165,12 @@ export default function AlertsPage() {
                     <form key={editingChannel ? editingChannel.id : 'new-form'} onSubmit={handleSubmit} className="space-y-4">
                         <div className="flex flex-col md:flex-row md:items-start gap-4">
                             <div className="flex-1">
-                                <label className="block text-sm font-medium text-slate-300 mb-1">Channel Name</label>
-                                <input name="name" className="input-field" placeholder="My Team Alerts" defaultValue={editingChannel?.name} required />
+                                <label htmlFor="field-name" className="block text-sm font-medium text-slate-300 mb-1">Channel Name</label>
+                                <input id="field-name" name="name" className="input-field" placeholder="My Team Alerts" defaultValue={editingChannel?.name} required />
                             </div>
                             <div className="flex items-center gap-3 md:mt-8">
-                                <input name="enabled" type="checkbox" defaultChecked={editingChannel ? editingChannel.enabled : true} className="w-4 h-4 rounded border-slate-600 text-brand-500 focus:ring-brand-500" />
-                                <label className="text-sm font-medium text-slate-300">Enabled for alerts</label>
+                                <input id="enabled" name="enabled" type="checkbox" defaultChecked={editingChannel ? editingChannel.enabled : true} className="w-4 h-4 rounded border-slate-600 text-brand-500 focus:ring-brand-500" />
+                                <label htmlFor="enabled" className="text-sm font-medium text-slate-300">Enabled for alerts</label>
                             </div>
                         </div>
 
@@ -216,7 +222,7 @@ export default function AlertsPage() {
                                 <span className="text-xs px-2 py-1 rounded bg-slate-800 text-slate-300">
                                     {channelKinds[channel.type]?.label ?? channel.type}
                                 </span>
-                                <div className="flex -mr-2">
+                                {canChange && <div className="flex -mr-2">
                                     <button
                                         onClick={() => handleEdit(channel)}
                                         className="p-2 text-slate-400 hover:text-blue-400 transition-colors"
@@ -239,7 +245,7 @@ export default function AlertsPage() {
                                     >
                                         <Trash2 className="w-4 h-4" />
                                     </button>
-                                </div>
+                                </div>}
                             </div>
                             <h3 className="text-lg font-semibold text-white mb-1">{channel.name}</h3>
                             <div className="text-sm text-slate-400 truncate">
@@ -267,7 +273,9 @@ export default function AlertsPage() {
                 )}
             </div>
 
-            <FireDrill channels={channels?.filter((c) => c.enabled).length ?? 0} />
+            {canChange && <FireDrill channels={channels?.filter((c) => c.enabled).length ?? 0} />}
+
+            <AlertLog />
         </div>
     );
 }

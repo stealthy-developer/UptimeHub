@@ -384,3 +384,27 @@ func TestNoticedAfter(t *testing.T) {
 		}
 	}
 }
+
+// Until 0.8 a service could be stored as down without its incident when the
+// database was away between the two, and nobody was told.
+func TestStatusAndIncidentAreStoredTogether(t *testing.T) {
+	o := newOutageTest(t, "uptimehub_services_outage_atomic", true)
+	shop := o.services(o.agent("eu"), "shop")[0]
+
+	if err := o.db.Migrator().RenameTable("incident_updates", "away"); err != nil {
+		t.Fatal(err)
+	}
+	o.check(false, shop)
+	var stored models.Service
+	o.db.First(&stored, "id = ?", shop.ID)
+	if stored.Status != "up" {
+		t.Errorf("status = %q without an incident, want no change", stored.Status)
+	}
+	if err := o.db.Migrator().RenameTable("away", "incident_updates"); err != nil {
+		t.Fatal(err)
+	}
+	o.check(false, shop)
+	o.want(o.after(0), "shop is experiencing issues [investigating]")
+	o.check(true, shop)
+	o.want(o.after(time.Minute), "shop is experiencing issues [resolved]")
+}

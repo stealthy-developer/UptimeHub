@@ -259,7 +259,7 @@ func (d *demo) seedAgents() error {
 			Token:         randomTokenHash(),
 			Status:        status,
 			LastHeartbeat: &heartbeat,
-			Metadata:      models.JSON{"version": "0.7.0", "cluster": a.Cluster},
+			Metadata:      models.JSON{"version": "v0.8.0", "cluster": a.Cluster},
 			CreatedAt:     d.now.AddDate(0, -4, 2),
 		}
 		if err := d.db.Create(&agent).Error; err != nil {
@@ -577,6 +577,30 @@ func (d *demo) seedChannels() error {
 	for i := range channels {
 		if err := d.db.Create(&channels[i]).Error; err != nil {
 			return fmt.Errorf("channel %s: %w", channels[i].Name, err)
+		}
+	}
+
+	// What went out last. The mail server had a bad moment.
+	for _, alert := range []struct {
+		ago            time.Duration
+		channel        int
+		title, problem string
+	}{
+		{47 * time.Minute, 0, "Product Search is slow", ""},
+		{47 * time.Minute, 1, "Product Search is slow", ""},
+		{26 * time.Hour, 0, "Both services are back", ""},
+		{26 * time.Hour, 1, "Both services are back", "dial tcp: connection refused"},
+		{27 * time.Hour, 0, "2 services are down", ""},
+	} {
+		row := models.AlertLog{
+			ID: uuid.New(), ChannelID: channels[alert.channel].ID, IncidentID: uuid.New(), Title: alert.title,
+			Status: "sent", Error: alert.problem, CreatedAt: d.now.Add(-alert.ago),
+		}
+		if alert.problem != "" {
+			row.Status = "failed"
+		}
+		if err := d.db.Create(&row).Error; err != nil {
+			return fmt.Errorf("alert %q: %w", alert.title, err)
 		}
 	}
 	return nil

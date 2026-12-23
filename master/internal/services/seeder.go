@@ -3,7 +3,9 @@ package services
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"fmt"
 	"log"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -63,4 +65,34 @@ func SeedDefaultAdmin(db *gorm.DB, cfg *config.Config) {
 	} else {
 		log.Printf("🔑 Admin user created: %s", cfg.AdminEmail)
 	}
+}
+
+// ResetPassword gives a user a new random password and returns it. The
+// user's sessions end, and an account that is locked after too many wrong
+// passwords opens again.
+func ResetPassword(db *gorm.DB, email string) (string, error) {
+	var user models.AdminUser
+	if err := db.Where("LOWER(email) = ?", strings.ToLower(strings.TrimSpace(email))).Limit(1).Find(&user).Error; err != nil {
+		return "", err
+	}
+	if user.Email == "" {
+		var admins []string
+		if err := db.Model(&models.AdminUser{}).Where("role = 'admin'").Order("created_at").Limit(5).Pluck("email", &admins).Error; err != nil {
+			return "", err
+		}
+		return "", fmt.Errorf("there is no user %q; admins are: %s", email, strings.Join(admins, ", "))
+	}
+	bytes := make([]byte, 16)
+	if _, err := rand.Read(bytes); err != nil {
+		return "", err
+	}
+	password := hex.EncodeToString(bytes)
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return password, db.Model(&user).Updates(map[string]interface{}{
+		"password_hash": string(hash),
+		"token_version": user.TokenVersion + 1,
+	}).Error
 }

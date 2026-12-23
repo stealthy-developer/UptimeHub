@@ -65,8 +65,8 @@ type Config struct {
 	// first warning goes out; 0 sends none
 	CertWarnDays int
 
-	// TrustedProxies are the proxy addresses/CIDRs allowed to set
-	// X-Forwarded-For. Empty keeps Gin's default.
+	// TrustedProxies are the addresses/CIDRs of proxies whose
+	// X-Forwarded-For is believed. Empty believes nobody.
 	TrustedProxies []string
 
 	// LogFormat is "json" (default outside development) or "text"
@@ -133,7 +133,6 @@ func Load() *Config {
 		DBName:        getEnv("DB_NAME", "uptimehub"),
 		DBSSLMode:     getEnv("DB_SSLMODE", "disable"),
 		JWTSecret:     getEnv("JWT_SECRET", defaultSecret),
-		CORSOrigins:   getEnv("CORS_ORIGINS", "http://localhost:3000"),
 		AdminEmail:    getEnv("ADMIN_EMAIL", "admin@uptimehub.local"),
 		AdminPassword: getEnv("ADMIN_PASSWORD", ""),
 
@@ -144,11 +143,17 @@ func Load() *Config {
 		AgentOfflineAfter:  time.Duration(getEnvInt("AGENT_OFFLINE_AFTER", 180)) * time.Second,
 		AlertGrouping:      getEnvBool("ALERT_GROUPING", true),
 		CertWarnDays:       getEnvInt("CERT_WARN_DAYS", 14),
-		TrustedProxies:     splitList(getEnv("TRUSTED_PROXIES", "")),
+		TrustedProxies:     trustedProxies(getEnv("TRUSTED_PROXIES", "")),
 		LogLevel:           getEnv("LOG_LEVEL", "info"),
 		MetricsToken:       getEnv("METRICS_TOKEN", ""),
 		PublicURL:          strings.TrimRight(strings.TrimSpace(getEnv("PUBLIC_URL", "")), "/"),
 	}
+	// The pages come from the master itself. Only `npm run dev` has them elsewhere.
+	defaultOrigins := ""
+	if cfg.IsDevelopment() {
+		defaultOrigins = "http://localhost:3000"
+	}
+	cfg.CORSOrigins = getEnv("CORS_ORIGINS", defaultOrigins)
 	cfg.NoPasswords = !getEnvBool("PASSWORD_LOGIN", true)
 	cfg.OIDC = OIDC{
 		Issuer:       strings.TrimSpace(getEnv("OIDC_ISSUER", "")),
@@ -180,6 +185,28 @@ func Load() *Config {
 		cfg.LogFormat = defaultFormat
 	}
 	return cfg
+}
+
+// privateNetworks are where a proxy in front of UptimeHub usually is: on the
+// same server, in the same cluster or in the same private network
+var privateNetworks = []string{
+	"127.0.0.0/8", "::1/128", // this machine
+	"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7", // private
+	"100.64.0.0/10",               // carrier-grade NAT, which some clusters use
+	"169.254.0.0/16", "fe80::/10", // link-local
+}
+
+// trustedProxies reads TRUSTED_PROXIES. Empty trusts proxies in private
+// networks, "none" trusts nobody.
+func trustedProxies(value string) []string {
+	switch list := splitList(value); {
+	case len(list) == 0:
+		return privateNetworks
+	case len(list) == 1 && strings.EqualFold(list[0], "none"):
+		return nil
+	default:
+		return list
+	}
 }
 
 // databaseDriver works out which database to use from DB_DRIVER. Without it,

@@ -162,3 +162,26 @@ func (h *AlertHandler) Drill(c *gin.Context) {
 		NoticedTo:   int(to.Seconds()),
 	})
 }
+
+// alertsLogged is how many alerts the log shows
+const alertsLogged = 50
+
+// Log handles GET /api/admin/alerts/log: the last alerts, newest first, and
+// whether they arrived
+func (h *AlertHandler) Log(c *gin.Context) {
+	var logs []models.AlertLog
+	if err := h.db.Preload("Channel", func(db *gorm.DB) *gorm.DB { return db.Unscoped() }).
+		Order("created_at DESC").Limit(alertsLogged).Find(&logs).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load the last alerts"})
+		return
+	}
+	out := make([]dto.AlertLogEntry, 0, len(logs))
+	for _, l := range logs {
+		entry := dto.AlertLogEntry{ID: l.ID, Title: l.Title, Sent: l.Status == "sent", Error: l.Error, CreatedAt: l.CreatedAt}
+		if l.Channel != nil {
+			entry.Channel, entry.Type = l.Channel.Name, l.Channel.Type
+		}
+		out = append(out, entry)
+	}
+	c.JSON(http.StatusOK, out)
+}

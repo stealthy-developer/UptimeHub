@@ -3,7 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { getAdminServices, getAdminAgents, getAdminIncidents } from '@/lib/api';
 import type { Service, Agent, Incident } from '@/types';
-import { Server, Cpu, AlertTriangle, CheckCircle2, XCircle, Activity } from 'lucide-react';
+import { Server, Cpu, AlertTriangle, CheckCircle2, XCircle, Activity, HelpCircle } from 'lucide-react';
 
 export default function AdminDashboard() {
     const { data: services } = useQuery<Service[]>({
@@ -23,6 +23,7 @@ export default function AdminDashboard() {
 
     const servicesUp = services?.filter((s) => s.status === 'up').length || 0;
     const servicesDown = services?.filter((s) => s.status === 'down').length || 0;
+    const servicesOther = (services?.length || 0) - servicesUp - servicesDown;
     const activeAgents = agents?.filter((a) => a.status === 'active').length || 0;
     const activeIncidents = incidents?.filter((i) => i.status !== 'resolved').length || 0;
 
@@ -47,6 +48,13 @@ export default function AdminDashboard() {
             icon: XCircle,
             color: 'text-red-400',
             bg: 'bg-red-500/10',
+        },
+        {
+            label: 'Failing or Unknown',
+            value: servicesOther,
+            icon: HelpCircle,
+            color: servicesOther > 0 ? 'text-amber-400' : 'text-slate-400',
+            bg: servicesOther > 0 ? 'bg-amber-500/10' : 'bg-slate-500/10',
         },
         {
             label: 'Active Agents',
@@ -75,7 +83,7 @@ export default function AdminDashboard() {
             </div>
 
             {/* Stats Grid */}
-            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
+            <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">
                 {stats.map((stat) => (
                     <div key={stat.label} className="glass-card p-4 sm:p-5">
                         <div className="flex items-center gap-3 mb-3">

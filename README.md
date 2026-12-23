@@ -76,9 +76,10 @@ should follow what you deploy.
 - **Alerts:** email, Slack, Discord, Telegram, Microsoft Teams, ntfy (push on your phone) and webhooks, with a test button for each channel
 - **Prometheus and Grafana:** metrics for every service, a ready-made dashboard and alert rules, so Alertmanager can reach PagerDuty, Opsgenie and the rest ([how](docs/prometheus-grafana.md))
 - **Dead agent detection:** an agent that stops reporting is marked offline, its services show "unknown", and you get an alert
-- **Maintenance windows:** no incidents or alerts while planned work is going on
+- **Maintenance windows:** no incidents, alerts or downtime while planned work is going on
 - **HTTP and TCP checks** with per-service interval, timeout, retries and failure threshold
 - **Admin dashboard** that works on a phone, with users and two roles (admin, viewer)
+- **Safe to open to the internet:** sessions that scripts can't read, limits on guessing passwords that can't lock you out, and pages that run only their own scripts ([checklist](docs/operations.md#before-you-open-it-to-the-internet))
 - **Single sign-on** with a company login: Keycloak, Authentik, Okta, Entra ID, Google or any other OpenID Connect provider ([how](docs/single-sign-on.md))
 - **API keys** for scripts and pipelines, read-only or not, with an end date
 - **Ready to operate:** Helm charts, health probes, JSON logs, versioned database migrations, an [OpenAPI spec](docs/openapi.yaml)
@@ -138,7 +139,9 @@ runs:
 docker exec uptimehub /server backup - > uptimehub-backup.db
 ```
 
-Keep that file private: it also holds the tokens of your alert channels.
+Keep that file private: it also holds the tokens of your alert channels. How to
+restore it, upgrade, get back in without a password and run UptimeHub behind a
+proxy is in [docs/operations.md](docs/operations.md).
 
 <img src="docs/images/admin-add-service.png" alt="Form to add a service: type, name, address, and who checks it" width="800">
 
@@ -277,9 +280,9 @@ databases, existing secrets and other options.
 | **One service: why it failed, and how fast it answers** | |
 | <img src="docs/images/admin-service.png" alt="Page of one service with the reason of the last failure, uptime, response time chart, failed checks and incidents"> | |
 
-The admin pages on a phone:
+On a phone:
 
-<img src="docs/images/admin-phone.png" alt="Dashboard, services and incidents in the admin on a phone" width="900">
+<img src="docs/images/admin-phone.png" alt="Status page, dashboard, services and incidents on a phone" width="900">
 
 More: [alert channels and the fire drill](docs/images/admin-alerts.png), [API keys](docs/images/admin-api-keys.png), [the look of the status page](docs/images/admin-status-page.png), [the whole status page](docs/images/status-page-full.png).
 All screenshots are taken from the real app running on the demo data, by the
@@ -340,6 +343,7 @@ lists all of them; the main ones:
 | `BUILTIN_CHECKS` | `true` | Let the master check services itself |
 | `AGENT_OFFLINE_AFTER` | `180` | Seconds without a heartbeat before an agent is marked offline |
 | `PUBLIC_URL` | empty | Where people open UptimeHub, such as `https://status.example.com`; alerts link to the service's page |
+| `TRUSTED_PROXIES` | private networks | [Proxies](docs/operations.md#behind-a-proxy) whose `X-Forwarded-For` is believed; `none` for nobody |
 | `ALERT_GROUPING` | `true` | One alert for services of an agent that fail together; `false` sends one for each |
 | `CERT_WARN_DAYS` | `14` | Days before a TLS certificate runs out to warn for the first time; `0` turns the warnings off |
 | `STATUS_COPY_TO`, `STATUS_COPY_*` | empty | [A copy of the status page](docs/status-page-copy.md) for when the server is down, such as `s3://my-status-page` |
@@ -369,6 +373,7 @@ itself. The whole HTTP API is described in [docs/openapi.yaml](docs/openapi.yaml
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
 
+- [ ] 1.0: settings, API and database that stay stable
 - [ ] A tool to move from the data file to PostgreSQL
 
 ## Contributing

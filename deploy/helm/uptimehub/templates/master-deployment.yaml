@@ -93,7 +93,11 @@ spec:
                   key: ADMIN_PASSWORD
                   optional: true
             - name: CORS_ORIGINS
-              value: {{ .Values.master.corsOrigins | default (ternary (printf "%s://%s" (ternary "https" "http" (not (empty .Values.ingress.tls))) .Values.ingress.host) "http://localhost:3000" .Values.ingress.enabled) | quote }}
+              value: {{ .Values.master.corsOrigins | default (ternary (printf "%s://%s" (ternary "https" "http" (not (empty .Values.ingress.tls))) .Values.ingress.host) "" .Values.ingress.enabled) | quote }}
+            {{- with .Values.master.trustedProxies }}
+            - name: TRUSTED_PROXIES
+              value: {{ . | quote }}
+            {{- end }}
             {{- with include "uptimehub.publicUrl" . }}
             - name: PUBLIC_URL
               value: {{ . | quote }}

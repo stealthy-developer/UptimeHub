@@ -122,10 +122,13 @@ type AgentGroupResponse struct {
 type AdminLoginRequest struct {
 	Email    string `json:"email" binding:"required,email"`
 	Password string `json:"password" binding:"required"`
+	// Cookie keeps the session in a cookie that scripts can't read, and out
+	// of the answer. The admin pages ask for that.
+	Cookie bool `json:"cookie"`
 }
 
 type AdminLoginResponse struct {
-	Token string `json:"token"`
+	Token string `json:"token,omitempty"` // left out when the session is in a cookie
 	Name  string `json:"name"`
 	Email string `json:"email"`
 	Role  string `json:"role"`
@@ -147,6 +150,12 @@ type AdminUserResponse struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// MeResponse is the signed-in user, and the version of the server for the pages
+type MeResponse struct {
+	AdminUserResponse
+	Version string `json:"version"`
+}
+
 type ChangePasswordRequest struct {
 	CurrentPassword string `json:"current_password" binding:"required"`
 	NewPassword     string `json:"new_password" binding:"required"`
@@ -154,8 +163,9 @@ type ChangePasswordRequest struct {
 
 type ChangePasswordResponse struct {
 	Message string `json:"message"`
-	// Token replaces the caller's token; other sessions are signed out
-	Token string `json:"token"`
+	// Token replaces the caller's token; other sessions are signed out. Left
+	// out when the session is in a cookie, which is replaced too.
+	Token string `json:"token,omitempty"`
 }
 
 type CreateUserRequest struct {
@@ -207,30 +217,31 @@ type UpdateSiteRequest struct {
 }
 
 type CreateServiceRequest struct {
-	Name             string     `json:"name" binding:"required"`
-	Type             string     `json:"type" binding:"required,oneof=http tcp container"`
-	URL              string     `json:"url" binding:"required"` // Custom validation in handler
-	AgentID          *uuid.UUID `json:"agent_id"`
-	CheckInterval    int        `json:"check_interval"`
-	Timeout          int        `json:"timeout"`
-	Retries          int        `json:"retries"`
-	FailureThreshold int        `json:"failure_threshold"`
-	IsPublic         bool       `json:"is_public"`
-	GroupName        string     `json:"group_name"`
+	Name    string     `json:"name" binding:"required,max=255"`
+	Type    string     `json:"type" binding:"required,oneof=http tcp container"`
+	URL     string     `json:"url" binding:"required,max=2048"` // Custom validation in handler
+	AgentID *uuid.UUID `json:"agent_id"`
+	// 0 takes the default
+	CheckInterval    int    `json:"check_interval" binding:"min=0,max=86400"`
+	Timeout          int    `json:"timeout" binding:"min=0,max=300"`
+	Retries          int    `json:"retries" binding:"min=0,max=10"`
+	FailureThreshold int    `json:"failure_threshold" binding:"min=0,max=100"`
+	IsPublic         bool   `json:"is_public"`
+	GroupName        string `json:"group_name" binding:"max=255"`
 }
 
 type UpdateServiceRequest struct {
 	// AgentID moves a manual service to another agent
 	AgentID          *uuid.UUID `json:"agent_id"`
-	Name             *string    `json:"name"`
+	Name             *string    `json:"name" binding:"omitempty,min=1,max=255"`
 	Type             *string    `json:"type" binding:"omitempty,oneof=http tcp container"`
-	URL              *string    `json:"url"`
-	CheckInterval    *int       `json:"check_interval"`
-	Timeout          *int       `json:"timeout"`
-	Retries          *int       `json:"retries"`
-	FailureThreshold *int       `json:"failure_threshold"`
+	URL              *string    `json:"url" binding:"omitempty,max=2048"`
+	CheckInterval    *int       `json:"check_interval" binding:"omitempty,min=1,max=86400"`
+	Timeout          *int       `json:"timeout" binding:"omitempty,min=1,max=300"`
+	Retries          *int       `json:"retries" binding:"omitempty,min=0,max=10"`
+	FailureThreshold *int       `json:"failure_threshold" binding:"omitempty,min=1,max=100"`
 	IsPublic         *bool      `json:"is_public"`
-	GroupName        *string    `json:"group_name"`
+	GroupName        *string    `json:"group_name" binding:"omitempty,max=255"`
 }
 
 // ServiceDetail is what the admin UI's page of one service shows
@@ -293,21 +304,37 @@ type DrillResponse struct {
 	NoticedTo   int `json:"noticed_to"`
 }
 
+// AlertLogEntry is one alert that went out, or didn't
+type AlertLogEntry struct {
+	ID        uuid.UUID `json:"id"`
+	Title     string    `json:"title"`
+	Channel   string    `json:"channel"`
+	Type      string    `json:"type"`
+	Sent      bool      `json:"sent"`
+	Error     string    `json:"error,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type CreateIncidentRequest struct {
 	ServiceID   *uuid.UUID `json:"service_id"`
-	Title       string     `json:"title" binding:"required"`
+	Title       string     `json:"title" binding:"required,max=500"`
 	Description string     `json:"description"`
 	Severity    string     `json:"severity" binding:"required,oneof=minor major critical"`
 	Status      string     `json:"status" binding:"required,oneof=investigating identified monitoring resolved"`
 }
 
 type UpdateIncidentRequest struct {
-	Status  string `json:"status" binding:"required,oneof=investigating identified monitoring resolved"`
-	Message string `json:"message" binding:"required"`
+	// News: these two go together
+	Status  string `json:"status" binding:"omitempty,oneof=investigating identified monitoring resolved"`
+	Message string `json:"message"`
+	// Corrections
+	Title       *string `json:"title" binding:"omitempty,min=1,max=500"`
+	Description *string `json:"description"`
+	Severity    *string `json:"severity" binding:"omitempty,oneof=minor major critical"`
 }
 
 type CreateMaintenanceRequest struct {
-	Title          string      `json:"title" binding:"required"`
+	Title          string      `json:"title" binding:"required,max=500"`
 	Description    string      `json:"description"`
 	ServiceIDs     []uuid.UUID `json:"service_ids"`
 	ScheduledStart time.Time   `json:"scheduled_start" binding:"required"`

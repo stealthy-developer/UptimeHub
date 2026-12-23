@@ -118,12 +118,21 @@ func TestNotifyTriesAgainAndSplitsForWebhooks(t *testing.T) {
 	s.Notify(&alert, []*models.Incident{one, two})
 
 	var logs []models.AlertLog
-	for i := 0; i < 200 && len(logs) < 4; i++ {
+	for i := 0; i < 200 && len(logs) < 3; i++ {
 		time.Sleep(20 * time.Millisecond)
 		db.Where("status = 'sent'").Find(&logs)
 	}
-	if len(logs) != 4 {
-		t.Fatalf("alert log = %+v, want both incidents for both channels", logs)
+	if len(logs) != 3 {
+		t.Fatalf("alert log = %+v, want one line for each message", logs)
+	}
+	grouped := 0
+	for _, l := range logs {
+		if strings.Contains(l.Title, "2 services are down") {
+			grouped++
+		}
+	}
+	if grouped != 1 {
+		t.Errorf("alert log = %+v, want what the chat message said", logs)
 	}
 	if got := slack.got(); len(got) != 1 || !strings.Contains(got[0], "2 services are down") {
 		t.Errorf("slack got %q, want one message for both", got)

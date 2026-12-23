@@ -134,3 +134,30 @@ func TestStatusCopy(t *testing.T) {
 		t.Errorf("complete: %v, %+v", err, cfg.StatusCopy)
 	}
 }
+
+func TestSafeDefaults(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		env     map[string]string
+		origins string
+		proxies string
+	}{
+		{"production", map[string]string{"APP_ENV": "production"}, "", strings.Join(privateNetworks, " ")},
+		{"development", map[string]string{"APP_ENV": "development"}, "http://localhost:3000", strings.Join(privateNetworks, " ")},
+		{"no proxy", map[string]string{"APP_ENV": "production", "TRUSTED_PROXIES": "None"}, "", ""},
+		{"own values", map[string]string{"APP_ENV": "production", "TRUSTED_PROXIES": "203.0.113.7, 198.51.100.0/24", "CORS_ORIGINS": "https://a.example.com"},
+			"https://a.example.com", "203.0.113.7 198.51.100.0/24"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			unsetenv(t, "CORS_ORIGINS")
+			unsetenv(t, "TRUSTED_PROXIES")
+			for key, value := range tt.env {
+				t.Setenv(key, value)
+			}
+			cfg := Load()
+			if got := strings.Join(cfg.TrustedProxies, " "); cfg.CORSOrigins != tt.origins || got != tt.proxies {
+				t.Errorf("origins %q and proxies %q, want %q and %q", cfg.CORSOrigins, got, tt.origins, tt.proxies)
+			}
+		})
+	}
+}

@@ -22,21 +22,16 @@ func Connect(cfg *config.Config) (*gorm.DB, error) {
 
 	gormCfg := &gorm.Config{Logger: logger.Default.LogMode(logLevel)}
 
+	db, err := Open(cfg, gormCfg)
+	if err != nil {
+		return nil, err
+	}
 	if cfg.DBDriver == config.SQLite {
-		db, err := OpenSQLite(cfg.SQLitePath, gormCfg)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open the database file: %w", err)
-		}
 		if err := Migrate(db); err != nil {
 			return nil, fmt.Errorf("failed to run migrations: %w", err)
 		}
 		log.Printf("✅ Database file %s opened and migrations applied", cfg.SQLitePath)
 		return db, nil
-	}
-
-	db, err := openPostgres(cfg.DSN(), gormCfg)
-	if err != nil {
-		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
 
 	sqlDB, err := db.DB()
@@ -59,6 +54,22 @@ func Connect(cfg *config.Config) (*gorm.DB, error) {
 	}
 
 	log.Println("✅ Database connected and migrations applied")
+	return db, nil
+}
+
+// Open opens the configured database as it is
+func Open(cfg *config.Config, gormCfg *gorm.Config) (*gorm.DB, error) {
+	if cfg.DBDriver == config.SQLite {
+		db, err := OpenSQLite(cfg.SQLitePath, gormCfg)
+		if err != nil {
+			return nil, fmt.Errorf("failed to open the database file: %w", err)
+		}
+		return db, nil
+	}
+	db, err := openPostgres(cfg.DSN(), gormCfg)
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to database: %w", err)
+	}
 	return db, nil
 }
 

@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -98,21 +97,21 @@ func (o *OutageAlerts) Wake() {
 
 // outageFor returns the outage that a service which just failed belongs to:
 // the one its agent sees already, or a new one
-func (o *OutageAlerts) outageFor(service *models.Service, now time.Time) uuid.UUID {
-	if o.group && service.AgentID != nil {
-		var current models.Incident
-		err := o.db.Joins("JOIN services ON services.id = incidents.service_id").
-			Where("services.agent_id = ? AND incidents.is_manual = false AND incidents.outage_id IS NOT NULL", *service.AgentID).
-			Where("incidents.resolved_at IS NULL AND incidents.started_at > ?", now.Add(-outageReach)).
-			Order("incidents.started_at DESC").First(&current).Error
-		if err == nil {
-			return *current.OutageID
-		}
-		if !errors.Is(err, gorm.ErrRecordNotFound) {
-			log.Printf("⚠️  Looking for the outage of %s failed: %v", service.Name, err)
-		}
+func (o *OutageAlerts) outageFor(tx *gorm.DB, service *models.Service, now time.Time) (uuid.UUID, error) {
+	if !o.group || service.AgentID == nil {
+		return uuid.New(), nil
 	}
-	return uuid.New()
+	var current []models.Incident
+	if err := tx.Joins("JOIN services ON services.id = incidents.service_id").
+		Where("services.agent_id = ? AND incidents.is_manual = false AND incidents.outage_id IS NOT NULL", *service.AgentID).
+		Where("incidents.resolved_at IS NULL AND incidents.started_at > ?", now.Add(-outageReach)).
+		Order("incidents.started_at DESC").Limit(1).Find(&current).Error; err != nil {
+		return uuid.Nil, err
+	}
+	if len(current) > 0 {
+		return *current[0].OutageID, nil
+	}
+	return uuid.New(), nil
 }
 
 // process sends what is due and returns when to look again, 0 for not before

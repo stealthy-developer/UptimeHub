@@ -50,12 +50,12 @@ func (s *Service) Notify(alert *models.Incident, about []*models.Incident) {
 			if alert == nil {
 				continue
 			}
-			go s.sendToChannel(channel, alert, about)
+			go s.sendToChannel(channel, alert)
 			continue
 		}
 		go func(channel models.NotificationChannel) {
 			for _, incident := range about {
-				s.sendToChannel(channel, incident, []*models.Incident{incident})
+				s.sendToChannel(channel, incident)
 			}
 		}(channel)
 	}
@@ -65,7 +65,7 @@ func (s *Service) Notify(alert *models.Incident, about []*models.Incident) {
 // about a certificate, to all enabled channels
 func (s *Service) NotifyOnce(alert *models.Incident) {
 	for _, channel := range s.enabledChannels() {
-		go s.sendToChannel(channel, alert, nil)
+		go s.sendToChannel(channel, alert)
 	}
 }
 
@@ -137,8 +137,8 @@ func (s *Service) enabledChannels() []models.NotificationChannel {
 }
 
 // sendToChannel delivers an alert, again after a pause when that fails, and
-// records the result for the incidents it is about
-func (s *Service) sendToChannel(channel models.NotificationChannel, alert *models.Incident, about []*models.Incident) {
+// records how that went
+func (s *Service) sendToChannel(channel models.NotificationChannel, alert *models.Incident) {
 	err := s.deliver(channel, alert)
 	for _, pause := range s.retries {
 		if err == nil {
@@ -159,17 +159,16 @@ func (s *Service) sendToChannel(channel models.NotificationChannel, alert *model
 		log.Printf("✅ Alert sent to %s", channel.Name)
 	}
 
-	for _, incident := range about {
-		alertLog := models.AlertLog{
-			ChannelID:  channel.ID,
-			IncidentID: incident.ID,
-			Status:     status,
-			Error:      errorMsg,
-			CreatedAt:  time.Now(),
-		}
-		if err := s.db.Create(&alertLog).Error; err != nil {
-			log.Printf("Failed to record alert log: %v", err)
-		}
+	alertLog := models.AlertLog{
+		ChannelID:  channel.ID,
+		IncidentID: alert.ID,
+		Title:      headline(alert),
+		Status:     status,
+		Error:      errorMsg,
+		CreatedAt:  time.Now(),
+	}
+	if err := s.db.Create(&alertLog).Error; err != nil {
+		log.Printf("Failed to record alert log: %v", err)
 	}
 }
 

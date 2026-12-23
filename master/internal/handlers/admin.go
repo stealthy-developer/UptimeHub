@@ -29,12 +29,19 @@ type AdminHandler struct {
 	db        *gorm.DB
 	jwtSecret string
 
+	// version of this server, shown in the admin pages
+	version string
+
 	// noPasswords leaves single sign-on as the only way in
 	noPasswords bool
 
-	// Failed logins are limited per client IP and per account
+	// Failed logins are limited per client IP and per account, or per browser
+	// for one that the user has signed in with before
 	loginByIP      *ratelimit.Limiter
 	loginByAccount *ratelimit.Limiter
+	loginByBrowser *ratelimit.Limiter
+	// passwordChange limits guessing the current password in a session
+	passwordChange *ratelimit.Limiter
 }
 
 // NewAdminHandler creates a new AdminHandler
@@ -44,8 +51,13 @@ func NewAdminHandler(db *gorm.DB, jwtSecret string) *AdminHandler {
 		jwtSecret:      jwtSecret,
 		loginByIP:      ratelimit.New(20, 15*time.Minute),
 		loginByAccount: ratelimit.New(10, 15*time.Minute),
+		loginByBrowser: ratelimit.New(10, 15*time.Minute),
+		passwordChange: ratelimit.New(10, 15*time.Minute),
 	}
 }
+
+// SetVersion sets the version that the admin pages show
+func (h *AdminHandler) SetVersion(version string) { h.version = version }
 
 // TurnPasswordsOff leaves single sign-on as the only way to sign in
 func (h *AdminHandler) TurnPasswordsOff() { h.noPasswords = true }
@@ -66,12 +78,27 @@ func (h *AdminHandler) Login(c *gin.Context) {
 		return
 	}
 
-	ipKey := c.ClientIP()
-	accountKey := normalizeEmail(req.Email)
-	for _, l := range []struct {
-		limiter *ratelimit.Limiter
-		key     string
-	}{{h.loginByIP, ipKey}, {h.loginByAccount, accountKey}} {
+	// Otherwise another site could sign somebody in, as somebody else
+	if req.Cookie && !middleware.FromPage(c) {
+		c.JSON(http.StatusForbidden, errNotOurPage)
+		return
+	}
+
+	email := normalizeEmail(req.Email)
+	var user models.AdminUser
+	if err := h.db.Where("LOWER(email) = ?", email).Limit(1).Find(&user).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Signing in failed", Message: "The database doesn't answer."})
+		return
+	}
+
+	// The version is part of the account's key, so that a new password set by
+	// an admin or by `server reset-password` works at once
+	limits := []loginLimit{{h.loginByIP, c.ClientIP()}, {h.loginByAccount, fmt.Sprintf("%s#%d", email, user.TokenVersion)}}
+	browser := h.knownBrowser(c, &user)
+	if browser != "" {
+		limits = []loginLimit{{h.loginByBrowser, browser}}
+	}
+	for _, l := range limits {
 		if blocked, wait := l.limiter.Blocked(l.key); blocked {
 			retry := int(wait.Seconds()) + 1
 			c.Header("Retry-After", strconv.Itoa(retry))
@@ -83,42 +110,56 @@ func (h *AdminHandler) Login(c *gin.Context) {
 		}
 	}
 
-	fail := func() {
-		h.loginByIP.Fail(ipKey)
-		h.loginByAccount.Fail(accountKey)
-		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "Invalid credentials"})
-	}
-
-	var user models.AdminUser
-	if err := h.db.Where("LOWER(email) = ?", accountKey).First(&user).Error; err != nil {
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(req.Password))
-		fail()
-		return
-	}
-
+	// Without such an account, or one with single sign-on only, the answer is
+	// the same as for a wrong password and takes as long
 	hash := []byte(user.PasswordHash)
 	if len(hash) == 0 {
-		hash = dummyHash // single sign-on only; answers like a wrong password
+		hash = dummyHash
 	}
 	if err := bcrypt.CompareHashAndPassword(hash, []byte(req.Password)); err != nil || user.PasswordHash == "" {
-		fail()
+		for _, l := range limits {
+			l.limiter.Fail(l.key)
+		}
+		c.JSON(http.StatusUnauthorized, dto.ErrorResponse{Error: "Invalid credentials"})
 		return
 	}
+	for _, l := range limits {
+		if l.limiter != h.loginByIP { // somebody else may be guessing from there
+			l.limiter.Reset(l.key)
+		}
+	}
 
-	h.loginByAccount.Reset(accountKey)
-
-	token, err := middleware.GenerateJWT(&user, h.jwtSecret)
+	out := dto.AdminLoginResponse{Name: user.Name, Email: user.Email, Role: user.Role}
+	var err error
+	if req.Cookie {
+		err = h.signIn(c, &user, browser)
+	} else {
+		out.Token, err = middleware.GenerateJWT(&user, h.jwtSecret)
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to generate token"})
 		return
 	}
+	c.JSON(http.StatusOK, out)
+}
 
-	c.JSON(http.StatusOK, dto.AdminLoginResponse{
-		Token: token,
-		Name:  user.Name,
-		Email: user.Email,
-		Role:  user.Role,
-	})
+var errNotOurPage = dto.ErrorResponse{Error: "This request didn't come from UptimeHub's own pages", Message: "Send the header " + middleware.PageHeader + ", or use a token."}
+
+// loginLimit is what a failed sign-in counts for
+type loginLimit struct {
+	limiter *ratelimit.Limiter
+	key     string
+}
+
+// Logout handles POST /api/admin/logout. It needs no session, so that one that
+// has ended can be put away too.
+func (h *AdminHandler) Logout(c *gin.Context) {
+	if !middleware.FromPage(c) {
+		c.JSON(http.StatusForbidden, errNotOurPage)
+		return
+	}
+	middleware.ClearSession(c, h.jwtSecret)
+	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "Signed out"})
 }
 
 // ─── Agent Groups ───────────────────────────────────────────────────
@@ -126,7 +167,9 @@ func (h *AdminHandler) Login(c *gin.Context) {
 // ListAgentGroups handles GET /api/admin/agent-groups
 func (h *AdminHandler) ListAgentGroups(c *gin.Context) {
 	var groups []models.AgentGroup
-	h.db.Order("created_at DESC").Find(&groups)
+	if !h.load(c, "agent groups", h.db.Order("created_at DESC").Find(&groups)) {
+		return
+	}
 
 	responses := make([]dto.AgentGroupResponse, 0, len(groups))
 	for _, g := range groups {
@@ -222,8 +265,55 @@ func (h *AdminHandler) DeleteAgentGroup(c *gin.Context) {
 // ListAgents handles GET /api/admin/agents
 func (h *AdminHandler) ListAgents(c *gin.Context) {
 	var agents []models.Agent
-	h.db.Preload("AgentGroup").Order("created_at DESC").Find(&agents)
+	if !h.load(c, "agents", h.db.Preload("AgentGroup").Order("created_at DESC").Find(&agents)) {
+		return
+	}
 	c.JSON(http.StatusOK, agents)
+}
+
+// DeleteAgent handles DELETE /api/admin/agents/:id, for agents that are gone.
+// Their services are treated as in DeleteAgentGroup. One that still runs
+// registers again by itself, unless its group is deleted.
+func (h *AdminHandler) DeleteAgent(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid agent ID"})
+		return
+	}
+	var agent models.Agent
+	if !h.load(c, "the agent", h.db.Limit(1).Find(&agent, "id = ?", id)) {
+		return
+	}
+	switch {
+	case agent.ID == uuid.Nil:
+		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Agent not found"})
+		return
+	case agent.BuiltIn:
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "The built-in checks can't be removed", Message: "Set BUILTIN_CHECKS=false to turn them off."})
+		return
+	}
+	err = h.db.Transaction(func(tx *gorm.DB) error {
+		if err := services.ReleaseAgentServices(tx, []uuid.UUID{id}); err != nil {
+			return err
+		}
+		return tx.Delete(&models.Agent{}, "id = ?", id).Error
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to remove the agent"})
+		return
+	}
+	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "Agent removed"})
+}
+
+// load reports whether a query worked, and answers the request when it
+// didn't. An empty list would say that there is nothing.
+func (h *AdminHandler) load(c *gin.Context, what string, result *gorm.DB) bool {
+	if result.Error == nil {
+		return true
+	}
+	log.Printf("⚠️  Loading %s failed: %v", what, result.Error)
+	c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load " + what})
+	return false
 }
 
 // ─── Services ───────────────────────────────────────────────────────
@@ -231,7 +321,9 @@ func (h *AdminHandler) ListAgents(c *gin.Context) {
 // ListServices handles GET /api/admin/services
 func (h *AdminHandler) ListServices(c *gin.Context) {
 	var svcs []models.Service
-	h.db.Preload("Agent").Order("group_name, name").Find(&svcs)
+	if !h.load(c, "services", h.db.Preload("Agent").Order("group_name, name").Find(&svcs)) {
+		return
+	}
 	c.JSON(http.StatusOK, svcs)
 }
 
@@ -366,8 +458,13 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 		updates["version"], updates["release_state"], updates["cert_expires_at"], updates["cert_warned"] = "", "", nil, 0
 	}
 
-	h.db.Model(&service).Updates(updates)
-	h.db.First(&service, id)
+	if err := h.db.Model(&service).Updates(updates).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to update service"})
+		return
+	}
+	if !h.load(c, "the service", h.db.First(&service, id)) {
+		return
+	}
 	if moved {
 		if err := services.RecordChange(h.db, service.ID, services.ChangeSettings, "Checked at another address", time.Now()); err != nil {
 			log.Printf("⚠️  Recording a change of %s failed: %v", service.Name, err)
@@ -394,100 +491,14 @@ func (h *AdminHandler) DeleteService(c *gin.Context) {
 	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "Service deleted"})
 }
 
-// ─── Incidents ──────────────────────────────────────────────────────
-
-// ListIncidents handles GET /api/admin/incidents
-func (h *AdminHandler) ListIncidents(c *gin.Context) {
-	var incidents []models.Incident
-	h.db.Preload("Updates").Preload("Service").Order("created_at DESC").Find(&incidents)
-	if err := services.AttachChanges(h.db, incidents); err != nil {
-		log.Printf("⚠️  Loading what changed before incidents failed: %v", err)
-	}
-	c.JSON(http.StatusOK, incidents)
-}
-
-// CreateIncident handles POST /api/admin/incidents
-func (h *AdminHandler) CreateIncident(c *gin.Context) {
-	var req dto.CreateIncidentRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
-		return
-	}
-
-	incident := models.Incident{
-		ServiceID:   req.ServiceID,
-		Title:       req.Title,
-		Description: req.Description,
-		Status:      req.Status,
-		Severity:    req.Severity,
-		StartedAt:   time.Now(),
-		IsManual:    true,
-	}
-
-	if err := h.db.Create(&incident).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to create incident"})
-		return
-	}
-
-	// Create initial update
-	update := models.IncidentUpdate{
-		IncidentID: incident.ID,
-		Status:     req.Status,
-		Message:    req.Description,
-	}
-	h.db.Create(&update)
-
-	c.JSON(http.StatusCreated, incident)
-}
-
-// UpdateIncident handles PUT /api/admin/incidents/:id
-func (h *AdminHandler) UpdateIncident(c *gin.Context) {
-	id, err := uuid.Parse(c.Param("id"))
-	if err != nil {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid incident ID"})
-		return
-	}
-
-	var incident models.Incident
-	if err := h.db.First(&incident, id).Error; err != nil {
-		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Incident not found"})
-		return
-	}
-
-	var req dto.UpdateIncidentRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
-		return
-	}
-
-	updates := map[string]interface{}{"status": req.Status}
-	if req.Status == "resolved" {
-		now := time.Now()
-		updates["resolved_at"] = now
-		// Whoever resolves it by hand knows, so no alert says so
-		updates["recovery_alerted_at"] = now
-	}
-
-	h.db.Model(&incident).Updates(updates)
-
-	// Add incident update
-	update := models.IncidentUpdate{
-		IncidentID: incident.ID,
-		Status:     req.Status,
-		Message:    req.Message,
-	}
-	h.db.Create(&update)
-
-	h.db.Preload("Updates").First(&incident, id)
-	c.JSON(http.StatusOK, incident)
-}
-
 // ─── Maintenance ────────────────────────────────────────────────────
 
 // ListMaintenance handles GET /api/admin/maintenance
 func (h *AdminHandler) ListMaintenance(c *gin.Context) {
 	var windows []models.MaintenanceWindow
-	h.db.Order("scheduled_start DESC").Find(&windows)
+	if !h.load(c, "maintenance", h.db.Order("scheduled_start DESC").Find(&windows)) {
+		return
+	}
 	c.JSON(http.StatusOK, windows)
 }
 

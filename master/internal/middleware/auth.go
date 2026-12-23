@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -26,24 +27,35 @@ func ValidRole(role string) bool {
 	return role == RoleAdmin || role == RoleViewer
 }
 
-// JWTAuth validates JWT tokens and API keys for admin endpoints. It loads the
-// user on every request, so deleting a user, changing their role or changing
-// their password takes effect immediately (tokens carry the user's token
-// version).
+// JWTAuth lets signed-in people and API keys use the admin API. The admin
+// pages are signed in by a cookie, everything else by the Authorization
+// header. It loads the user on every request, so deleting a user, changing
+// their role or changing their password takes effect immediately (tokens
+// carry the user's token version).
 func JWTAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
+	cookie := CookieName("session", jwtSecret)
 	return func(c *gin.Context) {
-		authHeader := c.GetHeader("Authorization")
-		if authHeader == "" {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Authorization header required"})
-			c.Abort()
-			return
-		}
-
-		tokenString := strings.TrimPrefix(authHeader, "Bearer ")
-		if tokenString == authHeader {
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "Bearer token required"})
-			c.Abort()
-			return
+		var tokenString string
+		if authHeader := c.GetHeader("Authorization"); authHeader != "" {
+			tokenString = strings.TrimPrefix(authHeader, "Bearer ")
+			if tokenString == authHeader {
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "Bearer token required"})
+				c.Abort()
+				return
+			}
+		} else {
+			tokenString, _ = c.Cookie(cookie)
+			if tokenString == "" {
+				c.JSON(http.StatusUnauthorized, gin.H{"error": "Please sign in", "message": "Scripts send an API key as Authorization: Bearer <key>."})
+				c.Abort()
+				return
+			}
+			if changesSomething(c.Request.Method) && !FromPage(c) {
+				c.JSON(http.StatusForbidden, gin.H{"error": "This request didn't come from UptimeHub's own pages"})
+				c.Abort()
+				return
+			}
+			c.Set("session_cookie", true)
 		}
 
 		if strings.HasPrefix(tokenString, KeyPrefix) {
@@ -52,6 +64,10 @@ func JWTAuth(db *gorm.DB, jwtSecret string) gin.HandlerFunc {
 		}
 
 		user, err := SessionUser(db, jwtSecret, tokenString)
+		if errors.Is(err, errNoDatabase) {
+			unavailable(c)
+			return
+		}
 		if err != nil {
 			c.JSON(http.StatusUnauthorized, gin.H{"error": err.Error()})
 			c.Abort()
@@ -76,7 +92,14 @@ const (
 	errInvalidClaims sessionError = "Invalid token claims"
 	errUserGone      sessionError = "User no longer exists"
 	errSignedOut     sessionError = "Session expired, please sign in again"
+	errNoDatabase    sessionError = "The database doesn't answer"
 )
+
+// unavailable answers when nobody can say whether a session is good. A 401
+// would send people to the sign-in page, where they can't sign in either.
+func unavailable(c *gin.Context) {
+	c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": errNoDatabase.Error(), "message": "Try again in a moment."})
+}
 
 // SessionUser returns the user a session token belongs to
 func SessionUser(db *gorm.DB, jwtSecret, tokenString string) (*models.AdminUser, error) {
@@ -93,6 +116,9 @@ func SessionUser(db *gorm.DB, jwtSecret, tokenString string) (*models.AdminUser,
 	if !ok {
 		return nil, errInvalidClaims
 	}
+	if aud, err := claims.GetAudience(); err != nil || len(aud) > 0 {
+		return nil, errInvalidClaims // signed by this server, but for something else
+	}
 	sub, _ := claims["sub"].(string)
 	userID, err := uuid.Parse(sub)
 	if err != nil {
@@ -100,8 +126,10 @@ func SessionUser(db *gorm.DB, jwtSecret, tokenString string) (*models.AdminUser,
 	}
 
 	var user models.AdminUser
-	if err := db.First(&user, "id = ?", userID).Error; err != nil {
+	if err := db.First(&user, "id = ?", userID).Error; errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, errUserGone
+	} else if err != nil {
+		return nil, errNoDatabase
 	}
 	// Tokens issued before token versions existed carry no "ver" and count
 	// as version 0, which is every user's starting version.
@@ -125,6 +153,10 @@ func apiKeyAuth(c *gin.Context, db *gorm.DB, presented string) {
 	now := time.Now()
 	var key models.APIKey
 	err := db.Preload("User").Where("token = ?", security.HashToken(presented)).First(&key).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		unavailable(c)
+		return
+	}
 	if err != nil || key.User == nil || (key.ExpiresAt != nil && !now.Before(*key.ExpiresAt)) {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Invalid or expired API key"})
 		c.Abort()
@@ -165,8 +197,7 @@ func PeopleOnly() gin.HandlerFunc {
 // are open to every signed-in user.
 func AdminOnlyWrites() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		switch c.Request.Method {
-		case http.MethodGet, http.MethodHead, http.MethodOptions:
+		if !changesSomething(c.Request.Method) {
 			c.Next()
 			return
 		}
@@ -192,7 +223,7 @@ func GenerateJWT(user *models.AdminUser, jwtSecret string) (string, error) {
 		"name":  user.Name,
 		"role":  user.Role,
 		"ver":   user.TokenVersion,
-		"exp":   time.Now().Add(24 * time.Hour).Unix(),
+		"exp":   time.Now().Add(SessionLasts).Unix(),
 		"iat":   time.Now().Unix(),
 	}
 

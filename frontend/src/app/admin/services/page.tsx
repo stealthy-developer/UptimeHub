@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getAdminServices, getAdminAgents, getContainers, createService, updateService, deleteService, apiErrorMessage } from '@/lib/api';
+import { useCanChange } from '@/lib/useMe';
 import type { Service, ServiceType, Agent, ContainersResponse } from '@/types';
 import { useState } from 'react';
 import Link from 'next/link';
@@ -17,6 +18,7 @@ const addressFields: Record<ServiceType, { label: string; placeholder: string }>
 
 export default function ServicesPage() {
     const queryClient = useQueryClient();
+    const canChange = useCanChange();
     const [showForm, setShowForm] = useState(false);
     const [editing, setEditing] = useState<Service | null>(null);
     const [checkType, setCheckType] = useState<ServiceType>('http');
@@ -127,10 +129,12 @@ export default function ServicesPage() {
                     </h1>
                     <p className="text-slate-400 mt-1">Manage monitored endpoints</p>
                 </div>
-                <button onClick={openCreate} className="btn-primary flex items-center gap-2">
-                    <Plus className="w-4 h-4" />
-                    Add Service
-                </button>
+                {canChange && (
+                    <button onClick={openCreate} className="btn-primary flex items-center gap-2">
+                        <Plus className="w-4 h-4" />
+                        Add Service
+                    </button>
+                )}
             </div>
 
             {error && (
@@ -142,7 +146,7 @@ export default function ServicesPage() {
                 <div className="glass-card p-6 animate-slide-up">
                     <div className="flex items-center justify-between mb-4">
                         <h3 className="text-lg font-semibold text-white">{editing ? `Edit ${editing.name}` : 'New Service'}</h3>
-                        <button onClick={closeForm} className="text-slate-400 hover:text-white">
+                        <button onClick={closeForm} className="text-slate-400 hover:text-white" aria-label="Close">
                             <X className="w-5 h-5" />
                         </button>
                     </div>
@@ -155,8 +159,8 @@ export default function ServicesPage() {
                     )}
                     <form key={editing?.id ?? 'new'} onSubmit={handleSubmit} className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Check Type</label>
-                            <select
+                            <label htmlFor="field-type" className="block text-sm font-medium text-slate-300 mb-1">Check Type</label>
+                            <select id="field-type"
                                 name="type"
                                 className="input-field appearance-none"
                                 value={checkType}
@@ -170,14 +174,14 @@ export default function ServicesPage() {
                             </select>
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Name</label>
-                            <input name="name" className="input-field" placeholder="My Service" defaultValue={editing?.name} required />
+                            <label htmlFor="field-name" className="block text-sm font-medium text-slate-300 mb-1">Name</label>
+                            <input id="field-name" name="name" className="input-field" placeholder="My Service" defaultValue={editing?.name} required />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">
+                            <label htmlFor="field-url" className="block text-sm font-medium text-slate-300 mb-1">
                                 {addressFields[checkType].label}
                             </label>
-                            <input
+                            <input id="field-url"
                                 name="url"
                                 className="input-field"
                                 placeholder={addressFields[checkType].placeholder}
@@ -188,8 +192,8 @@ export default function ServicesPage() {
                         </div>
                         {!discovered && (
                             <div>
-                                <label className="block text-sm font-medium text-slate-300 mb-1">Checked by</label>
-                                <select
+                                <label htmlFor="field-agent-id" className="block text-sm font-medium text-slate-300 mb-1">Checked by</label>
+                                <select id="field-agent-id"
                                     // Agents may load after the form opens
                                     key={agents ? 'loaded' : 'loading'}
                                     name="agent_id"
@@ -213,24 +217,24 @@ export default function ServicesPage() {
                             </div>
                         )}
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Group</label>
-                            <input name="group_name" className="input-field" placeholder="Production" defaultValue={editing?.group_name} />
+                            <label htmlFor="field-group-name" className="block text-sm font-medium text-slate-300 mb-1">Group</label>
+                            <input id="field-group-name" name="group_name" className="input-field" placeholder="Production" defaultValue={editing?.group_name} />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Check Interval (s)</label>
-                            <input name="check_interval" type="number" min={5} className="input-field" defaultValue={editing?.check_interval ?? 30} />
+                            <label htmlFor="field-check-interval" className="block text-sm font-medium text-slate-300 mb-1">Check Interval (s)</label>
+                            <input id="field-check-interval" name="check_interval" type="number" min={5} max={86400} className="input-field" defaultValue={editing?.check_interval ?? 30} />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Timeout (s)</label>
-                            <input name="timeout" type="number" min={1} className="input-field" defaultValue={editing?.timeout ?? 10} />
+                            <label htmlFor="field-timeout" className="block text-sm font-medium text-slate-300 mb-1">Timeout (s)</label>
+                            <input id="field-timeout" name="timeout" type="number" min={1} max={300} className="input-field" defaultValue={editing?.timeout ?? 10} />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Retries</label>
-                            <input name="retries" type="number" min={0} className="input-field" defaultValue={editing?.retries ?? 3} />
+                            <label htmlFor="field-retries" className="block text-sm font-medium text-slate-300 mb-1">Retries</label>
+                            <input id="field-retries" name="retries" type="number" min={1} max={10} className="input-field" defaultValue={editing?.retries || 3} />
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-slate-300 mb-1">Failure Threshold</label>
-                            <input name="failure_threshold" type="number" min={1} className="input-field" defaultValue={editing?.failure_threshold ?? 3} />
+                            <label htmlFor="field-failure-threshold" className="block text-sm font-medium text-slate-300 mb-1">Failure Threshold</label>
+                            <input id="field-failure-threshold" name="failure_threshold" type="number" min={1} max={100} className="input-field" defaultValue={editing?.failure_threshold ?? 3} />
                         </div>
                         <div className="flex items-center gap-3 pt-6">
                             <input
@@ -251,7 +255,7 @@ export default function ServicesPage() {
                 </div>
             )}
 
-            {containers && containers.unwatched.length > 0 && builtIn && (
+            {canChange && containers && containers.unwatched.length > 0 && builtIn && (
                 <UnwatchedContainers containers={containers.unwatched} agentId={builtIn.id} onWatched={refresh} />
             )}
 
@@ -268,7 +272,7 @@ export default function ServicesPage() {
                                 <th className="hidden md:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Group</th>
                                 <th className="hidden sm:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Status</th>
                                 <th className="hidden md:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Interval</th>
-                                <th className="text-right py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Actions</th>
+                                {canChange && <th className="text-right py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Actions</th>}
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-700/30">
@@ -302,7 +306,7 @@ export default function ServicesPage() {
                                         <span className={`status-badge status-${svc.status}`}>{svc.status}</span>
                                     </td>
                                     <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400 font-mono">{svc.check_interval}s</td>
-                                    <td className="py-4 px-4 lg:px-6 text-right whitespace-nowrap">
+                                    {canChange && <td className="py-4 px-4 lg:px-6 text-right whitespace-nowrap">
                                         <button
                                             onClick={() => updateMutation.mutate({ id: svc.id, data: { is_public: !svc.is_public } })}
                                             className={`p-2 rounded-lg transition-colors ${svc.is_public ? 'text-brand-400 hover:bg-brand-500/10' : 'text-slate-500 hover:text-white hover:bg-slate-700/50'}`}
@@ -324,14 +328,14 @@ export default function ServicesPage() {
                                         >
                                             <Trash2 className="w-4 h-4" />
                                         </button>
-                                    </td>
+                                    </td>}
                                 </tr>
                             ))}
                         </tbody>
                     </table>
                 ) : (
                     <div className="p-8 text-center text-slate-400">
-                        Nothing is being checked yet. Click &ldquo;Add Service&rdquo; and enter an address to start.
+                        {canChange ? 'Nothing is being checked yet. Click “Add Service” and enter an address to start.' : 'Nothing is being checked yet.'}
                     </div>
                 )}
             </div>

@@ -66,10 +66,12 @@ func newAPI(t *testing.T, dbName string) *api {
 	r.GET("/api/site", siteH.Get)
 	r.GET("/api/site/logo", siteH.Logo)
 	r.POST("/api/admin/login", adminH.Login)
+	r.POST("/api/admin/logout", adminH.Logout)
 	a := r.Group("/api/admin", middleware.JWTAuth(db, testSecret), middleware.AdminOnlyWrites())
 	people := middleware.PeopleOnly()
 	a.GET("/me", adminH.Me)
 	a.PUT("/me/password", people, adminH.ChangePassword)
+	a.POST("/me/sign-out-others", people, adminH.SignOutOthers)
 	a.GET("/users", people, adminH.ListUsers)
 	a.POST("/users", people, adminH.CreateUser)
 	a.PUT("/users/:id", people, adminH.UpdateUser)
@@ -84,6 +86,7 @@ func newAPI(t *testing.T, dbName string) *api {
 	a.GET("/status-copy", copyH.Get)
 	a.POST("/status-copy", copyH.Now)
 	a.GET("/agents", adminH.ListAgents)
+	a.DELETE("/agents/:id", adminH.DeleteAgent)
 	a.POST("/agent-groups", adminH.CreateAgentGroup)
 	a.DELETE("/agent-groups/:id", adminH.DeleteAgentGroup)
 	a.GET("/services", adminH.ListServices)
@@ -97,9 +100,12 @@ func newAPI(t *testing.T, dbName string) *api {
 	a.GET("/alerts/channels", alertH.ListChannels)
 	a.POST("/alerts/channels", alertH.CreateChannel)
 	a.PUT("/alerts/channels/:id", alertH.UpdateChannel)
+	a.GET("/alerts/log", alertH.Log)
 	a.POST("/alerts/drill", alertH.Drill)
 	a.GET("/incidents", adminH.ListIncidents)
+	a.POST("/incidents", adminH.CreateIncident)
 	a.PUT("/incidents/:id", adminH.UpdateIncident)
+	a.DELETE("/incidents/:id", adminH.DeleteIncident)
 	a.DELETE("/services/:id", adminH.DeleteService)
 
 	return &api{t: t, db: db, router: r}
@@ -244,7 +250,7 @@ func TestMaintenanceAndServiceEdit(t *testing.T) {
 	if code := a.do("POST", "/api/admin/maintenance", tok, good, &w); code != http.StatusCreated {
 		t.Fatalf("create maintenance: %d", code)
 	}
-	if !services.InMaintenance(a.db, svc.ID, now) {
+	if quiet, err := services.InMaintenance(a.db, svc.ID, now); err != nil || !quiet {
 		t.Fatal("service should be in maintenance")
 	}
 
@@ -256,7 +262,7 @@ func TestMaintenanceAndServiceEdit(t *testing.T) {
 	// An empty service list covers every service
 	var other models.Service
 	a.do("POST", "/api/admin/services", tok, map[string]interface{}{"name": "web", "type": "http", "url": "https://web.example.com"}, &other)
-	if !services.InMaintenance(a.db, other.ID, now) {
+	if quiet, err := services.InMaintenance(a.db, other.ID, now); err != nil || !quiet {
 		t.Fatal("empty service list should cover every service")
 	}
 	if code := a.do("DELETE", "/api/admin/maintenance/"+w.ID.String(), tok, nil, nil); code != http.StatusOK {
@@ -265,7 +271,7 @@ func TestMaintenanceAndServiceEdit(t *testing.T) {
 	if code := a.do("DELETE", "/api/admin/maintenance/"+w.ID.String(), tok, nil, nil); code != http.StatusNotFound {
 		t.Fatalf("delete again: %d", code)
 	}
-	if services.InMaintenance(a.db, svc.ID, now) {
+	if quiet, err := services.InMaintenance(a.db, svc.ID, now); err != nil || quiet {
 		t.Fatal("deleted window still applies")
 	}
 }
