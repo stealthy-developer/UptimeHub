@@ -37,6 +37,8 @@ helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
 
 Then open **Admin → Status page** and press **Send me a test**.
 
+![The part of the admin that shows how many people get news, with a button to send a test and the list of addresses](images/admin-subscribers.png)
+
 | Setting | Default | |
 |---------|---------|---|
 | `SMTP_HOST` | empty: no emails | The mail server |
