@@ -119,8 +119,23 @@ jobs:
       - name: Status colors are in the built CSS
         run: |
           for class in status-dot-up status-dot-down status-dot-degraded status-dot-unknown; do
-            grep -rqF ".$class" out/_next/static/css || { echo "::error::$class is missing from the built CSS"; exit 1; }
+            grep -rqF --include='*.css' ".$class" out/_next/static || { echo "::error::$class is missing from the built CSS"; exit 1; }
           done
+      - name: Older browsers can read the scripts
+        # Next.js 16 only builds for browsers from 2023 on unless "browserslist" in
+        # package.json says otherwise. A status page is also opened on old phones.
+        run: |
+          node -e '
+            const { parse } = require("next/dist/compiled/acorn");
+            const { globSync, readFileSync } = require("node:fs");
+            const files = globSync("out/_next/static/**/*.js");
+            for (const file of files) {
+              try { parse(readFileSync(file, "utf8"), { ecmaVersion: 2020, sourceType: "script" }); }
+              catch (e) { console.log(`::error::${file} needs a newer browser: ${e.message}`); process.exitCode = 1; }
+            }
+            console.log(`${files.length} scripts checked`);
+            if (!files.length) process.exitCode = 1;
+          '
       - name: Every page is a file the master can serve
         run: |
           for page in index 404 subscribe admin admin/login admin/services admin/services/detail; do
