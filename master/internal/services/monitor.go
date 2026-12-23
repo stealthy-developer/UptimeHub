@@ -277,8 +277,8 @@ func (s *MonitorService) createAutoIncident(tx *gorm.DB, service *models.Service
 	incident := models.Incident{
 		ServiceID:   &service.ID,
 		OutageID:    &outage,
-		Title:       fmt.Sprintf("%s is experiencing issues", service.Name),
-		Description: AutoIncidentDescription(service.Name),
+		Title:       autoIncidentTitle(service),
+		Description: AutoIncidentDescription(service),
 		Status:      "investigating",
 		Severity:    "major",
 		Cause:       cause,
@@ -291,7 +291,7 @@ func (s *MonitorService) createAutoIncident(tx *gorm.DB, service *models.Service
 	if err := tx.Create(&models.IncidentUpdate{
 		IncidentID: incident.ID,
 		Status:     "investigating",
-		Message:    fmt.Sprintf("Service %s was detected as down. Investigating the issue.", service.Name),
+		Message:    autoIncidentUpdate(service, "investigating"),
 	}).Error; err != nil {
 		return false, err
 	}
@@ -299,11 +299,36 @@ func (s *MonitorService) createAutoIncident(tx *gorm.DB, service *models.Service
 	return true, nil
 }
 
+// autoIncidentTitle is the title of automatically created incidents
+func autoIncidentTitle(service *models.Service) string {
+	if service.Type == Heartbeat {
+		return service.Name + " did not run as planned"
+	}
+	return service.Name + " is experiencing issues"
+}
+
 // AutoIncidentDescription is the description used for automatically created
 // incidents. It intentionally leaves out the service URL, which is often a
 // cluster-internal address, because incidents are shown on the public page.
-func AutoIncidentDescription(serviceName string) string {
-	return fmt.Sprintf("Automated incident: %s is not responding", serviceName)
+func AutoIncidentDescription(service *models.Service) string {
+	if service.Type == Heartbeat {
+		return fmt.Sprintf("Automated incident: %s is late or has failed", service.Name)
+	}
+	return fmt.Sprintf("Automated incident: %s is not responding", service.Name)
+}
+
+// autoIncidentUpdate is what the timeline of such an incident says
+func autoIncidentUpdate(service *models.Service, status string) string {
+	switch {
+	case status == "resolved" && service.Type == Heartbeat:
+		return service.Name + " has run again."
+	case status == "resolved":
+		return fmt.Sprintf("Service %s has recovered and is operational.", service.Name)
+	case service.Type == Heartbeat:
+		return service.Name + " is late or has failed. Investigating the issue."
+	default:
+		return fmt.Sprintf("Service %s was detected as down. Investigating the issue.", service.Name)
+	}
 }
 
 // resolveAutoIncidents resolves any open auto-incidents for a recovered service
@@ -326,7 +351,7 @@ func (s *MonitorService) resolveAutoIncidents(tx *gorm.DB, service *models.Servi
 		if err := tx.Create(&models.IncidentUpdate{
 			IncidentID: incident.ID,
 			Status:     "resolved",
-			Message:    fmt.Sprintf("Service %s has recovered and is operational.", service.Name),
+			Message:    autoIncidentUpdate(service, "resolved"),
 		}).Error; err != nil {
 			return false, err
 		}
@@ -343,6 +368,11 @@ const recheckPause = 10 * time.Second
 // an incident, at best and at worst. A check that has to time out first adds
 // that to every step.
 func NoticedAfter(service models.Service) (from, to time.Duration) {
+	if service.Type == Heartbeat {
+		// A job that says that it failed is noticed at once, one that doesn't
+		// run when its next report is overdue
+		return 0, time.Duration(service.JobEvery+service.JobGrace)*time.Second + jobsLook
+	}
 	interval := time.Duration(service.CheckInterval) * time.Second
 	recheck := min(recheckPause, interval)
 	from = time.Duration(max(service.FailureThreshold, 1)-1) * recheck

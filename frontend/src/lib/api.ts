@@ -49,6 +49,11 @@ export const getMaintenance = () => publicApi.get('/api/maintenance');
 
 export const getSite = () => publicApi.get('/api/site');
 
+// News by email. The header says that a page of ours asks.
+export const subscribe = (email: string) => sessionApi.post('/api/subscribers', { email });
+export const confirmSubscription = (token: string) => sessionApi.post('/api/subscribers/confirm', { token });
+export const unsubscribe = (token: string) => sessionApi.post('/api/subscribers/unsubscribe', { token });
+
 // Auth
 export const login = (email: string, password: string) =>
     sessionApi.post('/api/admin/login', { email, password, cookie: true });
@@ -69,6 +74,15 @@ export const uploadLogo = (logo: File) =>
 export const deleteLogo = () => adminApi.delete('/api/admin/site/logo');
 export const getStatusCopy = () => adminApi.get('/api/admin/status-copy');
 export const copyStatusNow = () => adminApi.post('/api/admin/status-copy');
+
+// Admin — Visitors who get news by email
+export const getSubscribers = () => adminApi.get('/api/admin/subscribers');
+export const deleteSubscriber = (id: string) => adminApi.delete(`/api/admin/subscribers/${id}`);
+export const sendTestMail = () => adminApi.post('/api/admin/subscribers/test');
+
+// Admin — Setup from a file
+export const getConfigFile = () => adminApi.get('/api/admin/config-file');
+export const configFileExportUrl = `${API_URL}/api/admin/config-file/export`;
 
 // Admin — Services
 export const getAdminServices = () => adminApi.get('/api/admin/services');

@@ -13,6 +13,7 @@ import (
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/database/dialect"
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
+	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
@@ -106,6 +107,9 @@ func (h *AdminHandler) GetService(c *gin.Context) {
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load the service's checks"})
 		return
+	}
+	if c.GetString("admin_role") == middleware.RoleAdmin {
+		detail.PingPath = services.PingPath(service)
 	}
 	c.JSON(http.StatusOK, detail)
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 
@@ -89,6 +90,13 @@ func newAPI(t *testing.T, dbName string) *api {
 	a.DELETE("/agents/:id", adminH.DeleteAgent)
 	a.POST("/agent-groups", adminH.CreateAgentGroup)
 	a.DELETE("/agent-groups/:id", adminH.DeleteAgentGroup)
+	jobs := services.NewJobs(db, monitor, func() uuid.UUID { return services.BuiltinAgentID(db) })
+	r.Match([]string{"GET", "POST"}, "/ping/:key", handlers.Ping(jobs))
+	r.Match([]string{"GET", "POST"}, "/ping/:key/:result", handlers.Ping(jobs))
+	a.DELETE("/alerts/channels/:id", alertH.DeleteChannel)
+	fileH := handlers.NewConfigFileHandler(db, nil)
+	a.GET("/config-file", fileH.Get)
+	a.GET("/config-file/export", fileH.Export)
 	a.GET("/services", adminH.ListServices)
 	a.POST("/services", adminH.CreateService)
 	a.GET("/services/:id", adminH.GetService)

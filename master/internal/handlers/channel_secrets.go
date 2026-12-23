@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 )
 
 // secretMask replaces secret values in API responses. When a client sends a
@@ -12,37 +13,18 @@ import (
 // alone), the stored secret is kept.
 const secretMask = "********"
 
-// secretChannelFields lists, per channel type, config keys whose values are
-// secrets. Webhook addresses carry their credentials in the path, and whoever
-// knows an ntfy topic can read and write it.
-var secretChannelFields = map[string][]string{
-	"email":    {"password"},
-	"slack":    {"webhook_url"},
-	"discord":  {"webhook_url"},
-	"telegram": {"bot_token"},
-	"teams":    {"webhook_url"},
-	"ntfy":     {"topic", "token"},
-	"webhook":  {"url"},
-}
-
-// secretChannelMaps lists config keys holding maps whose values are all secret
-// (for example webhook headers such as Authorization).
-var secretChannelMaps = map[string][]string{
-	"webhook": {"headers"},
-}
-
 // maskChannelConfig returns a copy of cfg that is safe to return from the API.
 func maskChannelConfig(channelType string, cfg models.JSON) models.JSON {
 	out := make(models.JSON, len(cfg))
 	for k, v := range cfg {
 		out[k] = v
 	}
-	for _, key := range secretChannelFields[channelType] {
+	for _, key := range notifier.SecretFields[channelType] {
 		if s, ok := out[key].(string); ok && s != "" {
 			out[key] = maskValue(s)
 		}
 	}
-	for _, key := range secretChannelMaps[channelType] {
+	for _, key := range notifier.SecretMaps[channelType] {
 		if m, ok := out[key].(map[string]interface{}); ok {
 			masked := make(map[string]interface{}, len(m))
 			for hk, hv := range m {
@@ -82,7 +64,7 @@ func mergeChannelSecrets(channelType string, incoming, stored models.JSON, store
 		incoming = models.JSON{}
 	}
 	sameType := channelType == storedType
-	for _, key := range secretChannelFields[channelType] {
+	for _, key := range notifier.SecretFields[channelType] {
 		if isMasked(incoming[key]) {
 			if old, ok := stored[key]; ok && sameType {
 				incoming[key] = old
@@ -91,7 +73,7 @@ func mergeChannelSecrets(channelType string, incoming, stored models.JSON, store
 			}
 		}
 	}
-	for _, key := range secretChannelMaps[channelType] {
+	for _, key := range notifier.SecretMaps[channelType] {
 		m, ok := incoming[key].(map[string]interface{})
 		if !ok {
 			continue

@@ -17,6 +17,7 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/config"
 	"github.com/stealthy-developer/UptimeHub/master/internal/database"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
+	"github.com/stealthy-developer/UptimeHub/master/internal/setup"
 )
 
 const usage = `Usage:
@@ -26,6 +27,9 @@ const usage = `Usage:
   server reset-password [EMAIL]
                          give a user a new password and print it; without
                          EMAIL the first admin (ADMIN_EMAIL)
+  server check-config FILE
+                         find mistakes in a file for CONFIG_FILE, before the
+                         server gets it; "-" reads the standard input
   server healthcheck     exit with 0 when UptimeHub is running and ready
   server version         print the version`
 
@@ -42,6 +46,8 @@ func runCommand(name string, args []string) error {
 			email = args[0]
 		}
 		return resetPassword(cfg, email)
+	case name == "check-config" && len(args) == 1:
+		return checkConfig(args[0])
 	case name == "healthcheck" && len(args) == 0:
 		return healthcheck("http://127.0.0.1:" + cfg.AppPort + "/readyz")
 	case name == "version" && len(args) == 0:
@@ -61,6 +67,33 @@ func openDatabase(cfg *config.Config) (*gorm.DB, error) {
 		}
 	}
 	return database.Open(cfg, &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+}
+
+// checkConfig is for a pipeline or a pull request, where neither the database
+// nor the secrets of the server are at hand
+func checkConfig(path string) error {
+	in := os.Stdin
+	if path != "-" {
+		f, err := os.Open(path) //nolint:gosec // G304: whoever types the command names the file
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		in = f
+	}
+	data, err := io.ReadAll(in)
+	if err != nil {
+		return err
+	}
+	plan, problems := setup.Read(data, false)
+	if len(problems) > 0 {
+		return fmt.Errorf("the file has mistakes:\n  %s", strings.Join(problems, "\n  "))
+	}
+	fmt.Printf("The file is fine: %d services, %d alert channels\n", len(plan.Services), len(plan.Channels))
+	if len(plan.Missing) > 0 {
+		fmt.Println("The server needs these environment variables:", strings.Join(plan.Missing, ", "))
+	}
+	return nil
 }
 
 func resetPassword(cfg *config.Config, email string) error {

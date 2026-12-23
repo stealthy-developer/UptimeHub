@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/config"
@@ -23,8 +24,10 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/middleware"
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
+	"github.com/stealthy-developer/UptimeHub/master/internal/setup"
 	"github.com/stealthy-developer/UptimeHub/master/internal/sso"
 	"github.com/stealthy-developer/UptimeHub/master/internal/statuscopy"
+	"github.com/stealthy-developer/UptimeHub/master/internal/visitors"
 	"github.com/stealthy-developer/UptimeHub/master/internal/web"
 )
 
@@ -102,10 +105,21 @@ func main() {
 	}
 	alerts.Start(ctx)
 	builtinChecks := services.NewBuiltinChecks(db, monitorSvc, agentHealthSvc, dockerSvc)
+	jobs := services.NewJobs(db, monitorSvc, func() uuid.UUID { return services.BuiltinAgentID(db) })
 	if cfg.BuiltinChecks {
 		builtinChecks.Start(ctx)
+		jobs.Start(ctx)
 	} else if err := builtinChecks.Disable(); err != nil {
 		log.Printf("⚠️  Turning the built-in checks off failed: %v", err)
+	}
+
+	// What the team keeps in a file instead of in the admin
+	var configFile *setup.Loader
+	if cfg.File != "" {
+		configFile = setup.NewLoader(db, cfg.File, cfg.BuiltinChecks)
+		configFile.Start(ctx)
+	} else if err := setup.Release(db); err != nil {
+		log.Printf("⚠️  Giving what came from a file back to the admin failed: %v", err)
 	}
 
 	// Initialize handlers
@@ -138,6 +152,22 @@ func main() {
 	}
 	statusCopyHandler := handlers.NewStatusCopyHandler(statusCopier)
 
+	// News by email for the status page's visitors
+	var visitorMails *visitors.Service
+	if cfg.Mail.Server.Host != "" {
+		visitorMails = visitors.New(db, cfg.Mail, cfg.PublicURL)
+		visitorMails.Start(ctx)
+		siteHandler.OfferEmails()
+		handlers.RegisterVisitorMetrics(registry, visitorMails)
+	}
+	subscriberHandler := handlers.NewSubscriberHandler(db, visitorMails)
+
+	if configFile != nil {
+		siteHandler.FollowFile(func() bool { return configFile.State().StatusPage })
+		handlers.RegisterConfigFileMetrics(registry, configFile)
+	}
+	configFileHandler := handlers.NewConfigFileHandler(db, configFile)
+
 	healthHandler := handlers.NewHealthHandler(db, registry, cfg.MetricsToken)
 
 	// Setup router: request IDs, structured access logs, panic recovery
@@ -169,6 +199,20 @@ func main() {
 		public.GET("/site/logo", siteHandler.Logo)
 	}
 	r.GET("/feed.atom", publicHandler.Feed)
+
+	// News by email
+	r.POST("/api/subscribers", middleware.LimitBody(maxStrangerBody), subscriberHandler.Subscribe)
+	r.POST("/api/subscribers/confirm", middleware.LimitBody(maxStrangerBody), subscriberHandler.Confirm)
+	r.POST("/api/subscribers/unsubscribe", middleware.LimitBody(maxStrangerBody), subscriberHandler.Unsubscribe)
+
+	// Scheduled jobs report here. The key in the address is all they need.
+	ping := handlers.Ping(jobs)
+	r.GET("/ping/:key", ping)
+	r.HEAD("/ping/:key", ping)
+	r.POST("/ping/:key", ping)
+	r.GET("/ping/:key/:result", ping)
+	r.HEAD("/ping/:key/:result", ping)
+	r.POST("/ping/:key/:result", ping)
 
 	// ─── Agent API (agent token auth) ───────────────────────────────
 	// Registration endpoint (no auth — agents register to get a token)
@@ -218,6 +262,15 @@ func main() {
 		admin.DELETE("/site/logo", siteHandler.DeleteLogo)
 		admin.GET("/status-copy", statusCopyHandler.Get)
 		admin.POST("/status-copy", statusCopyHandler.Now)
+
+		// Visitors who get news by email
+		admin.GET("/subscribers", subscriberHandler.List)
+		admin.POST("/subscribers/test", people, subscriberHandler.Test)
+		admin.DELETE("/subscribers/:id", subscriberHandler.Delete)
+
+		// Services, alerts and the page's look from a file
+		admin.GET("/config-file", configFileHandler.Get)
+		admin.GET("/config-file/export", configFileHandler.Export)
 
 		// Agents
 		admin.GET("/agents", adminHandler.ListAgents)

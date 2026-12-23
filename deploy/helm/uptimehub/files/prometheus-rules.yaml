@@ -56,6 +56,26 @@ groups:
           summary: "The copy of the status page is out of date"
           description: "UptimeHub can't renew the copy that people read when it is down. Admin → Status page in UptimeHub says why."
 
+      - alert: UptimeHubVisitorMailFailing
+        # Only there with a mail server
+        expr: uptimehub_visitor_mail_failing == 1
+        for: 30m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Visitors of the status page get no emails"
+          description: "UptimeHub's mail server takes no emails. Admin → Status page in UptimeHub says why."
+
+      - alert: UptimeHubConfigFileMistake
+        # Only there with CONFIG_FILE
+        expr: uptimehub_config_file_ok == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "UptimeHub's config file has mistakes"
+          description: "The last good version stays in use, so new changes have no effect. Admin → Services in UptimeHub says what is wrong."
+
       - alert: UptimeHubDown
         expr: absent(uptimehub_build_info)
         for: 5m

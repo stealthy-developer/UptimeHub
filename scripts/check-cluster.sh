@@ -2,7 +2,8 @@
 # Installs this checkout in a throwaway Kubernetes cluster, and upgrades the
 # given release to it, the way people do: with Helm, and an agent that finds a
 # labelled Service. Then it breaks that service with a new version and looks
-# whether the incident says so. Needs Docker, kind, kubectl, helm and jq.
+# whether the incident says so. The fresh install gets its services from a file
+# in the chart's values. Needs Docker, kind, kubectl, helm and jq.
 #
 #   ./scripts/check-cluster.sh 0.3.0
 set -euo pipefail
@@ -64,7 +65,8 @@ kubectl apply --server-side -f https://github.com/kubernetes-sigs/gateway-api/re
 
 echo "── Fresh installs of $version and $last"
 # At the same time, in namespaces of their own
-helm install uptimehub deploy/helm/uptimehub -n fresh --create-namespace --wait --timeout 4m > /dev/null &
+file='{"services":[{"name":"Itself","url":"http://localhost:8080/livez","interval":"10s"}]}'
+helm install uptimehub deploy/helm/uptimehub -n fresh --create-namespace --wait --timeout 4m --set-json "config=$file" > /dev/null &
 fresh=$!
 helm install uptimehub oci://$registry/charts/uptimehub --version "$last" -n upgraded --create-namespace --wait --timeout 4m > /dev/null 2>&1 || fail "$last did not install"
 wait $fresh || fail "$version did not install"
@@ -103,6 +105,21 @@ wait_for 90 "the route is found" routed
 kubectl -n demo delete httproute shop > /dev/null
 unrouted() { api /api/admin/services | jq -e 'all(.discovery_key != "route/demo/shop/shop.example.com")'; }
 wait_for 90 "the deleted route is gone" unrouted
+
+echo "── Services from a file"
+main_base=$base main_token=$token password=
+open_master fresh 18091
+from_file() { [ "$(api /api/admin/services | jq -r '.[] | .name + " " + .status + " " + .source')" = "$1 up file" ]; }
+wait_for 60 "the service in the file is up" from_file Itself
+# The first upgrade after an install restarts the master, because the generated
+# secrets are looked up from then on. This one gets that out of the way.
+helm upgrade uptimehub deploy/helm/uptimehub -n fresh --reuse-values --wait --timeout 4m > /dev/null
+wait_for 60 "the file counts after a restart" from_file Itself
+pod=$(kubectl -n fresh get pods -l app.kubernetes.io/component=master --field-selector status.phase=Running -o name)
+helm upgrade uptimehub deploy/helm/uptimehub -n fresh --reuse-values --wait --timeout 4m --set-json "config=${file/Itself/Renamed}" > /dev/null
+wait_for 150 "a changed file counts" from_file Renamed
+[ "$pod" = "$(kubectl -n fresh get pods -l app.kubernetes.io/component=master --field-selector status.phase=Running -o name)" ] || fail "changing the file restarted the master"
+base=$main_base token=$main_token
 
 echo "── A new version that doesn't work"
 kubectl -n demo set image deployment/web demo-web=demo-web:2 > /dev/null

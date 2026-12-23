@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/stealthy-developer/UptimeHub/master/internal/mail"
 	"github.com/stealthy-developer/UptimeHub/master/internal/statuscopy"
 )
 
@@ -87,6 +88,14 @@ type Config struct {
 	// StatusCopy is where a copy of the status page is kept, for when this
 	// server is down; off without a place
 	StatusCopy statuscopy.Config
+
+	// Mail is for news to people who sign up for it on the status page; off
+	// without a server
+	Mail mail.Account
+
+	// File is a YAML file with services, alert channels and the look of the
+	// status page, see package setup; empty when all of that is in the admin
+	File string
 
 	// OIDC is single sign-on with a company login; off without an issuer
 	OIDC OIDC
@@ -176,6 +185,16 @@ func Load() *Config {
 		URL:       strings.TrimSpace(getEnv("STATUS_COPY_URL", "")),
 		Interval:  time.Duration(getEnvInt("STATUS_COPY_INTERVAL", 60)) * time.Second,
 	}
+	cfg.Mail = mail.Account{
+		Server: mail.Server{
+			Host:     strings.TrimSpace(getEnv("SMTP_HOST", "")),
+			Port:     getEnvInt("SMTP_PORT", 587),
+			User:     strings.TrimSpace(getEnv("SMTP_USER", "")),
+			Password: getEnv("SMTP_PASSWORD", ""),
+		},
+		From: strings.TrimSpace(getEnv("SMTP_FROM", "")),
+	}
+	cfg.File = strings.TrimSpace(getEnv("CONFIG_FILE", ""))
 	cfg.MetricsServices = getEnvBool("METRICS_SERVICES", cfg.MetricsToken != "")
 	defaultFormat := "json"
 	if cfg.IsDevelopment() {
@@ -246,6 +265,9 @@ func (c *Config) Validate() error {
 	if err := c.StatusCopy.Validate(); err != nil {
 		return err
 	}
+	if err := c.validateMail(); err != nil {
+		return err
+	}
 	if c.DBDriver == SQLite && c.JWTSecret == "" {
 		return nil // one is made and kept in the database file
 	}
@@ -257,6 +279,20 @@ func (c *Config) Validate() error {
 	}
 	if len(c.JWTSecret) < 32 {
 		return fmt.Errorf("JWT_SECRET must be at least 32 characters when APP_ENV is not development")
+	}
+	return nil
+}
+
+// validateMail finds settings that would only fail with the first visitor
+func (c *Config) validateMail() error {
+	if c.Mail.Server.Host == "" {
+		return nil
+	}
+	if c.PublicURL == "" {
+		return fmt.Errorf("SMTP_HOST needs PUBLIC_URL, because emails to visitors link to the status page")
+	}
+	if err := c.Mail.Validate(); err != nil {
+		return fmt.Errorf("SMTP_HOST needs SMTP_FROM, SMTP_PORT and, for a server with a login, SMTP_USER and SMTP_PASSWORD: %w", err)
 	}
 	return nil
 }

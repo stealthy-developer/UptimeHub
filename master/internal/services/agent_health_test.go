@@ -45,7 +45,7 @@ func TestLastSeen(t *testing.T) {
 }
 
 func TestAutoIncidentDescriptionMentionsService(t *testing.T) {
-	if !strings.Contains(AutoIncidentDescription("web"), "web") {
+	if !strings.Contains(AutoIncidentDescription(&models.Service{Name: "web"}), "web") {
 		t.Error("description should name the service")
 	}
 }

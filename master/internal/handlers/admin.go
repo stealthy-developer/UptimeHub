@@ -1,13 +1,9 @@
 package handlers
 
 import (
-	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
-	"net/url"
-	"regexp"
 	"strconv"
 	"time"
 
@@ -335,13 +331,25 @@ func (h *AdminHandler) CreateService(c *gin.Context) {
 		return
 	}
 
-	if err := validateServiceURL(req.Type, req.URL); err != nil {
+	if err := services.ValidateAddress(req.Type, req.URL); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid URL/Address format for select type", Message: err.Error()})
 		return
 	}
 	if req.Type == services.ContainerCheck && !h.isBuiltinAgent(req.AgentID) {
 		c.JSON(http.StatusBadRequest, errContainerAgent)
 		return
+	}
+	if req.Type == services.Heartbeat {
+		// Jobs call this server, whoever checks the other services
+		var self models.Agent
+		if !h.load(c, "the agents", h.db.Where("built_in").Limit(1).Find(&self)) {
+			return
+		}
+		if self.ID == uuid.Nil || self.Status == services.AgentStatusInactive {
+			c.JSON(http.StatusConflict, errNoBuiltinAgent)
+			return
+		}
+		req.AgentID = &self.ID
 	}
 
 	service := models.Service{
@@ -357,13 +365,19 @@ func (h *AdminHandler) CreateService(c *gin.Context) {
 		GroupName:        req.GroupName,
 		Status:           "unknown",
 	}
+	if req.Type == services.Heartbeat {
+		if err := services.SetUpJob(&service, req.JobEvery, req.JobGrace); err != nil {
+			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
+			return
+		}
+	}
 
 	if err := h.db.Create(&service).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to create service"})
 		return
 	}
 
-	c.JSON(http.StatusCreated, service)
+	c.JSON(http.StatusCreated, dto.ServiceResponse{Service: service, PingPath: services.PingPath(service)})
 }
 
 // UpdateService handles PUT /api/admin/services/:id
@@ -379,6 +393,10 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Service not found"})
 		return
 	}
+	if service.Source == models.SourceFile {
+		c.JSON(http.StatusConflict, errInFile)
+		return
+	}
 
 	var req dto.UpdateServiceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -387,16 +405,25 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 	}
 
 	if req.URL != nil && req.Type != nil {
-		if err := validateServiceURL(*req.Type, *req.URL); err != nil {
+		if err := services.ValidateAddress(*req.Type, *req.URL); err != nil {
 			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid URL for selected type", Message: err.Error()})
 			return
 		}
 	} else if req.URL != nil {
 		// Verify against existing type
-		if err := validateServiceURL(service.Type, *req.URL); err != nil {
+		if err := services.ValidateAddress(service.Type, *req.URL); err != nil {
 			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid URL for selected type", Message: err.Error()})
 			return
 		}
+	}
+
+	if req.Type != nil && *req.Type != service.Type && (*req.Type == services.Heartbeat || service.Type == services.Heartbeat) {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "A scheduled job and a service that is checked can't become one another", Message: "Add a new one instead."})
+		return
+	}
+	if service.Type == services.Heartbeat {
+		h.updateJob(c, service, req)
+		return
 	}
 
 	kind, agentID := service.Type, service.AgentID
@@ -452,26 +479,48 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 		updates["group_name"] = *req.GroupName
 	}
 
-	moved := (req.URL != nil && *req.URL != service.URL) || (req.Type != nil && *req.Type != service.Type)
-	if moved {
-		// What was known about the old address says nothing about the new one
-		updates["version"], updates["release_state"], updates["cert_expires_at"], updates["cert_warned"] = "", "", nil, 0
-	}
+	h.saveService(c, service, updates)
+}
 
-	if err := h.db.Model(&service).Updates(updates).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to update service"})
+// updateJob changes a scheduled job, which has fewer settings
+func (h *AdminHandler) updateJob(c *gin.Context, job models.Service, req dto.UpdateServiceRequest) {
+	every, grace := job.JobEvery, job.JobGrace
+	if req.JobEvery != nil {
+		every = *req.JobEvery
+	}
+	if req.JobGrace != nil {
+		grace = *req.JobGrace
+	}
+	if err := services.SetUpJob(&job, every, grace); err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
 		return
 	}
-	if !h.load(c, "the service", h.db.First(&service, id)) {
-		return
+	updates := map[string]interface{}{"job_every": job.JobEvery, "job_grace": job.JobGrace}
+	if req.Name != nil {
+		updates["name"] = *req.Name
 	}
-	if moved {
-		if err := services.RecordChange(h.db, service.ID, services.ChangeSettings, "Checked at another address", time.Now()); err != nil {
-			log.Printf("⚠️  Recording a change of %s failed: %v", service.Name, err)
+	if req.IsPublic != nil {
+		updates["is_public"] = *req.IsPublic
+	}
+	if req.GroupName != nil {
+		updates["group_name"] = *req.GroupName
+	}
+	h.saveService(c, job, updates)
+}
+
+// saveService stores what is new about a service and answers with all of it
+func (h *AdminHandler) saveService(c *gin.Context, service models.Service, updates map[string]interface{}) {
+	if len(updates) > 0 {
+		if err := services.ChangeService(h.db, service, updates, time.Now()); err != nil {
+			c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to update service"})
+			return
 		}
 	}
-
-	c.JSON(http.StatusOK, service)
+	var saved models.Service
+	if !h.load(c, "the service", h.db.First(&saved, "id = ?", service.ID)) {
+		return
+	}
+	c.JSON(http.StatusOK, dto.ServiceResponse{Service: saved, PingPath: services.PingPath(saved)})
 }
 
 // DeleteService handles DELETE /api/admin/services/:id
@@ -479,6 +528,15 @@ func (h *AdminHandler) DeleteService(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid service ID"})
+		return
+	}
+
+	var inFile int64
+	if !h.load(c, "the service", h.db.Model(&models.Service{}).Where("id = ? AND source = ?", id, models.SourceFile).Count(&inFile)) {
+		return
+	}
+	if inFile > 0 {
+		c.JSON(http.StatusConflict, errInFile)
 		return
 	}
 
@@ -554,6 +612,9 @@ func (h *AdminHandler) UpdateMaintenance(c *gin.Context) {
 		return
 	}
 
+	if !window.ScheduledStart.Equal(req.ScheduledStart) || !window.ScheduledEnd.Equal(req.ScheduledEnd) {
+		window.MailedAt = nil // visitors have the old time in their inbox
+	}
 	window.Title = req.Title
 	window.Description = req.Description
 	window.ServiceIDs = models.UUIDArray(req.ServiceIDs)
@@ -596,6 +657,11 @@ func defaultInt(val, def int) int {
 	return val
 }
 
+// errInFile is the answer to changing something that CONFIG_FILE has
+var errInFile = dto.ErrorResponse{Error: "This is set up in a file", Message: "Change it in the file that CONFIG_FILE names. UptimeHub reads it again by itself."}
+
+var errNoBuiltinAgent = dto.ErrorResponse{Error: "This server watches nothing itself", Message: "Scheduled jobs need its built-in checks: remove BUILTIN_CHECKS=false."}
+
 var errContainerAgent = dto.ErrorResponse{Error: "Only this server can check containers", Message: "Agents check over the network. Choose the built-in agent for a container."}
 
 // isBuiltinAgent reports whether id is the master's own agent
@@ -606,39 +672,4 @@ func (h *AdminHandler) isBuiltinAgent(id *uuid.UUID) bool {
 	var n int64
 	err := h.db.Model(&models.Agent{}).Where("id = ? AND built_in", *id).Count(&n).Error
 	return err == nil && n > 0
-}
-
-// containerName is what Docker allows as a name
-var containerName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]+$`)
-
-func validateServiceURL(serviceType, u string) error {
-	if serviceType == services.ContainerCheck {
-		if !containerName.MatchString(u) {
-			return errors.New("enter the container's name, such as postgres")
-		}
-		return nil
-	}
-	if serviceType == "tcp" {
-		host, port, err := net.SplitHostPort(u)
-		if err != nil {
-			return errors.New("TCP address must be in format host:port")
-		}
-		if port == "" {
-			return errors.New("TCP address must specify a port")
-		}
-		if host == "" {
-			return errors.New("TCP address must specify a host")
-		}
-		return nil
-	}
-
-	// Default to HTTP validation
-	parsedURL, err := url.ParseRequestURI(u)
-	if err != nil {
-		return errors.New("invalid HTTP URL format")
-	}
-	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
-		return errors.New("URL scheme must be http or https")
-	}
-	return nil
 }

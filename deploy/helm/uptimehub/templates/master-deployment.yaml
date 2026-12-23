@@ -186,6 +186,32 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .Values.master.smtp }}
+            {{- if .host }}
+            {{- if not (include "uptimehub.publicUrl" $) }}
+            {{- fail "master.smtp.host needs master.publicUrl or the Ingress: the emails link to the status page" }}
+            {{- end }}
+            - name: SMTP_HOST
+              value: {{ .host | quote }}
+            - name: SMTP_PORT
+              value: {{ .port | default 587 | toString | quote }}
+            - name: SMTP_FROM
+              value: {{ required "master.smtp.host needs master.smtp.from" .from | quote }}
+            {{- if .user }}
+            - name: SMTP_USER
+              value: {{ .user | quote }}
+            - name: SMTP_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "uptimehub.master.secretName" $ }}
+                  key: SMTP_PASSWORD
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- if .Values.config }}
+            - name: CONFIG_FILE
+              value: /etc/uptimehub/uptimehub.yaml
+            {{- end }}
             {{- with .Values.master.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -212,9 +238,19 @@ spec:
             - name: data
               mountPath: /data
             {{- end }}
+            {{- if .Values.config }}
+            - name: config # the whole folder, so that changes arrive without a restart
+              mountPath: /etc/uptimehub
+              readOnly: true
+            {{- end }}
       volumes:
         - name: tmp
           emptyDir: {}
+        {{- if .Values.config }}
+        - name: config
+          configMap:
+            name: {{ include "uptimehub.master.fullname" . }}-config
+        {{- end }}
         {{- if include "uptimehub.sqlite" . }}
         - name: data
           persistentVolumeClaim:

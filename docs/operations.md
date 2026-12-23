@@ -35,7 +35,8 @@ possible.
 ## Back up and restore
 
 A backup holds everything: password hashes, the secret that signs sessions,
-and the tokens of your alert channels. Keep it as safe as a password.
+the tokens of your alert channels, and the email addresses of visitors who asked for
+news. Keep it as safe as a password.
 
 ### Data in a file (one container, or `sqlite.enabled`)
 
@@ -120,8 +121,8 @@ status.example.com {
 ```
 
 - **Set `PUBLIC_URL`** to the address that people open. Alerts link to it, and
-  single sign-on needs it.
-- **Who is asking:** the limits on signing in use the visitor's address from
+  single sign-on and emails to visitors need it.
+- **Who is asking:** the limits on signing in, and on signing up for news by email, use the visitor's address from
   `X-Forwarded-For`. UptimeHub believes it from proxies in private networks,
   such as the one above. If the last proxy before UptimeHub is on the internet,
   or there is a CDN such as Cloudflare in front of your own proxy, put its
@@ -130,6 +131,9 @@ status.example.com {
 - **Headers:** UptimeHub sends its own `Content-Security-Policy`, which allows only its
   own scripts. A proxy that adds a script to pages, for example to count
   visitors, has to replace that header.
+- **`/ping/...`** is what [scheduled jobs](scheduled-jobs.md) call. The keys of the jobs are in those
+  addresses, so they end up in the proxy's access log if it keeps one. Whoever reads it could
+  say that a job ran, and nothing more.
 - **`/metrics`** is refused to requests that come through a proxy unless you set
   `METRICS_TOKEN`.
 - **Pages on another address:** the pages are part of the server, and that is the
@@ -144,6 +148,7 @@ status.example.com {
 - [ ] `APP_ENV=production` and a random `JWT_SECRET` with PostgreSQL (the Helm chart and a data file take care of it)
 - [ ] `viewer` accounts for people who only look, and API keys instead of passwords in scripts
 - [ ] Only the services on the status page that everybody may know about
+- [ ] With [news by email](visitor-emails.md): a test email that didn't end up as spam, and a word about it in your privacy policy if you need one
 - [ ] A copy of the status page [somewhere else](status-page-copy.md), and a [fire drill](../README.md#features) to see that alerts arrive
 - [ ] Backups that you have restored once
 

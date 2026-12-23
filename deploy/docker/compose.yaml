@@ -29,6 +29,13 @@ services:
       STATUS_COPY_ACCESS_KEY_ID: ${STATUS_COPY_ACCESS_KEY_ID:-}
       STATUS_COPY_SECRET_ACCESS_KEY: ${STATUS_COPY_SECRET_ACCESS_KEY:-}
       STATUS_COPY_URL: ${STATUS_COPY_URL:-}
+      # News by email for visitors of the status page, see
+      # docs/visitor-emails.md. Off while SMTP_HOST is empty; needs PUBLIC_URL.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
       DB_HOST: postgres
       DB_PASSWORD: ${DB_PASSWORD:?put DB_PASSWORD in .env, see the top of this file}
     depends_on:

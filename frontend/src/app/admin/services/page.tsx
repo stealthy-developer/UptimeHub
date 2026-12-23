@@ -6,7 +6,11 @@ import { useCanChange } from '@/lib/useMe';
 import type { Service, ServiceType, Agent, ContainersResponse } from '@/types';
 import { useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { formatDistanceToNow } from 'date-fns';
+import ConfigFile from '@/components/ConfigFile';
 import UnwatchedContainers from '@/components/UnwatchedContainers';
+import { isJob, lateText, spanText, toSpan, units } from '@/lib/jobs';
 import { Server, Plus, Trash2, Pencil, Eye, EyeOff, X } from 'lucide-react';
 
 // What the address of each type of check looks like
@@ -14,10 +18,12 @@ const addressFields: Record<ServiceType, { label: string; placeholder: string }>
     http: { label: 'URL', placeholder: 'https://api.example.com/health' },
     tcp: { label: 'Address (Host:Port)', placeholder: 'redis.default.svc:6379' },
     container: { label: 'Container name', placeholder: 'postgres' },
+    heartbeat: { label: '', placeholder: '' }, // a job has no address: it calls UptimeHub
 };
 
 export default function ServicesPage() {
     const queryClient = useQueryClient();
+    const router = useRouter();
     const canChange = useCanChange();
     const [showForm, setShowForm] = useState(false);
     const [editing, setEditing] = useState<Service | null>(null);
@@ -56,7 +62,11 @@ export default function ServicesPage() {
 
     const createMutation = useMutation({
         mutationFn: (data: Record<string, unknown>) => createService(data),
-        onSuccess: onSaved,
+        onSuccess: (res) => {
+            onSaved();
+            // Its page has the address that the job has to call
+            if (isJob(res.data)) router.push(`/admin/services/detail?id=${res.data.id}`);
+        },
         onError,
     });
 
@@ -90,6 +100,19 @@ export default function ServicesPage() {
     const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         const formData = new FormData(e.currentTarget);
+        if (checkType === 'heartbeat') {
+            const seconds = (name: string) => Number(formData.get(name)) * Number(formData.get(`${name}_unit`));
+            const job = {
+                name: formData.get('name'),
+                group_name: formData.get('group_name'),
+                is_public: formData.get('is_public') === 'on',
+                job_every: seconds('job_every'),
+                job_grace: seconds('job_grace'),
+            };
+            if (editing) updateMutation.mutate({ id: editing.id, data: job });
+            else createMutation.mutate({ ...job, type: 'heartbeat' });
+            return;
+        }
         const data: Record<string, unknown> = {
             name: formData.get('name'),
             group_name: formData.get('group_name'),
@@ -115,6 +138,7 @@ export default function ServicesPage() {
     };
 
     const discovered = editing?.source === 'discovered';
+    const job = checkType === 'heartbeat';
     // New services are checked by the server itself unless an agent is picked
     const builtIn = agents?.find((a) => a.built_in && a.status !== 'inactive');
     const saving = createMutation.isPending || updateMutation.isPending;
@@ -165,19 +189,26 @@ export default function ServicesPage() {
                                 className="input-field appearance-none"
                                 value={checkType}
                                 onChange={(e) => setCheckType(e.target.value as ServiceType)}
-                                disabled={discovered}
+                                disabled={discovered || (editing !== null && job)}
                                 required
                             >
                                 <option value="http">HTTP / HTTPS</option>
                                 <option value="tcp">TCP Port</option>
                                 {(containers?.connected || checkType === 'container') && <option value="container">Docker container</option>}
+                                {(!editing || job) && builtIn && <option value="heartbeat">Scheduled job (cron, backup)</option>}
                             </select>
                         </div>
                         <div>
                             <label htmlFor="field-name" className="block text-sm font-medium text-slate-300 mb-1">Name</label>
                             <input id="field-name" name="name" className="input-field" placeholder="My Service" defaultValue={editing?.name} required />
                         </div>
-                        <div>
+                        {job && (
+                            <>
+                                <SpanField name="job_every" label="It runs every" seconds={editing?.job_every ?? 86400} />
+                                <SpanField name="job_grace" label="It may be late by" seconds={editing?.job_grace ?? 3600} />
+                            </>
+                        )}
+                        {!job && <div>
                             <label htmlFor="field-url" className="block text-sm font-medium text-slate-300 mb-1">
                                 {addressFields[checkType].label}
                             </label>
@@ -189,8 +220,8 @@ export default function ServicesPage() {
                                 disabled={discovered}
                                 required
                             />
-                        </div>
-                        {!discovered && (
+                        </div>}
+                        {!discovered && !job && (
                             <div>
                                 <label htmlFor="field-agent-id" className="block text-sm font-medium text-slate-300 mb-1">Checked by</label>
                                 <select id="field-agent-id"
@@ -220,6 +251,7 @@ export default function ServicesPage() {
                             <label htmlFor="field-group-name" className="block text-sm font-medium text-slate-300 mb-1">Group</label>
                             <input id="field-group-name" name="group_name" className="input-field" placeholder="Production" defaultValue={editing?.group_name} />
                         </div>
+                        {!job && <>
                         <div>
                             <label htmlFor="field-check-interval" className="block text-sm font-medium text-slate-300 mb-1">Check Interval (s)</label>
                             <input id="field-check-interval" name="check_interval" type="number" min={5} max={86400} className="input-field" defaultValue={editing?.check_interval ?? 30} />
@@ -236,16 +268,24 @@ export default function ServicesPage() {
                             <label htmlFor="field-failure-threshold" className="block text-sm font-medium text-slate-300 mb-1">Failure Threshold</label>
                             <input id="field-failure-threshold" name="failure_threshold" type="number" min={1} max={100} className="input-field" defaultValue={editing?.failure_threshold ?? 3} />
                         </div>
+                        </>}
                         <div className="flex items-center gap-3 pt-6">
                             <input
                                 id="is_public"
                                 name="is_public"
                                 type="checkbox"
-                                defaultChecked={editing ? editing.is_public : true}
+                                key={job ? 'job' : 'check'}
+                                defaultChecked={editing ? editing.is_public : !job}
                                 className="w-4 h-4 rounded border-slate-600 text-brand-500 focus:ring-brand-500"
                             />
                             <label htmlFor="is_public" className="text-sm text-slate-300">Show on public status page</label>
                         </div>
+                        {job && !editing && (
+                            <p className="md:col-span-2 text-sm text-slate-400">
+                                The job calls an address of its own when it is done. You get that address in the next step. If the call doesn’t come in time, or says that
+                                the job failed, you get an alert.
+                            </p>
+                        )}
                         <div className="md:col-span-2">
                             <button type="submit" className="btn-primary" disabled={saving}>
                                 {saving ? 'Saving...' : editing ? 'Save Changes' : 'Create Service'}
@@ -258,6 +298,8 @@ export default function ServicesPage() {
             {canChange && containers && containers.unwatched.length > 0 && builtIn && (
                 <UnwatchedContainers containers={containers.unwatched} agentId={builtIn.id} onWatched={refresh} />
             )}
+
+            <ConfigFile />
 
             {/* Services Table */}
             <div className="glass-card overflow-hidden">
@@ -287,6 +329,9 @@ export default function ServicesPage() {
                                             {svc.source === 'discovered' && (
                                                 <span className="hidden sm:inline text-[10px] uppercase tracking-wide text-slate-500 border border-slate-700 rounded px-1.5 py-0.5">discovered</span>
                                             )}
+                                            {svc.source === 'file' && (
+                                                <span className="hidden sm:inline text-[10px] uppercase tracking-wide text-slate-500 border border-slate-700 rounded px-1.5 py-0.5" title="Set up in the file, so change it there">file</span>
+                                            )}
                                             {!svc.agent_id && (
                                                 <span className="text-[10px] uppercase tracking-wide text-amber-400 border border-amber-500/30 rounded px-1.5 py-0.5" title="No agent checks this service. Edit it to pick one.">no agent</span>
                                             )}
@@ -297,16 +342,21 @@ export default function ServicesPage() {
                                     </td>
                                     <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400">
                                         <span className="px-2 py-0.5 bg-slate-700/50 rounded text-xs uppercase mr-2 border border-slate-600/50">
-                                            {svc.type || 'http'}
+                                            {isJob(svc) ? 'job' : svc.type || 'http'}
                                         </span>
-                                        {svc.url.length > 40 ? svc.url.slice(0, 40) + '...' : svc.url}
+                                        {isJob(svc)
+                                            ? svc.last_ping_at ? `Last report ${formatDistanceToNow(new Date(svc.last_ping_at), { addSuffix: true })}` : 'Waits for its first report'
+                                            : svc.url.length > 40 ? svc.url.slice(0, 40) + '...' : svc.url}
                                     </td>
                                     <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400">{svc.group_name || '—'}</td>
                                     <td className="hidden sm:table-cell py-4 px-4 lg:px-6">
                                         <span className={`status-badge status-${svc.status}`}>{svc.status}</span>
                                     </td>
-                                    <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400 font-mono">{svc.check_interval}s</td>
-                                    {canChange && <td className="py-4 px-4 lg:px-6 text-right whitespace-nowrap">
+                                    <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400 whitespace-nowrap" title={isJob(svc) ? `May be ${lateText(svc.job_grace ?? 0)} late` : undefined}>
+                                        {isJob(svc) ? `every ${spanText(svc.job_every ?? 0)}` : <span className="font-mono">{svc.check_interval}s</span>}
+                                    </td>
+                                    {canChange && svc.source === 'file' && <td />}
+                                    {canChange && svc.source !== 'file' && <td className="py-4 px-4 lg:px-6 text-right whitespace-nowrap">
                                         <button
                                             onClick={() => updateMutation.mutate({ id: svc.id, data: { is_public: !svc.is_public } })}
                                             className={`p-2 rounded-lg transition-colors ${svc.is_public ? 'text-brand-400 hover:bg-brand-500/10' : 'text-slate-500 hover:text-white hover:bg-slate-700/50'}`}
@@ -338,6 +388,22 @@ export default function ServicesPage() {
                         {canChange ? 'Nothing is being checked yet. Click “Add Service” and enter an address to start.' : 'Nothing is being checked yet.'}
                     </div>
                 )}
+            </div>
+        </div>
+    );
+}
+
+// SpanField asks for a time as a number and a unit
+function SpanField({ name, label, seconds }: { name: string; label: string; seconds: number }) {
+    const span = toSpan(seconds);
+    return (
+        <div>
+            <label htmlFor={`field-${name}`} className="block text-sm font-medium text-slate-300 mb-1">{label}</label>
+            <div className="flex gap-2">
+                <input id={`field-${name}`} name={name} type="number" min={1} max={9999} className="input-field" defaultValue={span.amount} required />
+                <select name={`${name}_unit`} aria-label={`${label}: unit`} className="input-field appearance-none" defaultValue={span.unit}>
+                    {units.map((u) => <option key={u.name} value={u.seconds}>{u.name}</option>)}
+                </select>
             </div>
         </div>
     );

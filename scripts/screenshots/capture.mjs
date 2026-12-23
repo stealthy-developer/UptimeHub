@@ -10,6 +10,9 @@
 // Set COPY_URL to where the copy of the status page is (STATUS_COPY_URL) to
 // check it in a browser, and to capture it.
 //
+// Set MAIL_URL to a Mailpit server that UptimeHub sends its emails to
+// (SMTP_HOST) to check signing up for news in a browser, and to capture it.
+//
 // Images are written to docs/images (override with OUT_DIR). The CI workflow
 // .github/workflows/screenshots.yml runs the same script.
 
@@ -22,6 +25,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const BASE_URL = (process.env.BASE_URL || 'http://localhost:8080').replace(/\/$/, '');
 const GRAFANA_URL = (process.env.GRAFANA_URL || '').replace(/\/$/, '');
 const COPY_URL = process.env.COPY_URL || '';
+const MAIL_URL = (process.env.MAIL_URL || '').replace(/\/$/, '');
 const OUT_DIR = path.resolve(process.env.OUT_DIR || path.join(here, '../../docs/images'));
 const EMAIL = process.env.ADMIN_EMAIL || 'admin@uptimehub.local';
 const PASSWORD = process.env.ADMIN_PASSWORD || 'admin123';
@@ -116,6 +120,8 @@ async function main() {
     await settle(page, 'New Service');
     await shot(page, 'admin-add-service.png');
 
+    await captureJobs();
+
     // One service, reached from the list like a user would
     await page.goto(`${BASE_URL}/admin/services`);
     await page.getByRole('link', { name: 'Product Search' }).click();
@@ -195,6 +201,7 @@ async function main() {
     if ((await page.request.get(`${BASE_URL}/api/admin/me`)).status() !== 401) throw new Error('Still signed in after signing out');
     await context.addCookies(signedIn.cookies);
 
+    if (MAIL_URL) await captureNews();
     if (COPY_URL) await captureCopy();
     await capturePhone(signedIn);
 
@@ -222,6 +229,86 @@ async function main() {
     }
 
     await browser.close();
+}
+
+// A new scheduled job, up to its first report, and the page of one
+async function captureJobs() {
+    await page.goto(`${BASE_URL}/admin/services`);
+    await settle(page, 'Grafana');
+    await page.getByRole('button', { name: 'Add Service' }).click();
+    await page.locator('select[name="agent_id"] option', { hasText: 'This server (built-in)' }).waitFor({ state: 'attached', timeout: 30_000 });
+    await page.locator('select[name="type"]').selectOption({ label: 'Scheduled job (cron, backup)' });
+    await page.locator('input[name="name"]').fill('Weekly report');
+    await page.locator('input[name="job_every"]').fill('7');
+    await page.locator('input[name="job_grace"]').fill('2');
+    await settle(page, 'It may be late by');
+    await shot(page, 'admin-add-job.png');
+    await page.getByRole('button', { name: 'Create Service' }).click();
+    await settle(page, 'How the job reports');
+    await page.getByText('runs every 7 days, may be 2 hours late').waitFor();
+    const id = new URL(page.url()).searchParams.get('id');
+    const line = await page.getByText('/path/to/job.sh').first().textContent();
+    const address = /https?:\S+\/ping\/[\w-]+/.exec(line)[0];
+    const reported = await page.request.get(`${address}/0`);
+    if (!reported.ok()) throw new Error(`The job can't report: ${reported.status()}`);
+    await page.reload();
+    await settle(page, 'Last report');
+    const removed = await page.request.delete(`${BASE_URL}/api/admin/services/${id}`, { headers: { 'X-UptimeHub-Page': '1' } });
+    if (!removed.ok()) throw new Error(`The job can't be removed: ${removed.status()}`);
+
+    await page.goto(`${BASE_URL}/admin/services`);
+    await page.getByRole('link', { name: 'Nightly database backup' }).click();
+    await settle(page, 'How the job reports');
+    // Not a real key in the picture
+    await page.locator('main').evaluate((main) => {
+        const walker = document.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) walker.currentNode.nodeValue = walker.currentNode.nodeValue.replace(/https?:\/\/\S+\/ping\/[\w-]+/, 'https://status.example.com/ping/dEm0-3xAmpLe-k3y-0nLy');
+    });
+    await shot(page, 'admin-job.png');
+}
+
+// A visitor signs up for news, confirms it, and stops it again, each time with
+// the link in the email
+async function captureNews() {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2, colorScheme: 'dark', locale: 'en-US', reducedMotion: 'reduce' });
+    const desktop = page;
+    page = await context.newPage(); // the one main() leaves a picture of when this fails
+    watchPolicy(page);
+    await page.goto(`${BASE_URL}/`);
+    await page.getByRole('link', { name: /Get news/ }).click();
+    await settle(page, 'News about Northsea Shop');
+    await shot(page, 'subscribe.png');
+    await page.locator('input[name="email"]').fill('visitor@example.com');
+    await page.getByRole('button', { name: 'Send me the link to confirm' }).click();
+    await settle(page, 'Please check your inbox');
+
+    let text = '';
+    for (let i = 0; i < 30 && !text; i++) {
+        const { messages } = await (await page.request.get(`${MAIL_URL}/api/v1/messages`)).json();
+        const mail = messages.find((m) => m.To[0].Address === 'visitor@example.com');
+        if (mail) text = (await (await page.request.get(`${MAIL_URL}/api/v1/message/${mail.ID}`)).json()).Text;
+        else await page.waitForTimeout(500);
+    }
+    const link = /https?:\S+\/subscribe\?confirm=\w+/.exec(text)?.[0];
+    if (!link) throw new Error(`No link to confirm in the email: ${text}`);
+    await page.goto(link);
+    await page.getByRole('button', { name: 'Yes, send me news by email' }).click();
+    await settle(page, 'You will get news by email');
+    await page.goto(link.replace('confirm=', 'leave='));
+    await page.getByRole('button', { name: 'Yes, stop them' }).click();
+    await settle(page, 'You won’t get any more emails');
+    await page.goto(link);
+    await page.getByRole('button', { name: 'Yes, send me news by email' }).click();
+    await settle(page, "This link doesn't work any more");
+    await context.close();
+
+    page = desktop;
+    await page.goto(`${BASE_URL}/admin/settings/status-page`);
+    await settle(page, '3 people get news');
+    await page.getByRole('button', { name: 'Send me a test' }).click();
+    await settle(page, `Sent to ${EMAIL}`);
+    await page.getByRole('button', { name: 'Show the addresses' }).click();
+    await shot(page.getByRole('region', { name: 'News by email' }), 'admin-subscribers.png');
 }
 
 // The copy of the status page. Its script is what tells people that the copy is
@@ -327,6 +414,7 @@ async function capturePhone(storageState) {
     watchPolicy(page);
     const pages = [
         { path: '/', wait: 'Product Search', shot: 'phone-status.png' },
+        ...(MAIL_URL ? [{ path: '/subscribe', wait: 'Email address' }] : []),
         { path: '/admin', wait: 'prod-eu-west-1', shot: 'phone-dashboard.png' },
         { path: '/admin/services', wait: 'Grafana', shot: 'phone-services.png' },
         { path: '/admin/incidents', wait: 'Slow search results', shot: 'phone-incidents.png' },

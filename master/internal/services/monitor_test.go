@@ -78,7 +78,7 @@ func TestUniqueServiceIDs(t *testing.T) {
 }
 
 func TestAutoIncidentDescriptionHasNoURL(t *testing.T) {
-	got := AutoIncidentDescription("payments")
+	got := AutoIncidentDescription(&models.Service{Name: "payments"})
 	if got != "Automated incident: payments is not responding" {
 		t.Errorf("AutoIncidentDescription = %q", got)
 	}

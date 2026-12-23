@@ -115,3 +115,36 @@ tests:
             exp_annotations:
               summary: "The copy of the status page is out of date"
               description: "UptimeHub can't renew the copy that people read when it is down. Admin → Status page in UptimeHub says why."
+
+  - name: No mail for visitors, and a mistake in the config file
+    interval: 1m
+    input_series:
+      - series: 'uptimehub_build_info{version="0.9.0"}'
+        values: '1x60'
+      # The mail server is away for 10 minutes, and later for good
+      - series: 'uptimehub_visitor_mail_failing'
+        values: '1x10 0x9 1x40'
+      # A file is not in use yet in the first moments after a start
+      - series: 'uptimehub_config_file_ok'
+        values: '0x2 1x26 0x30'
+    alert_rule_test:
+      - eval_time: 25m
+        alertname: UptimeHubVisitorMailFailing
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: UptimeHubConfigFileMistake
+        exp_alerts: []
+      - eval_time: 55m
+        alertname: UptimeHubVisitorMailFailing
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Visitors of the status page get no emails"
+              description: "UptimeHub's mail server takes no emails. Admin → Status page in UptimeHub says why."
+      - eval_time: 40m
+        alertname: UptimeHubConfigFileMistake
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "UptimeHub's config file has mistakes"
+              description: "The last good version stays in use, so new changes have no effect. Admin → Services in UptimeHub says what is wrong."
