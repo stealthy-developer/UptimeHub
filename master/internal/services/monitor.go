@@ -139,7 +139,7 @@ func (s *MonitorService) warnAboutClock(agentID uuid.UUID, ahead time.Duration) 
 	defer s.clocks.Unlock()
 	if now := time.Now(); now.Sub(s.clockWarned[agentID]) >= time.Hour {
 		s.clockWarned[agentID] = now
-		log.Printf("⚠️  The clock of agent %s is %s ahead. Its results are stored with the time they arrived.", agentID, ahead.Round(time.Second))
+		log.Printf("⚠️  The clock of agent %s is %d seconds ahead. Its results are stored with the time they arrived.", agentID, int(ahead.Seconds()))
 	}
 }
 

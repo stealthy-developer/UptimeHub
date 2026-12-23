@@ -31,11 +31,12 @@ func SeedDefaultAdmin(db *gorm.DB, cfg *config.Config) {
 		if cfg.IsDevelopment() {
 			password = "admin123"
 		} else {
-			var err error
-			if password, err = randomPassword(); err != nil {
+			bytes := make([]byte, 16)
+			if _, err := rand.Read(bytes); err != nil {
 				log.Printf("Error generating admin password: %v", err)
 				return
 			}
+			password = hex.EncodeToString(bytes)
 			generated = true
 		}
 	}
@@ -66,14 +67,6 @@ func SeedDefaultAdmin(db *gorm.DB, cfg *config.Config) {
 	}
 }
 
-func randomPassword() (string, error) {
-	bytes := make([]byte, 16)
-	if _, err := rand.Read(bytes); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(bytes), nil
-}
-
 // ResetPassword gives a user a new random password and returns it. The
 // user's sessions end, and an account that is locked after too many wrong
 // passwords opens again.
@@ -89,10 +82,11 @@ func ResetPassword(db *gorm.DB, email string) (string, error) {
 		}
 		return "", fmt.Errorf("there is no user %q; admins are: %s", email, strings.Join(admins, ", "))
 	}
-	password, err := randomPassword()
-	if err != nil {
+	bytes := make([]byte, 16)
+	if _, err := rand.Read(bytes); err != nil {
 		return "", err
 	}
+	password := hex.EncodeToString(bytes)
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
 		return "", err

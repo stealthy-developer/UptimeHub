@@ -72,12 +72,15 @@ func resetPassword(cfg *config.Config, email string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("New password for %s: %s\n", email, password)
-	fmt.Println("Their sessions were signed out. Choose another password under Admin → Account.")
+	// The answer for whoever typed the command. It goes to their terminal, not
+	// to the server's log.
+	answer := "New password for " + email + ": " + password + "\n" +
+		"Their sessions were signed out. Choose another password under Admin → Account.\n"
 	if cfg.NoPasswords {
-		fmt.Println("PASSWORD_LOGIN is false, so it only works after you change that.")
+		answer += "PASSWORD_LOGIN is false, so it only works after you change that.\n"
 	}
-	return nil
+	_, err = os.Stdout.WriteString(answer)
+	return err
 }
 
 func backup(cfg *config.Config, file string) error {
