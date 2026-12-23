@@ -7,6 +7,11 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [Unreleased]
 
+### Changed
+
+- The web pages are built with Next.js 16. They look the same and work in the same browsers as
+  before. Next.js 15 gets no security fixes after January 2027.
+
 ## [0.9.0] - 2026-12-23
 
 Backups that didn't run, visitors who want to know, and a setup that lives in Git.

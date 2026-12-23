@@ -10,7 +10,7 @@ Enter an address, or label a Service in Kubernetes. UptimeHub checks it, shows i
 [![CI](https://github.com/stealthy-developer/UptimeHub/actions/workflows/ci.yml/badge.svg)](https://github.com/stealthy-developer/UptimeHub/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Go](https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white)
-![Next.js](https://img.shields.io/badge/Next.js-15-000000?logo=next.js)
+![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=next.js)
 ![Kubernetes](https://img.shields.io/badge/Kubernetes-ready-326CE5?logo=kubernetes&logoColor=white)
 
 [Quick start](#quick-start) · [Screenshots](#screenshots) · [How it works](#how-it-works) · [Configuration](#configuration) · [Roadmap](#roadmap) · [Contributing](#contributing)
