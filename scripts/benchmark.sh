@@ -109,6 +109,7 @@ const ask = (...args) => new Promise((ok, no) => socket.timeout(20000).emit(...a
   late || !answer.ok ? no(late || new Error(answer.msg)) : ok(answer)));
 socket.on("connect", async () => {
   try {
+    await new Promise((ok) => setTimeout(ok, 3000)); // it begins to listen a moment after it connects
     await ask("setup", "admin", "correct-horse-1");
     await ask("login", { username: "admin", password: "correct-horse-1" });
     for (let i = 1; i <= count; i++) {
@@ -135,13 +136,17 @@ start_gatus() { # how many endpoints
   docker run -d --name $tool --network $net -v uh-bench-data:/data -v "$tmp/gatus.yaml:/config/config.yaml:ro" -p $port:8080 "$GATUS" > /dev/null
 }
 
+# The address that answers once the tool itself is there. While Uptime Kuma
+# prepares its database, another small server answers for it
+page() { case $1 in kuma) echo "$base/api/entry-page" ;; *) echo "$base/" ;; esac; }
+
 compare() {
   start_target
   say "### 100 services over HTTP every 30 seconds, one container each, data in SQLite"
   say ""
   say "| | Download | Ready after | Memory | One CPU core | Checks per second |"
   say "|---|---|---|---|---|---|"
-  for name in uptimehub gatus kuma; do
+  for name in ${TOOLS:-uptimehub gatus kuma}; do
     case $name in uptimehub) image=$UPTIMEHUB ;; gatus) image=$GATUS ;; kuma) image=$KUMA ;; esac
     docker pull -q "$image" > /dev/null
     : > "$tmp/ready"
@@ -149,13 +154,13 @@ compare() {
       fresh
       begin=$(now)
       "start_$name" 1
-      wait_http "$base/" || fail "$name did not start"
+      wait_http "$(page $name)" || fail "$name did not start"
       echo $(($(now) - begin)) >> "$tmp/ready"
     done
     ready=$(median < "$tmp/ready")
     fresh
     "start_$name" 100
-    wait_http "$base/" || fail "$name did not start"
+    wait_http "$(page $name)" || fail "$name did not start"
     case $name in
       uptimehub) sign_in; for i in $(seq 1 100); do add_service "service $i" "http://$target/?$i"; done ;;
       kuma) sleep 5; fill_kuma 100 || fail "adding monitors failed" ;;
