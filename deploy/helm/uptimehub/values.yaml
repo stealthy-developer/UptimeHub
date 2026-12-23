@@ -97,7 +97,7 @@ master:
     port: 587           # 587 (STARTTLS), 465 (TLS) or 25
     user: ""
     # Set it here, or as the key SMTP_PASSWORD in master.existingSecret
-    password: ""
+    password: null
     from: ""            # such as "Example Status <status@example.com>"
 
   extraEnv: []

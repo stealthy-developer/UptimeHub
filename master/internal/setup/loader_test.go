@@ -21,7 +21,6 @@ type fileTest struct {
 	path   string
 	loader *Loader
 	now    time.Time
-	self   models.Agent
 }
 
 func newFileTest(t *testing.T, name string) *fileTest {

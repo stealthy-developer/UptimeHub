@@ -36,7 +36,7 @@ hand and can't reach anything that isn't public. UptimeHub runs a small agent
 - **Many clusters, one status page.** Every cluster's agent reports to one master,
   so your users see one page and your team gets one set of alerts.
 - **Light.** The status page, the admin, the API and the checks are one small Go
-  program. With 100 services it uses about 10 MB of memory with its data in a
+  program. With 100 services it uses about 12 MB of memory with its data in a
   file ([measured](scripts/check-footprint.sh) on every change). Old results are
   summed up, so 90 days of a service take about 5 MB.
 - **Self-hosted and open source.** Your data stays with you, in one file or in

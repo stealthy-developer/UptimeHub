@@ -111,10 +111,14 @@ main_base=$base main_token=$token password=
 open_master fresh 18091
 from_file() { [ "$(api /api/admin/services | jq -r '.[] | .name + " " + .status + " " + .source')" = "$1 up file" ]; }
 wait_for 60 "the service in the file is up" from_file Itself
-pod=$(kubectl -n fresh get pods -l app.kubernetes.io/component=master -o name)
+# The first upgrade after an install restarts the master, because the generated
+# secrets are looked up from then on. This one gets that out of the way.
+helm upgrade uptimehub deploy/helm/uptimehub -n fresh --reuse-values --wait --timeout 4m > /dev/null
+wait_for 60 "the file counts after a restart" from_file Itself
+pod=$(kubectl -n fresh get pods -l app.kubernetes.io/component=master --field-selector status.phase=Running -o name)
 helm upgrade uptimehub deploy/helm/uptimehub -n fresh --reuse-values --wait --timeout 4m --set-json "config=${file/Itself/Renamed}" > /dev/null
 wait_for 150 "a changed file counts" from_file Renamed
-[ "$pod" = "$(kubectl -n fresh get pods -l app.kubernetes.io/component=master -o name)" ] || fail "changing the file restarted the master"
+[ "$pod" = "$(kubectl -n fresh get pods -l app.kubernetes.io/component=master --field-selector status.phase=Running -o name)" ] || fail "changing the file restarted the master"
 base=$main_base token=$main_token
 
 echo "── A new version that doesn't work"

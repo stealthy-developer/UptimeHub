@@ -64,11 +64,12 @@ func (s *Service) collect(now time.Time) error {
 			return err
 		}
 	}
+	name := s.siteName() // not in the transaction: a data file has one connection
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if readers > 0 {
 			// Databases keep microseconds, and this is compared later
 			m := models.VisitorMail{CreatedAt: now.UTC().Truncate(time.Microsecond)}
-			m.Subject, m.Body = compose(s.siteName(), told, planned)
+			m.Subject, m.Body = compose(name, told, planned)
 			if err := tx.Create(&m).Error; err != nil {
 				return err
 			}

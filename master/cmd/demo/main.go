@@ -229,12 +229,14 @@ func (d *demo) seed() error {
 
 // randomTokenHash returns the stored form of a fresh random token. Demo
 // tokens are never shown, so nothing can enroll with them.
-func randomTokenHash() string {
+func randomTokenHash() string { return security.HashToken(randomToken()) }
+
+func randomToken() string {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
 	}
-	return security.HashToken(hex.EncodeToString(b))
+	return hex.EncodeToString(b)
 }
 
 func (d *demo) seedAgents() error {
@@ -643,7 +645,7 @@ func (d *demo) seedChannels() error {
 func (d *demo) seedSubscribers() error {
 	for i, email := range []string{"dana@example.com", "it-desk@example.com", "robin@example.com"} {
 		at := d.now.AddDate(0, 0, -9*(i+1))
-		row := models.Subscriber{ID: uuid.New(), Email: email, Token: randomTokenHash(), ConfirmedAt: &at, AskedAt: at, MailedAt: &d.now, CreatedAt: at}
+		row := models.Subscriber{ID: uuid.New(), Email: email, Token: randomToken(), ConfirmedAt: &at, AskedAt: at, MailedAt: &d.now, CreatedAt: at}
 		if err := d.db.Create(&row).Error; err != nil {
 			return fmt.Errorf("subscriber %s: %w", email, err)
 		}

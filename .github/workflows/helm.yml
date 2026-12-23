@@ -115,7 +115,9 @@ jobs:
               - { name: Operations, type: slack, config: { webhook_url: "${SLACK_WEBHOOK_URL}" } }
           YAML
           helm template t deploy/helm/uptimehub -f /tmp/config-values.yaml > /tmp/config.yaml
-          yq -e 'select(.kind == "ConfigMap") | .data["uptimehub.yaml"] | from_yaml | .services[0].name == "Website" and .alerts[0].config.webhook_url == "${SLACK_WEBHOOK_URL}"' /tmp/config.yaml
+          yq 'select(.kind == "ConfigMap") | .data["uptimehub.yaml"]' /tmp/config.yaml > /tmp/uptimehub.yaml
+          test "$(yq '.services[0].name' /tmp/uptimehub.yaml)" = Website
+          test "$(yq '.alerts[0].config.webhook_url' /tmp/uptimehub.yaml)" = '${SLACK_WEBHOOK_URL}'
           test "$(yq 'select(.kind == "Deployment") | .spec.template.spec.volumes[] | select(.name == "config") | .configMap.name' /tmp/config.yaml)" = t-uptimehub-master-config
       - name: Upgrade from 0.1.1 with --reuse-values
         # Helm then renders with the old values, which lack newer keys and
