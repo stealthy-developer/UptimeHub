@@ -228,6 +228,17 @@ ids() { api "$base/api/admin/services" | jq -c --arg names "$1" '[.[] | select(.
 api "$base/api/admin/services/bulk" -o /dev/null -d "{\"ids\": $(ids Moved,Unasked), \"delete\": true}"
 [ "$(ids Moved,Unasked)" = "[]" ] || fail "the services are still there"
 
+echo "── When a domain name runs out"
+# The first look is a minute after the start, and has to be over before the internet is unplugged below
+for i in $(seq 1 80); do
+  domain=$(api "$base/api/admin/services/$(ids Domain | jq -r '.[0]')" | jq -c .domain)
+  [ "$domain" != null ] && break
+  sleep 1
+done
+echo "the registry says: $domain"
+# Not a failure: the registry belongs to somebody else
+jq -e '.name == "example.com" and .problem == "" and (.expires_at | fromdate) > now' <<< "$domain" > /dev/null || { echo "::warning::the registry didn't tell when example.com runs out: $domain"; docker logs uh-one 2>&1 | grep -i domain || true; }
+
 echo "── Maintenance that repeats"
 start=$(date -u -d '+3 seconds' +%FT%TZ)
 api "$base/api/admin/maintenance" -o /dev/null -d "{\"title\":\"Backup\",\"scheduled_start\":\"$start\",\"scheduled_end\":\"$(date -u -d '+8 seconds' +%FT%TZ)\",\"repeats\":\"daily\"}"
@@ -259,10 +270,6 @@ service_is Website up || fail "it is not up again with internet"
 told "This server's internet connection is back" || fail "nobody hears that the internet is back"
 [ -z "$(lost_since)" ] || fail "it still says that there is no internet"
 service_is Gone down || fail "what was down before is not down any more"
-domain=$(api "$base/api/admin/services/$(ids Domain | jq -r '.[0]')" | jq -c .domain)
-echo "the registry says: $domain"
-# Not a failure: the registry belongs to somebody else
-jq -e '.name == "example.com" and .problem == "" and (.expires_at | fromdate) > now' <<< "$domain" > /dev/null || echo "::warning::the registry didn't tell when example.com runs out: $domain"
 next=$(date -u -d "$start + 1 day" +%FT%TZ)
 api "$base/api/admin/maintenance" | jq -e --arg next "$next" 'any(.[]; .title == "Backup" and .repeats == "daily" and (.scheduled_start | sub("\\.[0-9]+"; "")) == $next)' > /dev/null || fail "the maintenance does not come back at $next: $(api "$base/api/admin/maintenance")"
 docker rm -f uh-one uh-one-shop > /dev/null
