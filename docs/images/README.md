@@ -23,6 +23,7 @@ To refresh them:
 | `status-page-branded.png` | The status page with its own name, logo and color |
 | `status-copy.png`, `status-copy-old.png` | The copy of the status page, new and out of date (needs `COPY_URL`) |
 | `subscribe.png`, `admin-subscribers.png` | Signing up for news by email, and who has (needs `MAIL_URL`) |
+| `admin-answer.png`, `admin-bulk.png` | Parts of the services page: what a good answer looks like, and several services at once |
 | `admin-*.png` | README screenshot gallery |
 | `benchmark-memory.png` | Chart in [benchmarks.md](../benchmarks.md), drawn from its table |
 | `social-preview.png` | GitHub social preview (1280×640, upload in repository settings) and link previews |

@@ -87,7 +87,7 @@ should follow what you deploy.
 - **Domain warnings:** 30 days, 7 days and 1 day before a domain name runs out ([how](docs/checks.md#domain-names))
 - **DNS checks:** an alert when a record is gone or says something else ([how](docs/checks.md#dns-records))
 - **HTTP and TCP checks** with per-service interval, timeout, retries and failure threshold
-- **Many services at once:** pick them in the list, and change their group, interval or agent in one go
+- **Many services at once:** pick them in the list, and change their group, interval or agent in one go ([how](docs/checks.md#several-services-at-once))
 - **Admin dashboard** that works on a phone, with users and two roles (admin, viewer)
 - **Safe to open to the internet:** sessions that scripts can't read, limits on guessing passwords that can't lock you out, and pages that run only their own scripts ([checklist](docs/operations.md#before-you-open-it-to-the-internet))
 - **Single sign-on** with a company login: Keycloak, Authentik, Okta, Entra ID, Google or any other OpenID Connect provider ([how](docs/single-sign-on.md))

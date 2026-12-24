@@ -75,6 +75,14 @@ get to see the registered name, such as `example.com`, and nothing else.
 
 `DOMAIN_WARN_DAYS=60` warns earlier, and `0` turns it off and asks nobody.
 
+## Several services at once
+
+Pick services in the list under **Admin → Services**, and a form above it changes one setting for all of them, or
+deletes them. All of them change, or none. What a service doesn't have, such as the interval of a
+scheduled job, stays out of it.
+
+<img src="images/admin-bulk.png" alt="Two services are picked, and get the group Databases" width="800">
+
 ## When your own internet is down
 
 When the server that runs UptimeHub loses its internet connection, every website seems to be down. So
