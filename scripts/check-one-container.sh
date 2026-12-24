@@ -228,7 +228,7 @@ incidents=$(api "$base/api/admin/incidents" | jq length)
 lost_since() { api "$base/api/admin/agents" | jq -r '.[] | select(.built_in) | .metadata.internet_lost_since // empty'; }
 told() { # title of an alert
   for i in $(seq 1 90); do
-    api "$base/api/admin/alerts/log" | jq -e --arg t "$1" 'any(.[]; .title == $t and .status == "sent")' > /dev/null && return
+    api "$base/api/admin/alerts/log" | jq -e --arg t "$1" 'any(.[]; .sent and (.title | contains($t)))' > /dev/null && return
     sleep 1
   done
   return 1
