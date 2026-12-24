@@ -15,6 +15,8 @@ in the middle of the shop, or the parking page of a domain that ran out. Open a 
 | **Accepted status codes** | Such as `200-299, 401`. When a 301 or 302 is among them, that redirect is the answer, and isn't followed |
 | **Headers to send** | A login or an API key, such as `Authorization: Bearer ...`, or `Host` |
 
+<img src="images/admin-answer.png" alt="The part of the form with the text on the page, accepted status codes, slow from, and headers to send" width="800">
+
 The values of headers are kept like the secrets of alert channels: the admin and the API never show them
 again. They are sent only to the server in the address, and not to another one that a
 redirect leads to. When you change the address to another server, enter them again.

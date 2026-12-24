@@ -88,7 +88,7 @@ func TestReadWithoutVariables(t *testing.T) {
 	if len(problems) > 0 || strings.Join(plan.Missing, " ") != "BACKUP_KEY OPS_WEBHOOK" {
 		t.Errorf("problems %q, plan %+v", problems, plan)
 	}
-	if _, problems := Read([]byte(example), true); len(problems) != 2 || !strings.Contains(problems[0], "BACKUP_KEY is not set") {
+	if _, problems := Read([]byte(example), true); len(problems) != 3 || !strings.Contains(problems[1], "BACKUP_KEY is not set") {
 		t.Errorf("on the server: %q", problems)
 	}
 }

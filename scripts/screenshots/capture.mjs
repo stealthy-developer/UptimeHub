@@ -120,7 +120,24 @@ async function main() {
     await settle(page, 'New Service');
     await shot(page, 'admin-add-service.png');
 
+    // What a good answer looks like: a text, status codes, headers, slow
+    await page.getByText('What a good answer looks like').click();
+    await page.locator('input[name="expect_text"]').fill('Add to basket');
+    await page.locator('input[name="slow_ms"]').fill('1500');
+    await page.getByRole('button', { name: 'Add a header' }).click();
+    await page.locator('input[name="header_name"]').fill('Authorization');
+    await settle(page, 'Accepted status codes');
+    await shot(page.locator('details', { hasText: 'What a good answer looks like' }), 'admin-answer.png');
+    await page.locator('input[name="header_value"]').fill('Bearer not-for-everybody');
+    await page.getByRole('button', { name: 'Create Service' }).click();
+    await captureAnswers();
+
     await captureJobs();
+
+    // Maintenance that repeats
+    await page.goto(`${BASE_URL}/admin/maintenance`);
+    await settle(page, 'Cache restart');
+    await page.getByText('every week', { exact: false }).first().waitFor();
 
     // One service, reached from the list like a user would
     await page.goto(`${BASE_URL}/admin/services`);
@@ -229,6 +246,32 @@ async function main() {
     }
 
     await browser.close();
+}
+
+// The service that was just added keeps its header, whose value nobody sees
+// again, when somebody changes something else
+async function captureAnswers() {
+    const stored = async () => (await (await page.request.get(`${BASE_URL}/api/admin/services`)).json()).find((s) => s.name === 'Company website');
+    const until = async (what, right) => {
+        for (let i = 0; i < 60; i++) {
+            const s = await stored();
+            if (s && right(s)) return s;
+            await page.waitForTimeout(500);
+        }
+        throw new Error(`${what}: ${JSON.stringify(await stored())}`);
+    };
+    const added = await until('The service was not added', (s) => s.expect_text === 'Add to basket' && s.slow_ms === 1500 && s.header_names.join() === 'Authorization');
+    if (JSON.stringify(added).includes('not-for-everybody')) throw new Error('The value of a header is shown');
+    await page.goto(`${BASE_URL}/admin/services`);
+    await settle(page, 'Company website');
+    await page.getByRole('row', { name: /Company website/ }).getByRole('button', { name: /Edit/ }).click();
+    await page.locator('input[name="expect_text"]').waitFor();
+    if (await page.locator('input[name="header_name"]').inputValue() !== 'Authorization') throw new Error('The form has lost the header');
+    await page.locator('input[name="slow_ms"]').fill('2000');
+    await page.locator('form').getByRole('button', { name: /Save|Update/ }).click();
+    await until('The change was not stored', (s) => s.slow_ms === 2000 && s.header_names.join() === 'Authorization' && s.expect_text === 'Add to basket');
+    const removed = await page.request.delete(`${BASE_URL}/api/admin/services/${added.id}`, { headers: { 'X-UptimeHub-Page': '1' } });
+    if (!removed.ok()) throw new Error(`The service can't be removed: ${removed.status()}`);
 }
 
 // A new scheduled job, up to its first report, and the page of one
