@@ -7,6 +7,7 @@ import Logo from '@/components/Logo';
 import { overall, siteName } from '@/lib/site';
 import { useSite } from '@/lib/useSite';
 import { repeatText } from '@/lib/answers';
+import { formatMs, sparkline } from '@/lib/chart';
 import { AlertTriangle, CheckCircle2, XCircle, Clock, Mail, Rss, Wrench } from 'lucide-react';
 
 export default function StatusPage() {
@@ -180,7 +181,10 @@ export default function StatusPage() {
                                                 <span className="font-medium text-white break-words min-w-0">{svc.name}</span>
                                             </div>
                                             <div className="flex items-center gap-4 shrink-0">
-                                                <UptimeBars history={svc.history} days={90} className="hidden sm:flex gap-px" bar="w-1 h-8" />
+                                                <div className="hidden sm:block">
+                                                    <UptimeBars history={svc.history} days={90} className="flex gap-px" bar="w-1 h-8" />
+                                                    <ResponseTimes times={svc.response_times} />
+                                                </div>
                                                 <div className="text-right w-28 shrink-0">
                                                     <span className={`status-badge status-${svc.status}`}>
                                                         {svc.status}
@@ -188,6 +192,9 @@ export default function StatusPage() {
                                                     <p className="text-xs text-slate-500 mt-1 font-mono whitespace-nowrap">
                                                         {svc.uptime_pct === null ? 'No data yet' : `${svc.uptime_pct.toFixed(2)}% uptime`}
                                                     </p>
+                                                    {svc.response_ms !== undefined && (
+                                                        <p className="text-xs text-slate-500 mt-1 font-mono whitespace-nowrap" title="Average response time of the last 24 hours">{formatMs(svc.response_ms)}</p>
+                                                    )}
                                                 </div>
                                             </div>
                                         </div>
@@ -244,6 +251,17 @@ export default function StatusPage() {
                 </footer>
             </main>
         </div>
+    );
+}
+
+// ResponseTimes is a line of the last 24 hours
+function ResponseTimes({ times }: { times?: (number | null)[] }) {
+    const known = times?.filter((ms) => ms !== null) ?? [];
+    if (!times || known.length < 2) return null;
+    return (
+        <svg viewBox="-2 -2 453 24" className="w-full h-6 mt-2" role="img" aria-label={`Response times of the last 24 hours: ${formatMs(Math.min(...known))} to ${formatMs(Math.max(...known))}`}>
+            <path d={sparkline(times, 449, 20)} fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="stroke-slate-400" />
+        </svg>
     );
 }
 

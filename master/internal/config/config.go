@@ -73,6 +73,9 @@ type Config struct {
 	// first warning goes out; 0 sends none
 	CertWarnDays int
 
+	// DomainWarnDays is the same for domain names; 0 asks no registry
+	DomainWarnDays int
+
 	// TrustedProxies are the addresses/CIDRs of proxies whose
 	// X-Forwarded-For is believed. Empty believes nobody.
 	TrustedProxies []string
@@ -159,6 +162,7 @@ func Load() *Config {
 		AgentOfflineAfter:  time.Duration(getEnvInt("AGENT_OFFLINE_AFTER", 180)) * time.Second,
 		AlertGrouping:      getEnvBool("ALERT_GROUPING", true),
 		CertWarnDays:       getEnvInt("CERT_WARN_DAYS", 14),
+		DomainWarnDays:     getEnvInt("DOMAIN_WARN_DAYS", 30),
 		TrustedProxies:     trustedProxies(getEnv("TRUSTED_PROXIES", "")),
 		LogLevel:           getEnv("LOG_LEVEL", "info"),
 		MetricsToken:       getEnv("METRICS_TOKEN", ""),

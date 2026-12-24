@@ -41,6 +41,15 @@ export function certificateText(expiresAt: string, now = Date.now()): { text: st
     return { text: `Certificate runs out in ${days} ${days === 1 ? 'day' : 'days'}`, soon: days < 14 };
 }
 
+/** The same for a domain name. */
+export function domainText(name: string, expiresAt: string, now = Date.now()): { text: string; soon: boolean } {
+    const left = new Date(expiresAt).getTime() - now;
+    const days = Math.floor(left / day);
+    if (left <= 0) return { text: `Domain ${name} has run out`, soon: true };
+    if (days === 0) return { text: `Domain ${name} runs out in less than a day`, soon: true };
+    return { text: `Domain ${name} runs out in ${days} ${days === 1 ? 'day' : 'days'}`, soon: days < 30 };
+}
+
 /** "20 to 50 s", "2 to 3 min": how long until an outage is noticed. */
 export function secondsRange(from: number, to: number): string {
     if (to < 120) return `${from} to ${to} s`;

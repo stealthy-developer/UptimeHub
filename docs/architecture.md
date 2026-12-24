@@ -222,6 +222,7 @@ Scripts send an API key instead, or a token from the same login, in the
 | `check_summaries` | Older checks, added up in steps of 15 minutes: how many, how many failed, response times | `CHECK_RETENTION_DAYS` (90) |
 | `uptime_aggregations` | Hourly and daily uptime % (share of the checked time a service was up) and average response time | Forever |
 | `incidents`, `incident_updates` | Automatic and manual incidents with their timeline, and why the check failed (admins only) | Forever |
+| `domains` | When the domain names of services run out | As long as a service uses them |
 | `changes` | New versions, restarts, certificates and addresses of services | `CHECK_RETENTION_DAYS` (90) |
 | `alert_logs` | Which alert went to which channel, and whether it arrived | `CHECK_RETENTION_DAYS` (90) |
 | `services`, `agents`, `agent_groups` | What is monitored, and by whom | Until deleted |
@@ -343,6 +344,7 @@ storage service more than that of the device it is read on.
 | Setup from a file | [`master/internal/setup`](../master/internal/setup) |
 | Lost internet connection | [`checks/internet`](../checks/internet), [`connection.go`](../master/internal/services/connection.go) |
 | Slow services, repeating maintenance | [`slow.go`](../master/internal/services/slow.go), [`repeat.go`](../master/internal/services/repeat.go) |
+| Domain names | [`domains`](../master/internal/domains), [`domains.go`](../master/internal/services/domains.go) |
 | Built-in checks | [`master/internal/services/builtin.go`](../master/internal/services/builtin.go) |
 | Summing up old checks | [`master/internal/services/summary.go`](../master/internal/services/summary.go) |
 | Serving the web pages | [`master/internal/web`](../master/internal/web) |

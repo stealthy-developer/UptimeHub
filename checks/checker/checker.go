@@ -48,6 +48,10 @@ type Target struct {
 	Text        string
 	StatusCodes string
 	Headers     map[string]string
+
+	// Record is the type of DNS record, for DNS. Text is then what the record
+	// must say.
+	Record string
 }
 
 // retryPause is the pause between attempts of one check. It is short on
@@ -63,6 +67,7 @@ const reconnectAfter = 10 * time.Minute
 // Checker performs HTTP health checks
 type Checker struct {
 	client *http.Client
+	dns    resolver
 
 	mu        sync.Mutex
 	reconnect time.Time // when kept connections are closed next
@@ -81,6 +86,7 @@ func NewChecker(defaultTimeout time.Duration) *Checker {
 
 	return &Checker{
 		reconnect: time.Now().Add(reconnectAfter),
+		dns:       net.DefaultResolver,
 		client: &http.Client{
 			Timeout:   defaultTimeout,
 			Transport: transport,
@@ -144,10 +150,13 @@ func (c *Checker) checkWithRetries(ctx context.Context, target Target) CheckResu
 	return lastResult
 }
 
-// check performs a single HTTP health check
+// check performs a single health check
 func (c *Checker) check(ctx context.Context, target Target) CheckResult {
-	if target.Type == "tcp" {
+	switch target.Type {
+	case "tcp":
 		return c.checkTCP(ctx, target)
+	case DNS:
+		return c.checkDNS(ctx, target)
 	}
 	return c.checkHTTP(ctx, target)
 }

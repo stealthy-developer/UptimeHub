@@ -132,6 +132,8 @@ async function main() {
     await page.getByRole('button', { name: 'Create Service' }).click();
     await captureAnswers();
 
+    await captureBulk();
+
     await captureJobs();
 
     // Maintenance that repeats
@@ -191,6 +193,7 @@ async function main() {
     await page.locator('textarea[name="description"]').fill('How our shop and its services are doing right now.');
     await page.locator('input[name="homepage"]').fill('https://shop.example.com');
     await page.locator('input[type="color"]').fill('#14b8a6');
+    await page.locator('input[name="response_times"]').check();
     const saved = page.waitForResponse((r) => r.url().endsWith('/api/admin/site') && r.ok());
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await saved;
@@ -199,6 +202,7 @@ async function main() {
     await page.goto(`${BASE_URL}/`);
     await page.getByRole('heading', { name: 'Northsea Shop' }).waitFor({ timeout: 30_000 });
     await settle(page, 'Product Search');
+    await page.getByRole('img', { name: /Response times of the last 24 hours/ }).first().waitFor({ timeout: 30_000 });
     await shot(page, 'status-page-branded.png');
 
     // Signing out ends the session, and signing in leads back to the page
@@ -272,6 +276,30 @@ async function captureAnswers() {
     await until('The change was not stored', (s) => s.slow_ms === 2000 && s.header_names.join() === 'Authorization' && s.expect_text === 'Add to basket');
     const removed = await page.request.delete(`${BASE_URL}/api/admin/services/${added.id}`, { headers: { 'X-UptimeHub-Page': '1' } });
     if (!removed.ok()) throw new Error(`The service can't be removed: ${removed.status()}`);
+}
+
+// Two services get another group at once, and their old ones back
+async function captureBulk() {
+    const groups = async () => Object.fromEntries((await (await page.request.get(`${BASE_URL}/api/admin/services`)).json()).map((s) => [s.name, s]));
+    const before = await groups();
+    const names = ['Orders Database', 'Session Cache'];
+    await page.goto(`${BASE_URL}/admin/services`);
+    await settle(page, 'Grafana');
+    for (const name of names) await page.getByRole('checkbox', { name: `Pick ${name}` }).check();
+    await page.getByText('2 services picked').waitFor();
+    await page.getByLabel('What to change').selectOption({ label: 'Group' });
+    await page.locator('input[name="value"]').fill('Databases');
+    const panel = page.getByRole('region', { name: 'Change several services' });
+    await shot(panel, 'admin-bulk.png');
+    await page.getByRole('button', { name: 'Change them' }).click();
+    await page.getByText('Changed 2 services.').waitFor();
+    const after = await groups();
+    for (const name of names) if (after[name].group_name !== 'Databases') throw new Error(`${name} is in ${after[name].group_name}`);
+    if (after['Grafana'].group_name !== before['Grafana'].group_name) throw new Error('Another service was changed too');
+    const back = await page.request.post(`${BASE_URL}/api/admin/services/bulk`, {
+        headers: { 'X-UptimeHub-Page': '1' }, data: { ids: names.map((n) => before[n].id), group_name: 'Data' },
+    });
+    if (!back.ok()) throw new Error(`The groups can't be put back: ${back.status()}`);
 }
 
 // A new scheduled job, up to its first report, and the page of one

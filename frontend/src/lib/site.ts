@@ -8,6 +8,7 @@ export interface Site {
     logo_url: string; // empty: UptimeHub's own
     copy_url: string; // of the copy that outlives the server; empty without one
     emails: boolean; // visitors can get news by email
+    response_times: boolean; // visitors see how fast the services answer
     in_file: boolean; // set up in CONFIG_FILE
 }
 

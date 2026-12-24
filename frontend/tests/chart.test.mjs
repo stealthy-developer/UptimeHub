@@ -4,7 +4,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { axisTicks, formatMs, lineSegments } = await import(new URL('../src/lib/chart.ts', import.meta.url));
+const { axisTicks, formatMs, lineSegments, sparkline } = await import(new URL('../src/lib/chart.ts', import.meta.url));
+
+test('a small line of response times', () => {
+    assert.equal(sparkline([100, 200, 0], 100, 20), 'M0 10L50 0L100 20');
+    assert.equal(sparkline([null, 100, null, 50, 100], 100, 20), 'M25 0h0M75 10L100 0');
+    assert.equal(sparkline([], 100, 20), '');
+});
 
 test('axis steps are round and cover the highest value', () => {
     assert.deepEqual(axisTicks(130), [0, 50, 100, 150]);

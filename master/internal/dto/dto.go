@@ -67,6 +67,8 @@ type ServiceConfig struct {
 	Text        string            `json:"text,omitempty"`
 	StatusCodes string            `json:"status_codes,omitempty"`
 	Headers     map[string]string `json:"headers,omitempty"`
+
+	Record string `json:"record,omitempty"` // for dns
 }
 
 type GlobalConfig struct {
@@ -246,11 +248,13 @@ type UpdateSiteRequest struct {
 	Description string `json:"description"`
 	Homepage    string `json:"homepage"`
 	Color       string `json:"color"`
+
+	ResponseTimes bool `json:"response_times"`
 }
 
 type CreateServiceRequest struct {
 	Name    string     `json:"name" binding:"required,max=255"`
-	Type    string     `json:"type" binding:"required,oneof=http tcp container heartbeat"`
+	Type    string     `json:"type" binding:"required,oneof=http tcp dns container heartbeat"`
 	URL     string     `json:"url" binding:"max=2048"` // see services.ValidateAddress
 	AgentID *uuid.UUID `json:"agent_id"`
 	// For a scheduled job, in seconds: how often it runs and how late it may be
@@ -269,13 +273,15 @@ type CreateServiceRequest struct {
 	StatusCodes string            `json:"status_codes"`
 	Headers     map[string]string `json:"headers"`
 	SlowMs      int               `json:"slow_ms"`
+	// DNSRecord is for the type dns; ExpectText is then what it must say
+	DNSRecord string `json:"dns_record"`
 }
 
 type UpdateServiceRequest struct {
 	// AgentID moves a manual service to another agent
 	AgentID          *uuid.UUID `json:"agent_id"`
 	Name             *string    `json:"name" binding:"omitempty,min=1,max=255"`
-	Type             *string    `json:"type" binding:"omitempty,oneof=http tcp container heartbeat"`
+	Type             *string    `json:"type" binding:"omitempty,oneof=http tcp dns container heartbeat"`
 	URL              *string    `json:"url" binding:"omitempty,max=2048"`
 	JobEvery         *int       `json:"job_every"`
 	JobGrace         *int       `json:"job_grace"`
@@ -289,8 +295,31 @@ type UpdateServiceRequest struct {
 	StatusCodes      *string    `json:"status_codes"`
 	// Headers replaces all of them. A value of null keeps the one there is,
 	// which the API never tells.
-	Headers *map[string]*string `json:"headers"`
-	SlowMs  *int                `json:"slow_ms"`
+	Headers   *map[string]*string `json:"headers"`
+	SlowMs    *int                `json:"slow_ms"`
+	DNSRecord *string             `json:"dns_record"`
+}
+
+// ChangeServicesRequest changes or deletes several services at once. What a
+// service doesn't have, such as the interval of a scheduled job, is left out
+// for it.
+type ChangeServicesRequest struct {
+	IDs    []uuid.UUID `json:"ids" binding:"required,min=1,max=1000"`
+	Delete bool        `json:"delete"`
+
+	AgentID          *uuid.UUID `json:"agent_id"`
+	CheckInterval    *int       `json:"check_interval" binding:"omitempty,min=1,max=86400"`
+	Timeout          *int       `json:"timeout" binding:"omitempty,min=1,max=300"`
+	Retries          *int       `json:"retries" binding:"omitempty,min=0,max=10"`
+	FailureThreshold *int       `json:"failure_threshold" binding:"omitempty,min=1,max=100"`
+	IsPublic         *bool      `json:"is_public"`
+	GroupName        *string    `json:"group_name" binding:"omitempty,max=255"`
+}
+
+// ChangeServicesResponse tells how many services were changed or deleted
+type ChangeServicesResponse struct {
+	Changed int `json:"changed"`
+	Deleted int `json:"deleted"`
 }
 
 // ServiceResponse is a service that was just saved
@@ -311,6 +340,7 @@ type ServiceDetail struct {
 	Points    []CheckPoint      `json:"points"`       // steps without checks are left out
 	Incidents []models.Incident `json:"incidents"`    // newest first
 	Changes   []models.Change   `json:"changes"`      // newest first
+	Domain    *models.Domain    `json:"domain"`       // null for one that nobody has to renew
 }
 
 // CheckDetail is one check with the reason it failed
@@ -411,6 +441,11 @@ type PublicServiceStatus struct {
 	GroupName string            `json:"group_name"`
 	UptimePct *float64          `json:"uptime_pct"` // null until there is data
 	History   []UptimeDayStatus `json:"history,omitempty"`
+	// ResponseMs is the average response time of the last 24 hours, and
+	// ResponseTimes that of each of them, null without an answer. Both are
+	// left out unless the status page is set to show them.
+	ResponseMs    *int   `json:"response_ms,omitempty"`
+	ResponseTimes []*int `json:"response_times,omitempty"`
 }
 
 // PublicIncident is the incident shape exposed on the public status page.

@@ -172,3 +172,26 @@ func TestExpand(t *testing.T) {
 		}
 	}
 }
+
+func TestReadDNS(t *testing.T) {
+	plan, problems := Read([]byte("services:\n  - { name: Shop, dns: shop.example.com }\n  - { name: Mail, dns: example.com, record: mx, text: mail.example.com }\nstatus_page: { response_times: true }\n"), true)
+	if len(problems) > 0 || !plan.Site.ResponseTimes {
+		t.Fatalf("problems %q, plan %+v", problems, plan)
+	}
+	shop, mail := plan.Services[0], plan.Services[1]
+	if shop.Type != "dns" || shop.DNSRecord != "A" || mail.DNSRecord != "MX" || mail.ExpectText != "mail.example.com" {
+		t.Errorf("shop %+v, mail %+v", shop.Service, mail.Service)
+	}
+	for _, line := range []string{
+		"{ name: Shop, dns: example.com, record: SRV }",
+		"{ name: Shop, dns: 'https://example.com' }",
+		"{ name: Shop, dns: example.com, text: not-an-address }",
+		"{ name: Shop, dns: example.com, slow: 1s }",
+		"{ name: Shop, url: 'https://example.com', record: A }",
+		"{ name: Shop, dns: example.com, tcp: 'example.com:80' }",
+	} {
+		if _, problems := Read([]byte("services:\n  - "+line+"\n"), true); len(problems) == 0 {
+			t.Errorf("%s has no mistake", line)
+		}
+	}
+}

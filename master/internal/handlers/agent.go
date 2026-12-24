@@ -6,6 +6,8 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -13,6 +15,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
 	"github.com/stealthy-developer/UptimeHub/master/internal/dto"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/security"
@@ -202,8 +205,14 @@ func (h *AgentHandler) Config(c *gin.Context) {
 	var svcs []models.Service
 	h.db.Where("agent_id = ?", agentID).Find(&svcs)
 
+	// Agents tell what they can check from 0.11 on. An older one would take a
+	// name for a web address, and report it as down.
+	knows := strings.Split(c.DefaultQuery("types", "http,tcp"), ",")
 	serviceConfigs := make([]dto.ServiceConfig, 0, len(svcs))
 	for _, svc := range svcs {
+		if svc.Type == checker.DNS && !slices.Contains(knows, svc.Type) {
+			continue
+		}
 		serviceConfigs = append(serviceConfigs, dto.ServiceConfig{
 			ID:               svc.ID,
 			Type:             svc.Type,
@@ -215,6 +224,7 @@ func (h *AgentHandler) Config(c *gin.Context) {
 			Text:             svc.ExpectText,
 			StatusCodes:      svc.StatusCodes,
 			Headers:          svc.Headers,
+			Record:           svc.DNSRecord,
 		})
 	}
 

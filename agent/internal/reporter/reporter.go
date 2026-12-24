@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
 )
 
 // ErrUnauthorized is returned when the master rejects the agent token, for
@@ -244,6 +246,8 @@ type ServiceConfig struct {
 	Text        string            `json:"text"`
 	StatusCodes string            `json:"status_codes"`
 	Headers     map[string]string `json:"headers"`
+
+	Record string `json:"record"` // for dns
 }
 
 // ConfigResponse from Master
@@ -255,9 +259,13 @@ type ConfigResponse struct {
 	} `json:"global_config"`
 }
 
+// checkTypes are the types of service that this agent can check. The master
+// keeps the others back, which would only look down.
+const checkTypes = "http,tcp," + checker.DNS
+
 // FetchConfig retrieves the current config from the Master
 func (r *Reporter) FetchConfig(ctx context.Context) (*ConfigResponse, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.masterURL+"/api/agent/config", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.masterURL+"/api/agent/config?types="+checkTypes, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}

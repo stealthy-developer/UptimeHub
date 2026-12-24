@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-const { byOutage, certificateText, changeBefore, secondsRange } = await import(new URL('../src/lib/outages.ts', import.meta.url));
+const { byOutage, certificateText, changeBefore, domainText, secondsRange } = await import(new URL('../src/lib/outages.ts', import.meta.url));
 
 test('incidents of one outage are together', () => {
     const got = byOutage([
@@ -28,6 +28,13 @@ test('certificates warn in time', () => {
     assert.deepEqual(certificateText('2026-12-23T12:00:00Z', now), { text: 'Certificate runs out in 1 day', soon: true });
     assert.deepEqual(certificateText('2026-12-22T12:00:00Z', now), { text: 'Certificate runs out in less than a day', soon: true });
     assert.deepEqual(certificateText('2026-12-22T09:00:00Z', now), { text: 'Certificate has run out', soon: true });
+});
+
+test('when a domain runs out', () => {
+    const now = Date.parse('2026-12-22T10:00:00Z');
+    assert.deepEqual(domainText('example.com', '2027-12-22T10:00:00Z', now), { text: 'Domain example.com runs out in 365 days', soon: false });
+    assert.deepEqual(domainText('example.com', '2027-01-10T10:00:00Z', now), { text: 'Domain example.com runs out in 19 days', soon: true });
+    assert.deepEqual(domainText('example.com', '2026-12-21T10:00:00Z', now), { text: 'Domain example.com has run out', soon: true });
 });
 
 test('ranges read well', () => {

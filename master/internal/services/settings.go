@@ -36,6 +36,8 @@ func ValidateAddress(serviceType, address string) error {
 			return errors.New("enter the container's name, such as postgres")
 		}
 		return nil
+	case checker.DNS:
+		return checker.ValidateDNS(address, "A", "")
 	case "tcp":
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -70,8 +72,18 @@ const MaxSlowMs = 300_000
 // ValidateChecks tells whether the checks of a service can have its settings:
 // what the answer must look like, and from when on it is slow
 func ValidateChecks(svc models.Service) error {
+	if svc.Type == checker.DNS {
+		if err := checker.ValidateDNS(svc.URL, svc.DNSRecord, svc.ExpectText); err != nil {
+			return err
+		}
+	} else if svc.DNSRecord != "" {
+		return errors.New("only a DNS check has a type of record")
+	}
 	web := svc.Type == "http" || svc.Type == ""
-	if !web && (svc.ExpectText != "" || svc.StatusCodes != "" || len(svc.Headers) > 0) {
+	if svc.Type == checker.DNS && (svc.StatusCodes != "" || len(svc.Headers) > 0) {
+		return errors.New("status codes and headers are for web addresses")
+	}
+	if !web && svc.Type != checker.DNS && (svc.ExpectText != "" || svc.StatusCodes != "" || len(svc.Headers) > 0) {
 		return errors.New("a text, status codes and headers are for web addresses")
 	}
 	if !web && svc.Type != "tcp" && svc.SlowMs != 0 {
@@ -112,7 +124,8 @@ func ValidateSite(site models.Site) error {
 func ChangeService(db *gorm.DB, service models.Service, updates map[string]interface{}, now time.Time) error {
 	address, hasAddress := updates["url"]
 	kind, hasKind := updates["type"]
-	moved := (hasAddress && address != service.URL) || (hasKind && kind != service.Type)
+	record, hasRecord := updates["dns_record"]
+	moved := (hasAddress && address != service.URL) || (hasKind && kind != service.Type) || (hasRecord && record != service.DNSRecord)
 	if moved {
 		// What was known about the old address says nothing about the new one
 		updates["version"], updates["release_state"], updates["cert_expires_at"], updates["cert_warned"] = "", "", nil, 0

@@ -174,10 +174,11 @@ func TestExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, row := range []interface{}{
-		&models.Site{ID: models.SiteID, Title: "Acme ${x}", Color: "#2563eb"},
+		&models.Site{ID: models.SiteID, Title: "Acme ${x}", Color: "#2563eb", ResponseTimes: true},
 		&models.Service{Name: "Shop", Type: "http", URL: "https://shop.example.com/?a=1#b", GroupName: "Storefront", IsPublic: true, AgentID: &self.ID, CheckInterval: 60, Timeout: 10, Retries: 3, FailureThreshold: 3,
 			ExpectText: "Pay ${now}", StatusCodes: "200, 401", SlowMs: 1500, Headers: models.StringMap{"X-Shop-Key": "shop-s3cret"}},
 		&models.Service{Name: "Database", Type: "tcp", URL: "db:5432", AgentID: &prod.ID, CheckInterval: 30, Timeout: 5, Retries: 1, FailureThreshold: 3},
+		&models.Service{Name: "Mail", Type: "dns", URL: "example.com", DNSRecord: "MX", ExpectText: "mail.example.com", AgentID: &self.ID, CheckInterval: 300, Timeout: 10, Retries: 3, FailureThreshold: 3},
 		&models.Service{Name: "Twin", Type: "tcp", URL: "a:1", AgentID: &self.ID, CheckInterval: 30, Timeout: 10, Retries: 3, FailureThreshold: 3},
 		&models.Service{Name: "Twin", Type: "tcp", URL: "b:1", AgentID: &self.ID, CheckInterval: 30, Timeout: 10, Retries: 3, FailureThreshold: 3},
 		&models.Service{Name: "Found", Type: "tcp", URL: "c:1", AgentID: &prod.ID, Source: models.SourceDiscovered, DiscoveryKey: "svc/a/b"},
@@ -220,14 +221,14 @@ func TestExport(t *testing.T) {
 		was := before[i]
 		if svc.ID != was.ID || svc.Name != was.Name || svc.URL != was.URL || svc.Type != was.Type || svc.CheckInterval != was.CheckInterval ||
 			svc.Timeout != was.Timeout || svc.Retries != was.Retries || svc.PingKey != was.PingKey || svc.JobEvery != was.JobEvery || svc.JobGrace != was.JobGrace ||
-			svc.ExpectText != was.ExpectText || svc.StatusCodes != was.StatusCodes || svc.SlowMs != was.SlowMs || !maps.Equal(svc.Headers, was.Headers) {
+			svc.ExpectText != was.ExpectText || svc.StatusCodes != was.StatusCodes || svc.SlowMs != was.SlowMs || svc.DNSRecord != was.DNSRecord || !maps.Equal(svc.Headers, was.Headers) {
 			t.Errorf("%s changed: %+v, was %+v", was.Name, svc, was)
 		}
 	}
 	var site models.Site
 	f.db.First(&site)
-	if site.Title != "Acme ${x}" {
-		t.Errorf("title: %q", site.Title)
+	if site.Title != "Acme ${x}" || !site.ResponseTimes {
+		t.Errorf("site: %+v", site)
 	}
 	var channels []models.NotificationChannel
 	f.db.Order("name").Find(&channels)

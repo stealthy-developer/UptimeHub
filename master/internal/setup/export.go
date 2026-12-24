@@ -9,6 +9,7 @@ import (
 	yaml "github.com/goccy/go-yaml"
 	"gorm.io/gorm"
 
+	checks "github.com/stealthy-developer/UptimeHub/checks/checker"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
@@ -30,7 +31,7 @@ func Export(db *gorm.DB) ([]byte, error) {
 	if err := db.Limit(1).Find(&site, "id = ?", models.SiteID).Error; err != nil {
 		return nil, err
 	}
-	if look := (StatusPage{Title: literal(site.Title), Description: literal(site.Description), Homepage: literal(site.Homepage), Color: site.Color}); look != (StatusPage{}) {
+	if look := (StatusPage{Title: literal(site.Title), Description: literal(site.Description), Homepage: literal(site.Homepage), Color: site.Color, ResponseTimes: site.ResponseTimes}); look != (StatusPage{}) {
 		file.StatusPage = &look
 	}
 
@@ -87,6 +88,8 @@ func exportService(svc models.Service, agents agentList) Service {
 		s.Container = svc.URL
 	case "tcp":
 		s.TCP = literal(svc.URL)
+	case checks.DNS:
+		s.DNS, s.Record = literal(svc.URL), svc.DNSRecord
 	default:
 		s.URL = literal(svc.URL)
 	}

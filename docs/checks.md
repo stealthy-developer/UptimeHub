@@ -37,6 +37,52 @@ take longer as it takes failures to be down (3, unless you changed it), the serv
 It has no incident and doesn't count as downtime, because it answers. To find a good limit, look at the
 response times on the service's page.
 
+## DNS records
+
+A service of the type **DNS record** is up while a name has a record: `A`, `AAAA`, `CNAME`, `MX`, `NS` or
+`TXT`. That notices a record that somebody deleted, or a name server that doesn't answer.
+
+With **What it must say**, it also notices a change. One of the records must be that:
+
+| Record | Such as | |
+|--------|---------|---|
+| `A`, `AAAA` | `203.0.113.7` | |
+| `CNAME` | `shop.example.net` | Where the name leads in the end, after all aliases |
+| `MX` | `mail.example.com`, or `10 mail.example.com` | With or without the priority |
+| `NS` | `ns1.example.net` | |
+| `TXT` | `v=spf1` | It is enough when a record has this in it |
+
+UptimeHub asks the name server that its own computer uses, so it can take as long as the record's TTL
+until it sees a change. An agent asks the name server of its cluster, and needs version 0.11 or newer.
+Older ones leave the service "unknown".
+
+## Domain names
+
+When nobody renews a domain name, the website and the email under it stop, and somebody else can take it.
+UptimeHub looks up when the domains of your services run out, and warns 30 days, 7 days and 1 day before, in one alert
+for all that are due. The date is on the page of each service.
+
+There is nothing to set up. Once a day it asks the registry of each domain with
+[RDAP](https://about.rdap.org), the successor of WHOIS, and the list of registries comes from IANA. They
+get to see the registered name, such as `example.com`, and nothing else.
+
+- **Some countries' registries don't tell**, or don't have RDAP. There is no date and no warning then, so look at
+  the page of a service once to see whether yours does.
+- **Many domains renew themselves**, often only shortly before. The alert says so, and there is no other one once the
+  date has moved.
+- Names inside your network, IP addresses, and names that belong to a provider, such as `shop.github.io`, are
+  left out.
+
+`DOMAIN_WARN_DAYS=60` warns earlier, and `0` turns it off and asks nobody.
+
+## Several services at once
+
+Pick services in the list under **Admin → Services**, and a form above it changes one setting for all of them, or
+deletes them. All of them change, or none. What a service doesn't have, such as the interval of a
+scheduled job, stays out of it.
+
+<img src="images/admin-bulk.png" alt="Two services are picked, and get the group Databases" width="800">
+
 ## When your own internet is down
 
 When the server that runs UptimeHub loses its internet connection, every website seems to be down. So

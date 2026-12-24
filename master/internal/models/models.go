@@ -78,6 +78,9 @@ type Service struct {
 	// tells their names.
 	Headers     StringMap `gorm:"type:jsonb;not null" json:"-"`
 	HeaderNames []string  `gorm:"-" json:"header_names,omitempty"`
+	// DNSRecord is the type of record that a service of the type dns looks up;
+	// ExpectText is then what the record must say
+	DNSRecord string `gorm:"column:dns_record;type:text;not null" json:"dns_record,omitempty"`
 	// SlowMs is the response time from which on the service is slow, 0 for
 	// never. SlowSince is empty while it isn't, and SlowWarnedAt while nobody
 	// was told, see services.SlowWarnings.
@@ -309,14 +312,27 @@ const SiteID = 1
 
 // Site is how the status page looks. Empty fields keep UptimeHub's own look.
 type Site struct {
-	ID          int       `gorm:"primaryKey;autoIncrement:false" json:"-"`
-	Title       string    `gorm:"size:255;not null;default:''" json:"title"`
-	Description string    `gorm:"type:text;not null;default:''" json:"description"`
-	Homepage    string    `gorm:"type:text;not null;default:''" json:"homepage"`
-	Color       string    `gorm:"size:20;not null;default:''" json:"color"` // such as #2563eb
-	Logo        []byte    `gorm:"type:bytea" json:"-"`
-	LogoType    string    `gorm:"size:50;not null;default:''" json:"-"` // its MIME type
-	UpdatedAt   time.Time `json:"-"`
+	ID          int    `gorm:"primaryKey;autoIncrement:false" json:"-"`
+	Title       string `gorm:"size:255;not null;default:''" json:"title"`
+	Description string `gorm:"type:text;not null;default:''" json:"description"`
+	Homepage    string `gorm:"type:text;not null;default:''" json:"homepage"`
+	Color       string `gorm:"size:20;not null;default:''" json:"color"` // such as #2563eb
+	// ResponseTimes shows visitors how fast the public services answer
+	ResponseTimes bool      `gorm:"not null" json:"response_times"`
+	Logo          []byte    `gorm:"type:bytea" json:"-"`
+	LogoType      string    `gorm:"size:50;not null;default:''" json:"-"` // its MIME type
+	UpdatedAt     time.Time `json:"-"`
+}
+
+// Domain is a registered name that services are reached at, see
+// services.DomainWarnings
+type Domain struct {
+	Name      string     `gorm:"type:text;primaryKey" json:"name"`
+	ExpiresAt *time.Time `json:"expires_at"` // nil when the registry doesn't tell
+	Problem   string     `gorm:"type:text;not null" json:"problem"`
+	LookedAt  *time.Time `json:"looked_at"`
+	NextLook  time.Time  `gorm:"not null" json:"-"`
+	Warned    int        `gorm:"not null" json:"-"` // days of the last warning, 0 for none
 }
 
 // NotificationChannel represents a destination for alerts (email, slack, etc.)

@@ -7,6 +7,10 @@ export interface ServiceStatus {
     group_name: string;
     uptime_pct: number | null; // null until there is data
     history?: UptimeDayStatus[];
+    // Average response time of the last 24 hours, and of each of them; only
+    // when the status page is set to show it
+    response_ms?: number;
+    response_times?: (number | null)[];
 }
 
 export interface UptimeDayStatus {
@@ -89,7 +93,9 @@ export interface Agent {
     created_at: string;
 }
 
-export type ServiceType = 'http' | 'tcp' | 'container' | 'heartbeat';
+export type ServiceType = 'http' | 'tcp' | 'dns' | 'container' | 'heartbeat';
+
+export type DNSRecord = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'NS' | 'TXT';
 
 export interface Service {
     id: string;
@@ -112,6 +118,7 @@ export interface Service {
     expect_text: string;
     status_codes: string; // such as 200-299, 401
     header_names?: string[]; // their values may be secrets and stay on the server
+    dns_record?: DNSRecord; // for the type dns; expect_text is then what it must say
     slow_ms: number; // slower than this is slow; 0 for never
     slow_since?: string; // left out while it isn't
     // For scheduled jobs (type heartbeat), in seconds
@@ -226,6 +233,15 @@ export interface ServiceDetail {
     points: CheckPoint[];
     incidents: Incident[];
     changes: Change[]; // newest first
+    domain: Domain | null; // null for one that nobody has to renew
+}
+
+// A registered name, and when it runs out
+export interface Domain {
+    name: string;
+    expires_at: string | null; // null when the registry doesn't tell
+    problem: string;
+    looked_at: string | null;
 }
 
 // ─── Fire drill ─────────────────────────────────────────────────────

@@ -99,12 +99,14 @@ func (h *SiteHandler) Update(c *gin.Context) {
 		Description: strings.TrimSpace(req.Description),
 		Homepage:    strings.TrimSpace(req.Homepage),
 		Color:       strings.ToLower(strings.TrimSpace(req.Color)),
+
+		ResponseTimes: req.ResponseTimes,
 	}
 	if err := services.ValidateSite(site); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid settings", Message: err.Error()})
 		return
 	}
-	h.save(c, site, "title", "description", "homepage", "color")
+	h.save(c, site, "title", "description", "homepage", "color", "response_times")
 }
 
 // SetLogo handles PUT /api/admin/site/logo. The body is the image itself.

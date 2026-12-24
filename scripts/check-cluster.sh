@@ -135,6 +135,11 @@ wait_for 180 "the agent accepts the status code and finds the text" web_is up
 expect "Add to basket"
 wait_for 180 "the agent misses the text" web_is down
 
+agent=$(api /api/admin/services | jq -r '.[] | select(.discovery_key == "svc/demo/web") | .agent_id')
+api /api/admin/services -o /dev/null -d "{\"name\":\"Name\",\"type\":\"dns\",\"url\":\"web.demo.svc.cluster.local\",\"dns_record\":\"A\",\"expect_text\":\"$(kubectl -n demo get service web -o jsonpath='{.spec.clusterIP}')\",\"agent_id\":\"$agent\",\"check_interval\":10}"
+name_is_up() { [ "$(api /api/admin/services | jq -r '.[] | select(.name == "Name") | .status')" = up ]; }
+wait_for 120 "the agent looks up a DNS record" name_is_up
+
 echo "── Back to $last"
 helm rollback uptimehub 2 -n upgraded --wait --timeout 4m > /dev/null
 kubectl -n demo set image deployment/web demo-web=demo-web:1 > /dev/null

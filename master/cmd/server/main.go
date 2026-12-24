@@ -96,6 +96,7 @@ func main() {
 	aggregatorSvc.Start(ctx)
 	agentHealthSvc.Start(ctx)
 	services.NewCertificateWarnings(db, notifierSvc, cfg.CertWarnDays).Start(ctx)
+	services.NewDomainWarnings(db, notifierSvc, cfg.DomainWarnDays).Start(ctx)
 	var dockerSvc *services.Docker
 	if cfg.BuiltinChecks && cfg.DockerHost != "" {
 		if dockerSvc, err = services.NewDocker(db, cfg.DockerHost); err != nil {
@@ -290,6 +291,7 @@ func main() {
 		admin.GET("/services", adminHandler.ListServices)
 		admin.POST("/services", adminHandler.CreateService)
 		admin.GET("/services/:id", adminHandler.GetService)
+		admin.POST("/services/bulk", adminHandler.ChangeServices)
 		admin.PUT("/services/:id", adminHandler.UpdateService)
 		admin.DELETE("/services/:id", adminHandler.DeleteService)
 

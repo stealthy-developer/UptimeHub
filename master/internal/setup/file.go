@@ -18,6 +18,7 @@ import (
 
 	yaml "github.com/goccy/go-yaml"
 
+	checks "github.com/stealthy-developer/UptimeHub/checks/checker"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
@@ -36,10 +37,12 @@ type StatusPage struct {
 	Description string `yaml:"description,omitempty"`
 	Homepage    string `yaml:"homepage,omitempty"`
 	Color       string `yaml:"color,omitempty"`
+
+	ResponseTimes bool `yaml:"response_times,omitempty"` // show visitors how fast services answer
 }
 
-// Service is one thing to watch. Exactly one of URL, TCP, Container and Every
-// says what it is. Times are such as 30s, 5m, 24h or 7d, or a number of
+// Service is one thing to watch. Exactly one of URL, TCP, DNS, Container and
+// Every says what it is. Times are such as 30s, 5m, 24h or 7d, or a number of
 // seconds.
 type Service struct {
 	// ID recognizes the service when its name changes; the name does without
@@ -48,6 +51,7 @@ type Service struct {
 
 	URL       string      `yaml:"url,omitempty"`
 	TCP       string      `yaml:"tcp,omitempty"`       // host:port
+	DNS       string      `yaml:"dns,omitempty"`       // a name whose record is looked up
 	Container string      `yaml:"container,omitempty"` // name of a Docker container
 	Every     interface{} `yaml:"every,omitempty"`     // a job that reports itself this often
 
@@ -60,7 +64,8 @@ type Service struct {
 	Retries  *int        `yaml:"retries,omitempty"`
 	Failures *int        `yaml:"failures,omitempty"` // in a row, until it is down
 
-	Text        string            `yaml:"text,omitempty"`         // the page must have
+	Record      string            `yaml:"record,omitempty"`       // for dns: A, AAAA, CNAME, MX, NS or TXT
+	Text        string            `yaml:"text,omitempty"`         // the page must have, or the record must say
 	StatusCodes interface{}       `yaml:"status_codes,omitempty"` // that count as up, such as 200-299, 401
 	Headers     map[string]string `yaml:"headers,omitempty"`      // to send
 	Slow        string            `yaml:"slow,omitempty"`         // answers that take longer, such as 800ms or 2s
@@ -132,6 +137,8 @@ func (c *checker) check(file File) *Plan {
 			Description: strings.TrimSpace(c.expand("status_page", p.Description)),
 			Homepage:    strings.TrimSpace(c.expand("status_page", p.Homepage)),
 			Color:       strings.ToLower(strings.TrimSpace(p.Color)),
+
+			ResponseTimes: p.ResponseTimes,
 		}
 		if err := services.ValidateSite(site); err != nil && !open(site.Homepage) {
 			c.problem("status_page", "%v", err)
@@ -202,7 +209,7 @@ func (c *checker) service(where string, s Service) models.Service {
 	}
 
 	kinds := 0
-	for _, kind := range []struct{ name, value string }{{"http", s.URL}, {"tcp", s.TCP}, {services.ContainerCheck, s.Container}} {
+	for _, kind := range []struct{ name, value string }{{"http", s.URL}, {"tcp", s.TCP}, {checks.DNS, s.DNS}, {services.ContainerCheck, s.Container}} {
 		if kind.value == "" {
 			continue
 		}
@@ -237,7 +244,7 @@ func (c *checker) service(where string, s Service) models.Service {
 		c.problem(where, "grace and key are for jobs, which have every")
 	}
 	if kinds != 1 {
-		c.problem(where, "it needs exactly one of url, tcp, container and every")
+		c.problem(where, "it needs exactly one of url, tcp, dns, container and every")
 	}
 	c.expectations(where, s, &svc)
 	if s.Agent != "" && (svc.Type == services.ContainerCheck || svc.Type == services.Heartbeat) {
@@ -250,6 +257,10 @@ func (c *checker) service(where string, s Service) models.Service {
 // slow
 func (c *checker) expectations(where string, s Service, svc *models.Service) {
 	svc.ExpectText = c.expand(where, s.Text)
+	svc.DNSRecord = strings.ToUpper(strings.TrimSpace(s.Record))
+	if svc.Type == checks.DNS && svc.DNSRecord == "" {
+		svc.DNSRecord = "A"
+	}
 	if s.StatusCodes != nil {
 		svc.StatusCodes = strings.TrimSpace(fmt.Sprint(s.StatusCodes))
 	}
@@ -264,6 +275,9 @@ func (c *checker) expectations(where string, s Service, svc *models.Service) {
 			return
 		}
 		svc.SlowMs = int(min(d, time.Hour) / time.Millisecond)
+	}
+	if svc.Type == checks.DNS && (open(svc.URL) || open(svc.ExpectText)) {
+		return // a variable that is only set on the server
 	}
 	if err := services.ValidateChecks(*svc); err != nil {
 		c.problem(where, "%v", err)

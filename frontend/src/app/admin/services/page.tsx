@@ -11,6 +11,8 @@ import { formatDistanceToNow } from 'date-fns';
 import ConfigFile from '@/components/ConfigFile';
 import UnwatchedContainers from '@/components/UnwatchedContainers';
 import AnswerFields from '@/components/AnswerFields';
+import BulkEdit from '@/components/BulkEdit';
+import DNSFields from '@/components/DNSFields';
 import { headersFrom } from '@/lib/answers';
 import { isJob, lateText, spanText, toSpan, units } from '@/lib/jobs';
 import { Server, Plus, Trash2, Pencil, Eye, EyeOff, X } from 'lucide-react';
@@ -19,6 +21,7 @@ import { Server, Plus, Trash2, Pencil, Eye, EyeOff, X } from 'lucide-react';
 const addressFields: Record<ServiceType, { label: string; placeholder: string }> = {
     http: { label: 'URL', placeholder: 'https://api.example.com/health' },
     tcp: { label: 'Address (Host:Port)', placeholder: 'redis.default.svc:6379' },
+    dns: { label: 'Domain name', placeholder: 'example.com' },
     container: { label: 'Container name', placeholder: 'postgres' },
     heartbeat: { label: '', placeholder: '' }, // a job has no address: it calls UptimeHub
 };
@@ -31,6 +34,7 @@ export default function ServicesPage() {
     const [editing, setEditing] = useState<Service | null>(null);
     const [checkType, setCheckType] = useState<ServiceType>('http');
     const [error, setError] = useState('');
+    const [picked, setPicked] = useState<string[]>([]);
 
     const { data: services, isLoading } = useQuery<Service[]>({
         queryKey: ['admin-services'],
@@ -135,7 +139,11 @@ export default function ServicesPage() {
             data.status_codes = formData.get('status_codes');
             data.headers = headers;
         }
-        if (checkType !== 'container') data.slow_ms = Number(formData.get('slow_ms')) || 0;
+        if (checkType === 'dns') {
+            data.dns_record = formData.get('dns_record');
+            data.expect_text = formData.get('expect_text');
+        }
+        if (checkType === 'http' || checkType === 'tcp') data.slow_ms = Number(formData.get('slow_ms')) || 0;
         // Discovered services get their type and address from the cluster
         if (!editing || editing.source !== 'discovered') {
             data.type = formData.get('type');
@@ -155,6 +163,9 @@ export default function ServicesPage() {
     const job = checkType === 'heartbeat';
     // New services are checked by the server itself unless an agent is picked
     const builtIn = agents?.find((a) => a.built_in && a.status !== 'inactive');
+    // What is in the file can't be changed here. A deleted one may still be picked.
+    const pickable = services?.filter((s) => s.source !== 'file').map((s) => s.id) ?? [];
+    const chosen = picked.filter((id) => pickable.includes(id));
     const saving = createMutation.isPending || updateMutation.isPending;
 
     return (
@@ -208,6 +219,7 @@ export default function ServicesPage() {
                             >
                                 <option value="http">HTTP / HTTPS</option>
                                 <option value="tcp">TCP Port</option>
+                                <option value="dns">DNS record</option>
                                 {(containers?.connected || checkType === 'container') && <option value="container">Docker container</option>}
                                 {(!editing || job) && builtIn && <option value="heartbeat">Scheduled job (cron, backup)</option>}
                             </select>
@@ -295,6 +307,7 @@ export default function ServicesPage() {
                             <label htmlFor="is_public" className="text-sm text-slate-300">Show on public status page</label>
                         </div>
                         {(checkType === 'http' || checkType === 'tcp') && <AnswerFields key={checkType} service={editing} type={checkType} agents={agents} />}
+                        {checkType === 'dns' && <DNSFields service={editing} agents={agents} />}
                         {job && !editing && (
                             <p className="md:col-span-2 text-sm text-slate-400">
                                 The job calls an address of its own when it is done. You get that address in the next step. If the call doesn’t come in time, or says that
@@ -316,6 +329,16 @@ export default function ServicesPage() {
 
             <ConfigFile />
 
+            {canChange && chosen.length > 0 && (
+                <BulkEdit
+                    ids={chosen}
+                    agents={agents}
+                    groups={[...new Set(services?.map((s) => s.group_name).filter(Boolean))]}
+                    onDone={refresh}
+                    onClear={() => setPicked([])}
+                />
+            )}
+
             {/* Services Table */}
             <div className="glass-card overflow-hidden">
                 {isLoading ? (
@@ -324,7 +347,21 @@ export default function ServicesPage() {
                     <table className="w-full">
                         <thead>
                             <tr className="border-b border-slate-700/50">
-                                <th className="text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Service</th>
+                                <th className="text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                                    <span className="flex items-center gap-3">
+                                        {canChange && pickable.length > 1 && (
+                                            <input
+                                                type="checkbox"
+                                                aria-label="Pick all services"
+                                                checked={chosen.length === pickable.length}
+                                                ref={(box) => { if (box) box.indeterminate = chosen.length > 0 && chosen.length < pickable.length; }}
+                                                onChange={(e) => setPicked(e.target.checked ? pickable : [])}
+                                                className="w-4 h-4 [color-scheme:dark] rounded border-slate-600 text-brand-500 focus:ring-brand-500"
+                                            />
+                                        )}
+                                        Service
+                                    </span>
+                                </th>
                                 <th className="hidden md:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">URL</th>
                                 <th className="hidden md:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Group</th>
                                 <th className="hidden sm:table-cell text-left py-4 px-4 lg:px-6 text-xs font-semibold text-slate-400 uppercase tracking-wider">Status</th>
@@ -337,6 +374,16 @@ export default function ServicesPage() {
                                 <tr key={svc.id} className="hover:bg-slate-800/30 transition-colors">
                                     <td className="py-4 px-4 lg:px-6">
                                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                            {canChange && pickable.length > 1 && (
+                                                <input
+                                                    type="checkbox"
+                                                    aria-label={`Pick ${svc.name}`}
+                                                    disabled={svc.source === 'file'}
+                                                    checked={chosen.includes(svc.id)}
+                                                    onChange={(e) => setPicked(e.target.checked ? [...chosen, svc.id] : chosen.filter((id) => id !== svc.id))}
+                                                    className="w-4 h-4 shrink-0 [color-scheme:dark] rounded border-slate-600 text-brand-500 focus:ring-brand-500 disabled:opacity-30"
+                                                />
+                                            )}
                                             <span className={`status-dot-${svc.status} shrink-0`} title={svc.status} />
                                             <Link href={`/admin/services/detail?id=${svc.id}`} className="font-medium text-white hover:text-brand-300 hover:underline underline-offset-4">
                                                 {svc.name}
@@ -357,7 +404,7 @@ export default function ServicesPage() {
                                     </td>
                                     <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400">
                                         <span className="px-2 py-0.5 bg-slate-700/50 rounded text-xs uppercase mr-2 border border-slate-600/50">
-                                            {isJob(svc) ? 'job' : svc.type || 'http'}
+                                            {isJob(svc) ? 'job' : svc.type === 'dns' ? `dns ${svc.dns_record}` : svc.type || 'http'}
                                         </span>
                                         {isJob(svc)
                                             ? svc.last_ping_at ? `Last report ${formatDistanceToNow(new Date(svc.last_ping_at), { addSuffix: true })}` : 'Waits for its first report'

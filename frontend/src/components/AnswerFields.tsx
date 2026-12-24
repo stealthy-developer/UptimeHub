@@ -25,7 +25,7 @@ export default function AnswerFields({ service, type, agents }: { service: Servi
                 {web && <>
                     <div className="md:col-span-2">
                         <label htmlFor="field-expect-text" className="block text-sm font-medium text-slate-300 mb-1">Text on the page</label>
-                        <input id="field-expect-text" name="expect_text" className="input-field" maxLength={500} placeholder="Add to basket" defaultValue={service?.expect_text} />
+                        <input id="field-expect-text" name="expect_text" className="input-field" maxLength={500} placeholder="Add to basket" defaultValue={service?.type === 'dns' ? '' : service?.expect_text} />
                         <p className="text-xs text-slate-400 mt-1">Down when the page answers but doesn’t have this text, such as an error or parking page. Capitals count.</p>
                     </div>
                     <div>

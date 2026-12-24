@@ -95,6 +95,10 @@ export const updateService = (id: string, data: Record<string, unknown>) =>
 export const deleteService = (id: string) =>
     adminApi.delete(`/api/admin/services/${id}`);
 
+// Changes or deletes several at once: { ids, delete } or { ids, group_name, ... }
+export const changeServices = (data: Record<string, unknown>) =>
+    adminApi.post('/api/admin/services/bulk', data);
+
 // Admin — Docker containers that nobody is watching
 export const getContainers = () => adminApi.get('/api/admin/containers');
 

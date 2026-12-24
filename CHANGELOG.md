@@ -7,6 +7,33 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-24
+
+### Upgrade notes
+
+- Nothing has to be changed. The database gets a table and two columns.
+- **New:** once a day, UptimeHub asks the registries of your services' domain names when they run out
+  ([what they see](docs/checks.md#domain-names)). `DOMAIN_WARN_DAYS=0` turns this off.
+- Upgrade agents before they check DNS records. Older ones leave those services "unknown".
+- **Going back to 0.10.0** works. Delete services of the type "DNS record" first, because it takes
+  them for websites that are down.
+
+### Added
+
+- **Domain warnings** ([how](docs/checks.md#domain-names)): an alert 30 days, 7 days and 1 day before a domain name runs out.
+- **DNS checks** ([how](docs/checks.md#dns-records)): an alert when an A, AAAA, CNAME, MX, NS or TXT record is gone, or says
+  something else than it should.
+- **Response times on the status page**, for the last 24 hours. Off until you turn it on under
+  **Admin → Status page**.
+- **Change many services at once:** pick them in the list to set their group, interval, agent and
+  more, or to delete them. `POST /api/admin/services/bulk` does it for scripts.
+- `dns`, `record` and `status_page.response_times` in the [file](docs/config-file.md), `DOMAIN_WARN_DAYS`, and
+  `master.domainWarnDays` in the Helm chart.
+
+### Fixed
+
+- The average response time of an hour leaves out failed checks, which only took until they gave up.
+
 ## [0.10.0] - 2026-12-24
 
 Alerts you can trust: fewer false alarms, and no more sites that are broken but look fine.
@@ -526,7 +553,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.7.0...v0.8.0

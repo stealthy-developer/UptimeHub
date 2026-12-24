@@ -218,6 +218,7 @@ func (b *BuiltinChecks) targets(agentID uuid.UUID) ([]checker.Target, error) {
 			Text:        svc.ExpectText,
 			StatusCodes: svc.StatusCodes,
 			Headers:     svc.Headers,
+			Record:      svc.DNSRecord,
 		})
 	}
 	return targets, nil

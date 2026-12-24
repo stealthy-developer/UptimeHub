@@ -11,6 +11,7 @@ status_page:
   description: How our services are doing right now.
   homepage: https://www.example.com
   color: "#14b8a6"
+  response_times: true
 
 services:
   - name: Website
@@ -96,22 +97,24 @@ your database nor your secrets, and lists the variables that the server needs.
 
 ## Services
 
-Each needs a `name` and exactly one of the first four:
+Each needs a `name` and exactly one of the first five:
 
 | Setting | Default | |
 |---------|---------|---|
 | `url` | | A web address to check |
 | `tcp` | | `host:port` that must take connections |
+| `dns` | | A name whose DNS record is looked up, such as `example.com` |
 | `container` | | The name of a Docker container on UptimeHub's server (needs `DOCKER_HOST`) |
 | `every` | | A [scheduled job](scheduled-jobs.md) that reports this often, such as `24h` or `7d` |
 | `group` | none | The heading on the status page |
 | `public` | `false` | `true` shows it on the status page |
-| `agent` | the server itself | The name of the agent that checks it (`url` and `tcp`) |
+| `agent` | the server itself | The name of the agent that checks it (`url`, `tcp` and `dns`) |
 | `interval` | `30s` | Time between checks, from 5 seconds to a day |
 | `timeout` | `10s` | How long an answer may take, up to 5 minutes |
 | `retries` | `3` | Tries within one check |
 | `failures` | `3` | Failed checks in a row until it is down |
-| `text` | none | The page must have this text (`url`) |
+| `record` | `A` | The DNS record to look up: `A`, `AAAA`, `CNAME`, `MX`, `NS` or `TXT` (`dns`) |
+| `text` | none | The page must have this text (`url`), or the record must say it (`dns`) |
 | `status_codes` | `200-399` | Status codes that count as up, such as `200-299, 401` (`url`) |
 | `headers` | none | Headers to send, such as `Authorization: Bearer ${SHOP_TOKEN}` (`url`) |
 | `slow` | never | Warn when answers take longer, such as `800ms` or `2s` (`url` and `tcp`) |

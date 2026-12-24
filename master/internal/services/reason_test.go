@@ -18,6 +18,9 @@ func TestFailureReason(t *testing.T) {
 	}{
 		{"server error", 503, "unhealthy status code: 503", "HTTP 503 Service Unavailable"},
 		{"text missing", 200, checker.TextMissing + `: "Welcome, 10.0.0.1"`, "The expected text is not on the page"},
+		{"record gone", 0, checker.RecordMissing + ": www.internal.example.com has no A record", "The DNS record is gone"},
+		{"record changed", 0, checker.RecordOther + `: "10.0.0.1" instead of "10.0.0.2"`, "The DNS record says something else"},
+		{"name server broken", 0, "DNS lookup failed: lookup example.com.: server misbehaving", "DNS lookup failed"},
 		{"code not accepted", 200, checker.NotAccepted + ": 200", "HTTP 200 OK, which is not accepted"},
 		{"half a page", 0, "reading the page failed: context deadline exceeded (Client.Timeout or context cancellation while reading body)", "Timed out"},
 		{"code without a name", 599, "unhealthy status code: 599", "HTTP 599"},

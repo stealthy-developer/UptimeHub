@@ -54,12 +54,17 @@ func (w *CertificateWarnings) Start(ctx context.Context) {
 	}()
 }
 
-// step returns the warning that is due with this many days left: the number
-// of days it belongs to, or 0 when it is too early
+// step returns the warning that is due with this much time left
 func (w *CertificateWarnings) step(left time.Duration) int {
+	return warningStep(w.days, certSteps, left)
+}
+
+// warningStep returns the warning that is due with this much time left: the
+// number of days it belongs to, or 0 when it is too early
+func warningStep(first int, again []int, left time.Duration) int {
 	due := 0
-	for _, days := range append([]int{w.days}, certSteps...) {
-		if days <= w.days && left <= time.Duration(days)*24*time.Hour && (due == 0 || days < due) {
+	for _, days := range append([]int{first}, again...) {
+		if days <= first && left <= time.Duration(days)*24*time.Hour && (due == 0 || days < due) {
 			due = days
 		}
 	}
