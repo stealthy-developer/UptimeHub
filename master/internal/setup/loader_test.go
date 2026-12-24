@@ -2,6 +2,7 @@ package setup
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,7 +175,8 @@ func TestExport(t *testing.T) {
 	}
 	for _, row := range []interface{}{
 		&models.Site{ID: models.SiteID, Title: "Acme ${x}", Color: "#2563eb"},
-		&models.Service{Name: "Shop", Type: "http", URL: "https://shop.example.com/?a=1#b", GroupName: "Storefront", IsPublic: true, AgentID: &self.ID, CheckInterval: 60, Timeout: 10, Retries: 3, FailureThreshold: 3},
+		&models.Service{Name: "Shop", Type: "http", URL: "https://shop.example.com/?a=1#b", GroupName: "Storefront", IsPublic: true, AgentID: &self.ID, CheckInterval: 60, Timeout: 10, Retries: 3, FailureThreshold: 3,
+			ExpectText: "Pay ${now}", StatusCodes: "200, 401", SlowMs: 1500, Headers: models.StringMap{"X-Shop-Key": "shop-s3cret"}},
 		&models.Service{Name: "Database", Type: "tcp", URL: "db:5432", AgentID: &prod.ID, CheckInterval: 30, Timeout: 5, Retries: 1, FailureThreshold: 3},
 		&models.Service{Name: "Twin", Type: "tcp", URL: "a:1", AgentID: &self.ID, CheckInterval: 30, Timeout: 10, Retries: 3, FailureThreshold: 3},
 		&models.Service{Name: "Twin", Type: "tcp", URL: "b:1", AgentID: &self.ID, CheckInterval: 30, Timeout: 10, Retries: 3, FailureThreshold: 3},
@@ -204,6 +206,7 @@ func TestExport(t *testing.T) {
 	t.Setenv("ALERT_OPS_TEAM_WEBHOOK_URL", "https://hooks.example.com/secret")
 	t.Setenv("ALERT_HOOK_URL", "https://hook.example.com/s3cret")
 	t.Setenv("ALERT_HOOK_HEADERS_X_KEY", "hidden")
+	t.Setenv("HEADER_SHOP_X_SHOP_KEY", "shop-s3cret")
 	f.write(text)
 	if state := f.loader.State(); len(state.Problems) > 0 || len(state.Warnings) > 0 {
 		t.Fatalf("state: %+v", state)
@@ -216,7 +219,8 @@ func TestExport(t *testing.T) {
 	for i, svc := range after {
 		was := before[i]
 		if svc.ID != was.ID || svc.Name != was.Name || svc.URL != was.URL || svc.Type != was.Type || svc.CheckInterval != was.CheckInterval ||
-			svc.Timeout != was.Timeout || svc.Retries != was.Retries || svc.PingKey != was.PingKey || svc.JobEvery != was.JobEvery || svc.JobGrace != was.JobGrace {
+			svc.Timeout != was.Timeout || svc.Retries != was.Retries || svc.PingKey != was.PingKey || svc.JobEvery != was.JobEvery || svc.JobGrace != was.JobGrace ||
+			svc.ExpectText != was.ExpectText || svc.StatusCodes != was.StatusCodes || svc.SlowMs != was.SlowMs || !maps.Equal(svc.Headers, was.Headers) {
 			t.Errorf("%s changed: %+v, was %+v", was.Name, svc, was)
 		}
 	}
