@@ -41,6 +41,8 @@ type BuiltinChecks struct {
 	sync    time.Duration
 	docker  *Docker // nil without DOCKER_HOST
 	wg      sync.WaitGroup
+
+	connection *Connection // nil without INTERNET_CHECK
 }
 
 // NewBuiltinChecks creates the built-in checks; Start runs them. docker may
@@ -56,11 +58,21 @@ func NewBuiltinChecks(db *gorm.DB, monitor *MonitorService, health *AgentHealthS
 	}
 }
 
+// WatchConnection holds back failures of public addresses while this server
+// has no internet connection. Call it before Start.
+func (b *BuiltinChecks) WatchConnection(c *Connection) { b.connection = c }
+
 // Start checks services until ctx is cancelled; Wait blocks until the last
 // results are stored
 func (b *BuiltinChecks) Start(ctx context.Context) {
 	results := scheduler.NewBuffer(builtinBuffer)
-	sched := scheduler.New(b.check, results, scheduler.Options{})
+	check := b.check
+	if b.connection != nil {
+		guard := b.connection.guard()
+		check = guard.Check(check)
+		go guard.Watch(ctx)
+	}
+	sched := scheduler.New(check, results, scheduler.Options{})
 
 	b.wg.Add(1)
 	go func() {
@@ -114,6 +126,9 @@ func (b *BuiltinChecks) run(ctx context.Context, sched *scheduler.Scheduler, res
 		}
 		if agentID != uuid.Nil {
 			b.store(agentID, results)
+			if b.connection != nil {
+				b.connection.look(agentID, time.Now())
+			}
 			if targets, err := b.targets(agentID); err != nil {
 				log.Printf("⚠️  Built-in checks: loading services failed: %v", err)
 			} else {
@@ -199,6 +214,10 @@ func (b *BuiltinChecks) targets(agentID uuid.UUID) ([]checker.Target, error) {
 			Timeout:          time.Duration(svc.Timeout) * time.Second,
 			Retries:          svc.Retries,
 			FailureThreshold: svc.FailureThreshold,
+
+			Text:        svc.ExpectText,
+			StatusCodes: svc.StatusCodes,
+			Headers:     svc.Headers,
 		})
 	}
 	return targets, nil
@@ -210,9 +229,14 @@ func (b *BuiltinChecks) store(agentID uuid.UUID, results *scheduler.Buffer) {
 	for agentID != uuid.Nil && results.Len() > 0 {
 		batch := results.Take(builtinBatch)
 		rows := make([]models.CheckResult, 0, len(batch))
+		var unclear []uuid.UUID
 		for _, r := range batch {
 			id, err := uuid.Parse(r.ServiceID)
 			if err != nil {
+				continue
+			}
+			if r.Unclear {
+				unclear = append(unclear, id)
 				continue
 			}
 			rows = append(rows, models.CheckResult{
@@ -226,7 +250,11 @@ func (b *BuiltinChecks) store(agentID uuid.UUID, results *scheduler.Buffer) {
 				CertExpiresAt: r.CertExpiresAt,
 			})
 		}
-		if _, _, err := b.monitor.ProcessCheckResults(agentID, rows); err != nil {
+		_, _, err := b.monitor.ProcessCheckResults(agentID, rows)
+		if err == nil {
+			err = b.monitor.Unclear(agentID, unclear)
+		}
+		if err != nil {
 			log.Printf("⚠️  Built-in checks: storing %d results failed: %v", len(rows), err)
 			results.Requeue(batch)
 			return

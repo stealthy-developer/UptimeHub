@@ -62,6 +62,11 @@ type ServiceConfig struct {
 	Timeout          int       `json:"timeout"`
 	Retries          int       `json:"retries"`
 	FailureThreshold int       `json:"failure_threshold"`
+
+	// For http, see checker.Target; agents before 0.10 don't know these
+	Text        string            `json:"text,omitempty"`
+	StatusCodes string            `json:"status_codes,omitempty"`
+	Headers     map[string]string `json:"headers,omitempty"`
 }
 
 type GlobalConfig struct {
@@ -258,6 +263,12 @@ type CreateServiceRequest struct {
 	FailureThreshold int    `json:"failure_threshold" binding:"min=0,max=100"`
 	IsPublic         bool   `json:"is_public"`
 	GroupName        string `json:"group_name" binding:"max=255"`
+	// What the answer must look like, and from when on it is slow, see
+	// services.ValidateChecks
+	ExpectText  string            `json:"expect_text"`
+	StatusCodes string            `json:"status_codes"`
+	Headers     map[string]string `json:"headers"`
+	SlowMs      int               `json:"slow_ms"`
 }
 
 type UpdateServiceRequest struct {
@@ -274,6 +285,12 @@ type UpdateServiceRequest struct {
 	FailureThreshold *int       `json:"failure_threshold" binding:"omitempty,min=1,max=100"`
 	IsPublic         *bool      `json:"is_public"`
 	GroupName        *string    `json:"group_name" binding:"omitempty,max=255"`
+	ExpectText       *string    `json:"expect_text"`
+	StatusCodes      *string    `json:"status_codes"`
+	// Headers replaces all of them. A value of null keeps the one there is,
+	// which the API never tells.
+	Headers *map[string]*string `json:"headers"`
+	SlowMs  *int                `json:"slow_ms"`
 }
 
 // ServiceResponse is a service that was just saved
@@ -378,6 +395,10 @@ type CreateMaintenanceRequest struct {
 	ServiceIDs     []uuid.UUID `json:"service_ids"`
 	ScheduledStart time.Time   `json:"scheduled_start" binding:"required"`
 	ScheduledEnd   time.Time   `json:"scheduled_end" binding:"required"`
+	// Repeats is empty, daily, weekly or monthly, by the clock of TimeZone,
+	// such as Europe/Berlin
+	Repeats  string `json:"repeats"`
+	TimeZone string `json:"time_zone"`
 }
 
 // ─── Public DTOs ────────────────────────────────────────────────────

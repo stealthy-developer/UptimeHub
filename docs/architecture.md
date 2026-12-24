@@ -114,11 +114,20 @@ stateDiagram-v2
     up --> unknown: agent stops reporting
     degraded --> unknown: agent stops reporting
     down --> unknown: agent stops reporting
+    up --> degraded: slow (as many checks in a row)
 ```
+
+A slow service is `degraded` with `slow_since` set. It has no incident, and its uptime stays the
+same. While this server has no internet connection, its checks of public addresses say
+nothing, and `up` and `degraded` become `unknown`. See [Checks](checks.md) for both.
 
 While a service is inside a maintenance window, going down opens no incident
 and sends no alert. If it is still down when the window ends, the incident is
 opened then. The time inside the window counts neither as up nor as down.
+
+Maintenance that repeats is one row that always holds the present or the next time. When a
+time is over, it is copied to a row of its own (`repeat_of`), so that it stays out of the
+uptime, and the first row moves on by the clock of its `time_zone`.
 
 ## Outages
 
@@ -332,6 +341,8 @@ storage service more than that of the device it is read on.
 | Scheduled jobs | [`master/internal/services/jobs.go`](../master/internal/services/jobs.go), [`master/internal/handlers/ping.go`](../master/internal/handlers/ping.go) |
 | News by email for visitors | [`master/internal/visitors`](../master/internal/visitors), [`master/internal/mail`](../master/internal/mail) |
 | Setup from a file | [`master/internal/setup`](../master/internal/setup) |
+| Lost internet connection | [`checks/internet`](../checks/internet), [`connection.go`](../master/internal/services/connection.go) |
+| Slow services, repeating maintenance | [`slow.go`](../master/internal/services/slow.go), [`repeat.go`](../master/internal/services/repeat.go) |
 | Built-in checks | [`master/internal/services/builtin.go`](../master/internal/services/builtin.go) |
 | Summing up old checks | [`master/internal/services/summary.go`](../master/internal/services/summary.go) |
 | Serving the web pages | [`master/internal/web`](../master/internal/web) |

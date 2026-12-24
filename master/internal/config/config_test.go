@@ -192,3 +192,15 @@ func TestMail(t *testing.T) {
 		})
 	}
 }
+
+func TestInternetCheck(t *testing.T) {
+	for value, want := range map[string]int{"": 4, "true": 4, "false": 0, "0": 0, " 10.0.0.1:53 ,example.com:443": 2} {
+		if got := internetCheck(value); len(got) != want {
+			t.Errorf("INTERNET_CHECK=%q: %q", value, got)
+		}
+	}
+	cfg := &Config{AppEnv: "development", DBDriver: Postgres, InternetCheck: []string{"1.1.1.1"}}
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "INTERNET_CHECK") {
+		t.Errorf("an address without a port: %v", err)
+	}
+}

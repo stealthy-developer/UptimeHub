@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
@@ -16,6 +17,9 @@ func TestFailureReason(t *testing.T) {
 		want   string
 	}{
 		{"server error", 503, "unhealthy status code: 503", "HTTP 503 Service Unavailable"},
+		{"text missing", 200, checker.TextMissing + `: "Welcome, 10.0.0.1"`, "The expected text is not on the page"},
+		{"code not accepted", 200, checker.NotAccepted + ": 200", "HTTP 200 OK, which is not accepted"},
+		{"half a page", 0, "reading the page failed: context deadline exceeded (Client.Timeout or context cancellation while reading body)", "Timed out"},
 		{"code without a name", 599, "unhealthy status code: 599", "HTTP 599"},
 		{"refused", 0, `request failed: Get "http://` + host + `:8080/": dial tcp 10.96.0.12:8080: connect: connection refused`, "Connection refused"},
 		{"tcp refused", 0, "TCP connection failed: dial tcp 10.96.0.12:5432: connect: connection refused", "Connection refused"},

@@ -70,6 +70,21 @@ type Service struct {
 	// CertWarned is the number of days of the last warning about it, 0 for none
 	CertWarned int `gorm:"not null;default:0" json:"-"`
 
+	// What the answer of a website has to look like, see checker.Target: a
+	// text on the page, and the status codes that count as up
+	ExpectText  string `gorm:"type:text;not null" json:"expect_text"`
+	StatusCodes string `gorm:"type:text;not null" json:"status_codes"`
+	// Headers are sent with the check. They may hold keys, so the API only
+	// tells their names.
+	Headers     StringMap `gorm:"type:jsonb;not null" json:"-"`
+	HeaderNames []string  `gorm:"-" json:"header_names,omitempty"`
+	// SlowMs is the response time from which on the service is slow, 0 for
+	// never. SlowSince is empty while it isn't, and SlowWarnedAt while nobody
+	// was told, see services.SlowWarnings.
+	SlowMs       int        `gorm:"not null" json:"slow_ms"`
+	SlowSince    *time.Time `json:"slow_since,omitempty"`
+	SlowWarnedAt *time.Time `json:"-"`
+
 	// The next ones are for scheduled jobs, see services.Heartbeat. JobEvery is
 	// how often the job runs and JobGrace how late it may be, in seconds.
 	JobEvery int `gorm:"not null;default:0" json:"job_every,omitempty"`
@@ -86,6 +101,12 @@ type Service struct {
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 	Agent     *Agent         `gorm:"foreignKey:AgentID" json:"agent,omitempty"`
+}
+
+// AfterFind fills in what the API tells about the headers
+func (s *Service) AfterFind(*gorm.DB) error {
+	s.HeaderNames = s.Headers.Names()
+	return nil
 }
 
 // Where a service or an alert channel comes from
@@ -211,6 +232,17 @@ type MaintenanceWindow struct {
 	ScheduledStart time.Time `gorm:"not null" json:"scheduled_start"`
 	ScheduledEnd   time.Time `gorm:"not null" json:"scheduled_end"`
 	CreatedAt      time.Time `json:"created_at"`
+
+	// Repeats is empty, daily, weekly or monthly. The times above are then the
+	// present or the next ones, and services.RepeatMaintenance moves them on by
+	// the clock of TimeZone. RepeatDay is the day of a monthly one, because
+	// the 31st is the 30th in some months.
+	Repeats   string `gorm:"type:text;not null" json:"repeats"`
+	RepeatDay int    `gorm:"not null" json:"-"`
+	TimeZone  string `gorm:"type:text;not null" json:"time_zone,omitempty"`
+	// RepeatOf is set for a time that is over: the window it was one of. Such
+	// a row only keeps that time out of the uptime.
+	RepeatOf *uuid.UUID `gorm:"type:uuid" json:"-"`
 
 	MailedAt *time.Time `json:"-"` // see IncidentUpdate.MailedAt
 }

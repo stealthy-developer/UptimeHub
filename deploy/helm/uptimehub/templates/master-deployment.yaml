@@ -125,6 +125,10 @@ spec:
             - name: CERT_WARN_DAYS
               value: {{ .Values.master.certWarnDays | quote }}
             {{- end }}
+            {{- if not (kindIs "invalid" .Values.master.internetCheck) }}
+            - name: INTERNET_CHECK
+              value: {{ .Values.master.internetCheck | quote }}
+            {{- end }}
             - name: AGENT_OFFLINE_AFTER
               value: {{ .Values.master.agentOfflineAfter | quote }}
             - name: LOG_FORMAT

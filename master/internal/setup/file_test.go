@@ -15,6 +15,10 @@ services:
     group: Storefront
     public: true
     interval: 1m        # a comment
+    text: Add to basket
+    status_codes: 200-299, 401
+    headers: { X-Api-Key: "${OPS_WEBHOOK}" }
+    slow: 1.5s
   - name: Database
     tcp: db.internal:5432
     agent: prod
@@ -54,6 +58,9 @@ func TestRead(t *testing.T) {
 	if shop.Type != "http" || shop.CheckInterval != 60 || shop.Timeout != 10 || shop.FailureThreshold != 3 || !shop.IsPublic || shop.GroupName != "Storefront" || shop.DiscoveryKey != "file/Shop" {
 		t.Errorf("shop: %+v", shop.Service)
 	}
+	if shop.ExpectText != "Add to basket" || shop.StatusCodes != "200-299, 401" || shop.Headers["X-Api-Key"] != "https://hooks.example.com/#a: b" || shop.SlowMs != 1500 {
+		t.Errorf("shop: %+v", shop.Service)
+	}
 	if database.Type != "tcp" || database.URL != "db.internal:5432" || database.agent != "prod" || database.FailureThreshold != 5 || database.IsPublic {
 		t.Errorf("database: %+v", database.Service)
 	}
@@ -81,7 +88,7 @@ func TestReadWithoutVariables(t *testing.T) {
 	if len(problems) > 0 || strings.Join(plan.Missing, " ") != "BACKUP_KEY OPS_WEBHOOK" {
 		t.Errorf("problems %q, plan %+v", problems, plan)
 	}
-	if _, problems := Read([]byte(example), true); len(problems) != 2 || !strings.Contains(problems[0], "BACKUP_KEY is not set") {
+	if _, problems := Read([]byte(example), true); len(problems) != 3 || !strings.Contains(problems[1], "BACKUP_KEY is not set") {
 		t.Errorf("on the server: %q", problems)
 	}
 }
@@ -102,6 +109,12 @@ func TestMistakes(t *testing.T) {
 		{"bad time", "services:\n  - {name: A, tcp: \"a:1\", interval: soon}\n", "not a time"},
 		{"too often", "services:\n  - {name: A, tcp: \"a:1\", interval: 1s}\n", "from 5s to 24h"},
 		{"a job with an interval", "services:\n  - {name: A, every: 1h, interval: 1m}\n", "a job has every and grace"},
+		{"a slow job", "services:\n  - {name: A, every: 1h, slow: 2s}\n", "a job has every and grace"},
+		{"slow is no number", "services:\n  - {name: A, tcp: \"a:1\", slow: soon}\n", "not a time such as 800ms"},
+		{"slow after the timeout", "services:\n  - {name: A, tcp: \"a:1\", slow: 10s}\n", "less than the timeout"},
+		{"no such code", "services:\n  - {name: A, url: https://a.example, status_codes: 700}\n", "not a status code"},
+		{"a text on a port", "services:\n  - {name: A, tcp: \"a:1\", text: hello}\n", "for web addresses"},
+		{"our own secret in a header", "services:\n  - {name: A, url: https://a.example, headers: {X-Key: \"${JWT_SECRET}\"}}\n", "own secrets"},
 		{"a key for no job", "services:\n  - {name: A, tcp: \"a:1\", key: abcdefghijklmnopq}\n", "are for jobs"},
 		{"a short key", "services:\n  - {name: A, every: 1h, key: abc}\n", "16 to 100"},
 		{"a job of an agent", "services:\n  - {name: A, every: 1h, agent: prod}\n", "belong to the server"},

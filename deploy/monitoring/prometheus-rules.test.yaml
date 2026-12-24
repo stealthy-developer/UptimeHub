@@ -119,7 +119,7 @@ tests:
   - name: No mail for visitors, and a mistake in the config file
     interval: 1m
     input_series:
-      - series: 'uptimehub_build_info{version="0.9.0"}'
+      - series: 'uptimehub_build_info{version="0.10.0"}'
         values: '1x60'
       # The mail server is away for 10 minutes, and later for good
       - series: 'uptimehub_visitor_mail_failing'

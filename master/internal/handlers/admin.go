@@ -1,10 +1,14 @@
 package handlers
 
 import (
+	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -364,6 +368,14 @@ func (h *AdminHandler) CreateService(c *gin.Context) {
 		IsPublic:         req.IsPublic,
 		GroupName:        req.GroupName,
 		Status:           "unknown",
+		ExpectText:       req.ExpectText,
+		StatusCodes:      strings.TrimSpace(req.StatusCodes),
+		Headers:          req.Headers,
+		SlowMs:           req.SlowMs,
+	}
+	if err := services.ValidateChecks(service); err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
+		return
 	}
 	if req.Type == services.Heartbeat {
 		if err := services.SetUpJob(&service, req.JobEvery, req.JobGrace); err != nil {
@@ -377,6 +389,7 @@ func (h *AdminHandler) CreateService(c *gin.Context) {
 		return
 	}
 
+	service.HeaderNames = service.Headers.Names()
 	c.JSON(http.StatusCreated, dto.ServiceResponse{Service: service, PingPath: services.PingPath(service)})
 }
 
@@ -478,8 +491,83 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 	if req.GroupName != nil {
 		updates["group_name"] = *req.GroupName
 	}
+	if err := changeChecks(service, req, updates); err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
+		return
+	}
 
 	h.saveService(c, service, updates)
+}
+
+// changeChecks adds what the answer must look like, and from when on it is
+// slow, to updates. It is given the service as it is, and what else changes.
+func changeChecks(service models.Service, req dto.UpdateServiceRequest, updates map[string]interface{}) error {
+	want := service
+	if kind, ok := updates["type"].(string); ok {
+		want.Type = kind
+	}
+	if want.Type != "http" && want.Type != service.Type {
+		// These went with the web address
+		want.ExpectText, want.StatusCodes, want.Headers = "", "", nil
+		if want.Type != "tcp" {
+			want.SlowMs = 0
+		}
+	}
+	if req.Timeout != nil {
+		want.Timeout = *req.Timeout
+	}
+	if req.ExpectText != nil {
+		want.ExpectText = *req.ExpectText
+	}
+	if req.StatusCodes != nil {
+		want.StatusCodes = strings.TrimSpace(*req.StatusCodes)
+	}
+	if req.SlowMs != nil {
+		want.SlowMs = *req.SlowMs
+	}
+	kept := len(want.Headers) > 0
+	if req.Headers != nil {
+		want.Headers, kept = models.StringMap{}, false
+		for name, value := range *req.Headers {
+			if value != nil {
+				want.Headers[name] = *value
+				continue
+			}
+			stored, ok := service.Headers[name]
+			if !ok {
+				return fmt.Errorf("the header %s has no value yet", name)
+			}
+			want.Headers[name], kept = stored, true
+		}
+	}
+	if address, ok := updates["url"].(string); ok && kept && !sameServer(address, service.URL) {
+		// Whoever may change a service can't have its keys sent to themselves
+		return errors.New("this address leads to another server, so enter the values of the headers again")
+	}
+	if err := services.ValidateChecks(want); err != nil {
+		return err
+	}
+	if want.ExpectText != service.ExpectText {
+		updates["expect_text"] = want.ExpectText
+	}
+	if want.StatusCodes != service.StatusCodes {
+		updates["status_codes"] = want.StatusCodes
+	}
+	if !maps.Equal(want.Headers, service.Headers) {
+		updates["headers"] = want.Headers
+	}
+	if want.SlowMs != service.SlowMs {
+		updates["slow_ms"] = want.SlowMs
+	}
+	return nil
+}
+
+// sameServer reports whether two addresses lead to the same host, port and
+// protocol
+func sameServer(a, b string) bool {
+	left, errA := url.Parse(a)
+	right, errB := url.Parse(b)
+	return errA == nil && errB == nil && left.Scheme == right.Scheme && strings.EqualFold(left.Host, right.Host)
 }
 
 // updateJob changes a scheduled job, which has fewer settings
@@ -554,7 +642,8 @@ func (h *AdminHandler) DeleteService(c *gin.Context) {
 // ListMaintenance handles GET /api/admin/maintenance
 func (h *AdminHandler) ListMaintenance(c *gin.Context) {
 	var windows []models.MaintenanceWindow
-	if !h.load(c, "maintenance", h.db.Order("scheduled_start DESC").Find(&windows)) {
+	// Times that are over of one that repeats are only kept for the uptime
+	if !h.load(c, "maintenance", h.db.Where("repeat_of IS NULL").Order("scheduled_start DESC").Find(&windows)) {
 		return
 	}
 	c.JSON(http.StatusOK, windows)
@@ -567,10 +656,6 @@ func (h *AdminHandler) CreateMaintenance(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
 		return
 	}
-	if !req.ScheduledEnd.After(req.ScheduledStart) {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: "scheduled_end must be after scheduled_start"})
-		return
-	}
 
 	window := models.MaintenanceWindow{
 		Title:          req.Title,
@@ -578,6 +663,12 @@ func (h *AdminHandler) CreateMaintenance(c *gin.Context) {
 		ServiceIDs:     models.UUIDArray(req.ServiceIDs),
 		ScheduledStart: req.ScheduledStart,
 		ScheduledEnd:   req.ScheduledEnd,
+		Repeats:        req.Repeats,
+		TimeZone:       req.TimeZone,
+	}
+	if err := services.SetUpMaintenance(&window); err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
+		return
 	}
 
 	if err := h.db.Create(&window).Error; err != nil {
@@ -607,10 +698,6 @@ func (h *AdminHandler) UpdateMaintenance(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
 		return
 	}
-	if !req.ScheduledEnd.After(req.ScheduledStart) {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: "scheduled_end must be after scheduled_start"})
-		return
-	}
 
 	if !window.ScheduledStart.Equal(req.ScheduledStart) || !window.ScheduledEnd.Equal(req.ScheduledEnd) {
 		window.MailedAt = nil // visitors have the old time in their inbox
@@ -620,6 +707,12 @@ func (h *AdminHandler) UpdateMaintenance(c *gin.Context) {
 	window.ServiceIDs = models.UUIDArray(req.ServiceIDs)
 	window.ScheduledStart = req.ScheduledStart
 	window.ScheduledEnd = req.ScheduledEnd
+	window.Repeats = req.Repeats
+	window.TimeZone = req.TimeZone
+	if err := services.SetUpMaintenance(&window); err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
+		return
+	}
 
 	if err := h.db.Save(&window).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to update maintenance window"})

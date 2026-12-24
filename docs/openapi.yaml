@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 0.9.0
+  version: 0.10.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -1804,6 +1804,11 @@ components:
           items: { type: string, format: uuid }
         scheduled_start: { type: string, format: date-time }
         scheduled_end: { type: string, format: date-time }
+        repeats:
+          type: string
+          enum: ["", daily, weekly, monthly]
+          description: When it comes back. The times are then the present or the next ones
+        time_zone: { type: string, example: Europe/Berlin, description: Whose clock counts for one that repeats }
         created_at: { type: string, format: date-time }
     MaintenanceRequest:
       type: object
@@ -1820,6 +1825,8 @@ components:
           items: { type: string, format: uuid }
         scheduled_start: { type: string, format: date-time }
         scheduled_end: { type: string, format: date-time }
+        repeats: { type: string, enum: ["", daily, weekly, monthly], default: "", description: "It must be over before it comes back" }
+        time_zone: { type: string, default: UTC, example: Europe/Berlin, description: "It comes back at the same time by this clock, also when daylight saving time begins or ends" }
 
     Service:
       type: object
@@ -1847,6 +1854,14 @@ components:
         discovery_key: { type: string }
         version: { type: string, description: "What runs behind it, such as its image; missing when unknown" }
         cert_expires_at: { type: string, format: date-time, description: When its TLS certificate runs out; only for https }
+        expect_text: { type: string, description: "For http: a text that the page must have; empty for none" }
+        status_codes: { type: string, example: "200-299, 401", description: "For http: the status codes that count as up; empty for 200 to 399" }
+        header_names:
+          type: array
+          items: { type: string }
+          description: "For http: the headers sent with the check. Their values are never returned"
+        slow_ms: { type: integer, description: "For http and tcp: slower than this many milliseconds is slow; 0 for never" }
+        slow_since: { type: string, format: date-time, description: "Since when it is slow, which makes its status degraded; missing while it isn't" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
         agent: { $ref: "#/components/schemas/Agent" }
@@ -1918,6 +1933,13 @@ components:
         failure_threshold: { type: integer, default: 3, maximum: 100 }
         is_public: { type: boolean, default: false }
         group_name: { type: string }
+        expect_text: { type: string, maxLength: 500, description: "For http: a text that the page must have, in its first MB" }
+        status_codes: { type: string, example: "200-299, 401", description: "For http: the status codes that count as up; empty for 200 to 399" }
+        headers:
+          type: object
+          additionalProperties: { type: string }
+          description: "For http: headers to send, 20 at most"
+        slow_ms: { type: integer, minimum: 0, maximum: 300000, description: "For http and tcp: slower than this is slow. Less than the timeout; 0 for never" }
     UpdateServiceRequest:
       type: object
       properties:
@@ -1933,6 +1955,13 @@ components:
         failure_threshold: { type: integer, minimum: 1, maximum: 100 }
         is_public: { type: boolean }
         group_name: { type: string }
+        expect_text: { type: string, maxLength: 500 }
+        status_codes: { type: string }
+        headers:
+          type: object
+          additionalProperties: { type: [string, "null"] }
+          description: Replaces all headers. null keeps the value that a header has, unless the address leads to another server
+        slow_ms: { type: integer, minimum: 0, maximum: 300000 }
 
     AgentGroup:
       type: object
@@ -2008,6 +2037,11 @@ components:
               timeout: { type: integer }
               retries: { type: integer }
               failure_threshold: { type: integer }
+              text: { type: string, description: "For http: a text that the page must have" }
+              status_codes: { type: string, description: "For http: the status codes that count as up" }
+              headers:
+                type: object
+                additionalProperties: { type: string }
         global_config:
           type: object
           properties:

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -321,6 +322,10 @@ func differences(have, want models.Service) (map[string]interface{}, error) {
 	set("timeout", have.Timeout != want.Timeout, want.Timeout)
 	set("retries", have.Retries != want.Retries, want.Retries)
 	set("failure_threshold", have.FailureThreshold != want.FailureThreshold, want.FailureThreshold)
+	set("expect_text", have.ExpectText != want.ExpectText, want.ExpectText)
+	set("status_codes", have.StatusCodes != want.StatusCodes, want.StatusCodes)
+	set("headers", !maps.Equal(have.Headers, want.Headers), want.Headers)
+	set("slow_ms", have.SlowMs != want.SlowMs, want.SlowMs)
 	set("job_every", have.JobEvery != want.JobEvery, want.JobEvery)
 	set("job_grace", have.JobGrace != want.JobGrace, want.JobGrace)
 

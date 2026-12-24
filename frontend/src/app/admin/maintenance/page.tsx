@@ -13,6 +13,7 @@ import {
 } from '@/lib/api';
 import { useCanChange } from '@/lib/useMe';
 import type { MaintenanceWindow, Service } from '@/types';
+import { repeatText } from '@/lib/answers';
 import { Wrench, Plus, Pencil, Trash2, X } from 'lucide-react';
 
 // toLocalInput formats an ISO time for a datetime-local input (local time).
@@ -98,6 +99,9 @@ export default function MaintenancePage() {
                 service_ids: selected,
                 scheduled_start: start.toISOString(),
                 scheduled_end: end.toISOString(),
+                repeats: f.get('repeats'),
+                // By the clock of whoever set it up, also after a change by somebody elsewhere
+                time_zone: editing?.time_zone || Intl.DateTimeFormat().resolvedOptions().timeZone,
             },
         });
     };
@@ -158,6 +162,16 @@ export default function MaintenancePage() {
                             <input id="field-scheduled-end" name="scheduled_end" type="datetime-local" className="input-field" defaultValue={toLocalInput(editing?.scheduled_end)} required />
                         </div>
                         <div className="md:col-span-2">
+                            <label htmlFor="field-repeats" className="block text-sm font-medium text-slate-300 mb-1">Repeats</label>
+                            <select id="field-repeats" name="repeats" className="input-field appearance-none" defaultValue={editing?.repeats ?? ''}>
+                                <option value="">Never</option>
+                                <option value="daily">Every day</option>
+                                <option value="weekly">Every week</option>
+                                <option value="monthly">Every month</option>
+                            </select>
+                            <p className="text-xs text-slate-400 mt-1">For backups and updates that run by themselves. Visitors see a daily one only while it runs, others a day before.</p>
+                        </div>
+                        <div className="md:col-span-2">
                             <p className="block text-sm font-medium text-slate-300 mb-1">Services</p>
                             <p className="text-xs text-slate-500 mb-2">Leave all unticked to cover every service.</p>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-56 overflow-y-auto">
@@ -199,6 +213,7 @@ export default function MaintenancePage() {
                                         </div>
                                         <p className="text-sm text-slate-400 mt-1">
                                             {format(new Date(w.scheduled_start), 'MMM d, yyyy HH:mm')} to {format(new Date(w.scheduled_end), 'MMM d, yyyy HH:mm')}
+                                            {w.repeats && `, ${repeatText(w.repeats)}`}
                                         </p>
                                         <p className="text-xs text-slate-500 mt-1">
                                             {w.service_ids && w.service_ids.length > 0

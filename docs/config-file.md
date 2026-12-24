@@ -15,6 +15,8 @@ status_page:
 services:
   - name: Website
     url: https://www.example.com
+    text: Add to basket
+    slow: 2s
     public: true
 
   - name: Database
@@ -109,6 +111,10 @@ Each needs a `name` and exactly one of the first four:
 | `timeout` | `10s` | How long an answer may take, up to 5 minutes |
 | `retries` | `3` | Tries within one check |
 | `failures` | `3` | Failed checks in a row until it is down |
+| `text` | none | The page must have this text (`url`) |
+| `status_codes` | `200-399` | Status codes that count as up, such as `200-299, 401` (`url`) |
+| `headers` | none | Headers to send, such as `Authorization: Bearer ${SHOP_TOKEN}` (`url`) |
+| `slow` | never | Warn when answers take longer, such as `800ms` or `2s` (`url` and `tcp`) |
 | `grace` | a tenth of `every`, 1 hour at most | How late a job may be |
 | `key` | made by UptimeHub | The secret part of a job's address, 16 letters or more. Handy as a variable, because the job needs it too |
 | `id` | the name | Recognizes the service when you change its name, so that it keeps its history |
@@ -134,7 +140,7 @@ name after that.
 ## Secrets
 
 Don't put them in the file. `${NAME}` takes the environment variable `NAME` of the server, in
-addresses, keys, the texts of the status page and everywhere in `config`. A variable that isn't
+addresses, keys, headers, the texts of the status page and everywhere in `config`. A variable that isn't
 set is a mistake, so nothing is sent to half an address. `$${NAME}` stays `${NAME}`.
 
 UptimeHub's own secrets, such as `JWT_SECRET` and `SMTP_PASSWORD`, can't be used, because whoever

@@ -212,6 +212,9 @@ func (h *AgentHandler) Config(c *gin.Context) {
 			Timeout:          svc.Timeout,
 			Retries:          svc.Retries,
 			FailureThreshold: svc.FailureThreshold,
+			Text:             svc.ExpectText,
+			StatusCodes:      svc.StatusCodes,
+			Headers:          svc.Headers,
 		})
 	}
 

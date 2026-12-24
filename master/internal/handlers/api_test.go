@@ -102,6 +102,8 @@ func newAPI(t *testing.T, dbName string) *api {
 	a.GET("/services/:id", adminH.GetService)
 	a.PUT("/services/:id", adminH.UpdateService)
 	a.GET("/containers", handlers.UnwatchedContainers(nil))
+	r.GET("/api/maintenance", publicH.Maintenance)
+	a.GET("/maintenance", adminH.ListMaintenance)
 	a.POST("/maintenance", adminH.CreateMaintenance)
 	a.PUT("/maintenance/:id", adminH.UpdateMaintenance)
 	a.DELETE("/maintenance/:id", adminH.DeleteMaintenance)

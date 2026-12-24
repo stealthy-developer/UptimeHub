@@ -11,8 +11,9 @@ image=ghcr.io/stealthy-developer/uptimehub-master:one-container
 export UPTIMEHUB_VERSION=one-container UPTIMEHUB_PORT=18083
 compose() { docker compose -p uh-watch -f deploy/docker/compose.containers.yaml "$@"; }
 cleanup() {
-  docker rm -f uh-one uh-one-login uh-one-storage uh-one-mail uh-one-blog uh-one-db uh-one-inbox > /dev/null 2>&1 || true
+  docker rm -f uh-one uh-one-login uh-one-storage uh-one-mail uh-one-blog uh-one-db uh-one-inbox uh-one-shop > /dev/null 2>&1 || true
   docker volume rm uh-one-data > /dev/null 2>&1 || true
+  docker network rm uh-one-room > /dev/null 2>&1 || true
   compose down -v > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -183,6 +184,71 @@ done
 docker rm -f uh-one > /dev/null
 docker volume rm uh-one-data > /dev/null
 echo "from $last and back: nothing is lost"
+
+echo "── What a good answer looks like"
+# A network without a way out, and the internet through a second one, which can be unplugged
+docker network create --internal uh-one-room > /dev/null
+docker run -d --name uh-one-shop --network uh-one-room traefik/whoami > /dev/null # answers with the headers it got
+docker run -d --name uh-one --network uh-one-room -e ADMIN_PASSWORD=correct-horse-1 "$image" > /dev/null
+docker network connect bridge uh-one
+base=http://$(docker inspect -f '{{(index .NetworkSettings.Networks "uh-one-room").IPAddress}}' uh-one):8080
+wait_for "$base" || fail "it did not become ready between two networks"
+token=$(sign_in "$base" correct-horse-1)
+builtin_agent || fail "there is no built-in agent"
+add() { # name, type, address, more as JSON
+  jq -n --arg n "$1" --arg t "$2" --arg u "$3" --arg a "$agent" --argjson more "${4:-{\}}" \
+    '{name: $n, type: $t, url: $u, agent_id: $a, check_interval: 5, timeout: 2, failure_threshold: 1} + $more' | api "$base/api/admin/services" -o /dev/null -d @-
+}
+cause_of() { api "$base/api/admin/incidents" | jq -r --arg n "$1 " '[.[] | select(.title | startswith($n))][0].cause'; }
+add Inbox http http://uh-one-shop/ '{"headers": {"X-Key": "not-for-everybody"}, "expect_text": "X-Key: not-for"}'
+add Basket http http://uh-one-shop/ '{"expect_text": "Add to basket"}'
+add Login http http://localhost:8080/api/admin/services '{"status_codes": "200-299, 401"}'
+add Unasked http http://localhost:8080/api/admin/services
+add Crawl http 'http://uh-one-shop/?wait=400ms' '{"slow_ms": 100}'
+service_is Inbox up || fail "the header did not arrive, or the text was not found"
+service_is Basket down || fail "a page without its text is not down"
+service_is Login up || fail "an accepted status code is not up"
+service_is Unasked down || fail "401 is up without being accepted"
+service_is Crawl degraded || fail "a slow service is not degraded"
+[ "$(cause_of Basket)" = "The expected text is not on the page" ] || fail "the incident doesn't name the missing text: $(cause_of Basket)"
+[ "$(cause_of Crawl)" = null ] || fail "a slow service has an incident"
+if api "$base/api/admin/services" | grep -q not-for-everybody; then fail "the API shows the value of a header"; fi
+
+echo "── Maintenance that repeats"
+start=$(date -u -d '+3 seconds' +%FT%TZ)
+api "$base/api/admin/maintenance" -o /dev/null -d "{\"title\":\"Backup\",\"scheduled_start\":\"$start\",\"scheduled_end\":\"$(date -u -d '+8 seconds' +%FT%TZ)\",\"repeats\":\"daily\"}"
+
+echo "── No internet here"
+add Website tcp 8.8.8.8:443
+add Gone tcp 192.0.2.1:443 # nobody has this address
+service_is Website up || fail "the service on the internet is not up"
+service_is Gone down || fail "a service that is down on the internet is not down"
+api "$base/api/admin/alerts/channels" -o /dev/null -d '{"name":"Next door","type":"webhook","enabled":true,"config":{"url":"http://uh-one-shop/"}}'
+incidents=$(api "$base/api/admin/incidents" | jq length)
+lost_since() { api "$base/api/admin/agents" | jq -r '.[] | select(.built_in) | .metadata.internet_lost_since // empty'; }
+told() { # title of an alert
+  for i in $(seq 1 90); do
+    api "$base/api/admin/alerts/log" | jq -e --arg t "$1" 'any(.[]; .sent and (.title | contains($t)))' > /dev/null && return
+    sleep 1
+  done
+  return 1
+}
+[ -z "$(lost_since)" ] || fail "it says that there is no internet, and there is"
+docker network disconnect bridge uh-one
+service_is Website unknown || fail "without internet, the service out there is not unknown"
+[ -n "$(lost_since)" ] || fail "it doesn't say that there is no internet"
+told "This server has no internet connection" || fail "nobody hears that there is no internet"
+service_is Inbox up || fail "a service next door is not watched without internet"
+[ "$(api "$base/api/admin/incidents" | jq length)" = "$incidents" ] || fail "there are incidents because of our own connection"
+docker network connect bridge uh-one
+service_is Website up || fail "it is not up again with internet"
+told "This server's internet connection is back" || fail "nobody hears that the internet is back"
+[ -z "$(lost_since)" ] || fail "it still says that there is no internet"
+service_is Gone down || fail "what was down before is not down any more"
+next=$(date -u -d "$start + 1 day" +%FT%TZ)
+api "$base/api/admin/maintenance" | jq -e --arg next "$next" 'any(.[]; .title == "Backup" and .repeats == "daily" and (.scheduled_start | sub("\\.[0-9]+"; "")) == $next)' > /dev/null || fail "the maintenance does not come back at $next: $(api "$base/api/admin/maintenance")"
+docker rm -f uh-one uh-one-shop > /dev/null
+docker network rm uh-one-room > /dev/null
 
 echo "── News by email for visitors, with a real mail server"
 base=http://localhost:18084 inbox=http://localhost:18087

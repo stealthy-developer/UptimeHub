@@ -4,6 +4,8 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/google/uuid"
 )
@@ -29,6 +31,32 @@ func (j *JSON) Scan(value interface{}) error {
 		return err
 	}
 	return json.Unmarshal(bytes, j)
+}
+
+// StringMap is a JSONB column (text in SQLite) that holds texts by name
+type StringMap map[string]string
+
+// Names returns the names, sorted
+func (m StringMap) Names() []string { return slices.Sorted(maps.Keys(m)) }
+
+func (m StringMap) Value() (driver.Value, error) {
+	if m == nil {
+		return "{}", nil
+	}
+	b, err := json.Marshal(m)
+	return string(b), err
+}
+
+func (m *StringMap) Scan(value interface{}) error {
+	*m = StringMap{}
+	if value == nil {
+		return nil
+	}
+	bytes, err := scanBytes(value)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(bytes, m)
 }
 
 // UUIDArray is a custom type for UUID[] columns in PostgreSQL. SQLite stores

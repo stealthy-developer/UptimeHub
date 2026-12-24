@@ -60,6 +60,11 @@ type Service struct {
 	Retries  *int        `yaml:"retries,omitempty"`
 	Failures *int        `yaml:"failures,omitempty"` // in a row, until it is down
 
+	Text        string            `yaml:"text,omitempty"`         // the page must have
+	StatusCodes interface{}       `yaml:"status_codes,omitempty"` // that count as up, such as 200-299, 401
+	Headers     map[string]string `yaml:"headers,omitempty"`      // to send
+	Slow        string            `yaml:"slow,omitempty"`         // answers that take longer, such as 800ms or 2s
+
 	Grace interface{} `yaml:"grace,omitempty"` // how late a job may be
 	Key   string      `yaml:"key,omitempty"`   // the secret part of a job's address
 }
@@ -212,8 +217,8 @@ func (c *checker) service(where string, s Service) models.Service {
 	}
 	if s.Every != nil {
 		kinds++
-		if s.Interval != nil || s.Timeout != nil || s.Retries != nil || s.Failures != nil {
-			c.problem(where, "a job has every and grace; interval, timeout, retries and failures are for services that are checked")
+		if s.Interval != nil || s.Timeout != nil || s.Retries != nil || s.Failures != nil || s.Slow != "" {
+			c.problem(where, "a job has every and grace; interval, timeout, retries, failures and slow are for services that are checked")
 		}
 		every, grace := c.seconds(where, "every", s.Every, 0, 0, 1<<31-1), c.seconds(where, "grace", s.Grace, 0, 0, 1<<31-1)
 		svc.PingKey = c.expand(where, s.Key)
@@ -234,10 +239,35 @@ func (c *checker) service(where string, s Service) models.Service {
 	if kinds != 1 {
 		c.problem(where, "it needs exactly one of url, tcp, container and every")
 	}
+	c.expectations(where, s, &svc)
 	if s.Agent != "" && (svc.Type == services.ContainerCheck || svc.Type == services.Heartbeat) {
 		c.problem(where, "containers and jobs belong to the server itself, so leave out agent")
 	}
 	return svc
+}
+
+// expectations sets what the answer must look like, and from when on it is
+// slow
+func (c *checker) expectations(where string, s Service, svc *models.Service) {
+	svc.ExpectText = c.expand(where, s.Text)
+	if s.StatusCodes != nil {
+		svc.StatusCodes = strings.TrimSpace(fmt.Sprint(s.StatusCodes))
+	}
+	svc.Headers = models.StringMap{}
+	for name, value := range s.Headers {
+		svc.Headers[name] = c.expand(where, value)
+	}
+	if s.Slow != "" {
+		d, err := time.ParseDuration(strings.TrimSpace(s.Slow))
+		if err != nil || d < time.Millisecond {
+			c.problem(where, "slow: %q is not a time such as 800ms or 2s", s.Slow)
+			return
+		}
+		svc.SlowMs = int(min(d, time.Hour) / time.Millisecond)
+	}
+	if err := services.ValidateChecks(*svc); err != nil {
+		c.problem(where, "%v", err)
+	}
 }
 
 func (c *checker) alert(where string, a Alert) models.NotificationChannel {

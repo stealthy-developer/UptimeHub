@@ -7,6 +7,37 @@ versions may include breaking changes; they are called out under **Changed**.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-24
+
+Alerts you can trust: fewer false alarms, and no more sites that are broken but look fine.
+
+### Upgrade notes
+
+- Nothing has to be changed. The database gets a few columns.
+- **New:** when a check of a public address fails, UptimeHub opens a connection to a public name
+  server (Cloudflare, Google, Quad9) to see whether its own server has internet at all. It sends
+  nothing. `INTERNET_CHECK=false` turns this off, and your own addresses can take their place.
+- Upgrade agents before you use a text, status codes or headers for services that they check.
+  Agents before 0.10 ignore them.
+- **Going back to 0.9.0** works. It doesn't know the new settings, so a service that only counts
+  as up with other status codes or with headers may show as down, and maintenance no longer
+  comes back.
+
+### Added
+
+- **What a good answer looks like** ([how](docs/checks.md#what-a-good-answer-looks-like)): a text that the page must have, the
+  status codes that count as up, and headers to send, such as a login. The values of headers are never
+  shown again, and are not sent to another server that a redirect leads to.
+- **Lost internet** ([how](docs/checks.md#when-your-own-internet-is-down)): when UptimeHub's own server has no internet, services out there are
+  "unknown" and not "down". That time doesn't count, and there is one message instead of an alert
+  for everything. Services in the same network are watched as usual.
+- **Slow warnings** ([how](docs/checks.md#slow-services)): set from when on a service is slow, and get a warning after 5 slow minutes, and
+  another message when it is fast again. It doesn't count as downtime.
+- **Maintenance that repeats** every day, week or month, for backups and updates that run by themselves. It
+  keeps its time when daylight saving time begins or ends.
+- The settings `text`, `status_codes`, `headers` and `slow` in the [file](docs/config-file.md).
+- `INTERNET_CHECK`, and `master.internetCheck` in the Helm chart.
+
 ### Changed
 
 - The web pages are built with Next.js 16. They look the same and work in the same browsers as
@@ -495,7 +526,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.6.0...v0.7.0

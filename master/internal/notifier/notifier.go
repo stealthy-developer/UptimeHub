@@ -69,6 +69,14 @@ func (s *Service) NotifyOnce(alert *models.Incident) {
 	}
 }
 
+// NotifyNow is NotifyOnce for an alert that is wrong a few minutes later: it is
+// sent once, and not again when that fails
+func (s *Service) NotifyNow(alert *models.Incident) {
+	for _, channel := range s.enabledChannels() {
+		go s.send(channel, alert, nil)
+	}
+}
+
 // NotifyAgentStatus alerts all enabled channels that an agent stopped
 // reporting (online=false) or came back (online=true). services is the number
 // of services that agent checks. These alerts are not stored as incidents, so
@@ -139,8 +147,12 @@ func (s *Service) enabledChannels() []models.NotificationChannel {
 // sendToChannel delivers an alert, again after a pause when that fails, and
 // records how that went
 func (s *Service) sendToChannel(channel models.NotificationChannel, alert *models.Incident) {
+	s.send(channel, alert, s.retries)
+}
+
+func (s *Service) send(channel models.NotificationChannel, alert *models.Incident, retries []time.Duration) {
 	err := s.deliver(channel, alert)
-	for _, pause := range s.retries {
+	for _, pause := range retries {
 		if err == nil {
 			break
 		}

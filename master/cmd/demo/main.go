@@ -43,6 +43,13 @@ const checkEvery = 5 * time.Minute
 // liveEvery is how often -live writes a new round of check results
 const liveEvery = 30 * time.Second
 
+// slowFor is since when the slow service is slow, with answers that take
+// slowLatency milliseconds
+const (
+	slowFor     = 47 * time.Minute
+	slowLatency = 2600
+)
+
 func main() {
 	reset := flag.Bool("reset", false, "delete all existing data before seeding")
 	live := flag.Bool("live", false, "after seeding, keep writing check results and heartbeats until stopped")
@@ -126,6 +133,9 @@ type demoService struct {
 	Version  string // what runs behind it
 	CertDays int    // days until its TLS certificate runs out, 0 without one
 	JobEvery int    // for a scheduled job, in seconds
+	SlowMs   int    // slow from this many milliseconds, 0 for never
+	Text     string // must be in the answer
+	Headers  models.StringMap
 	// BadDays maps "days ago" to that day's uptime percentage, for days that
 	// were not a clean 100%
 	BadDays map[int]float64
@@ -142,7 +152,7 @@ var demoServices = []demoService{
 		Version: "demo-shop/checkout:2.8.1",
 		BadDays: map[int]float64{63: 98.40, 6: 97.92}},
 	{Name: "Product Search", Group: "Storefront", Agent: "eu", Type: "http", URL: "http://search.shop.svc.cluster.local:9200/_cluster/health",
-		Public: true, Source: "discovered", Key: "svc/shop/search", Status: "degraded", Latency: 640, Interval: 30,
+		Public: true, Source: "discovered", Key: "svc/shop/search", Status: "degraded", Latency: 420, Interval: 30, SlowMs: 1000,
 		Version: "demo-shop/search:4.2.0",
 		BadDays: map[int]float64{52: 99.31, 23: 96.70, 1: 98.95, 0: 94.80}},
 	{Name: "Image CDN", Group: "Storefront", Agent: "us", Type: "http", URL: "https://images.demo-shop.example/health",
@@ -160,6 +170,7 @@ var demoServices = []demoService{
 		Public: true, Source: "discovered", Key: "svc/platform/notifications", Status: "up", Latency: 72, Interval: 60},
 	{Name: "Public API", Group: "Platform", Agent: "us", Type: "http", URL: "https://api.demo-shop.example/v1/health",
 		Public: true, Source: "manual", Status: "up", Latency: 133, Interval: 30, CertDays: 71,
+		Text: `"status":"ok"`, Headers: models.StringMap{"Authorization": "Bearer demo"},
 		BadDays: map[int]float64{70: 99.10, 12: 99.72}},
 
 	// Data: databases and caches, checked over TCP
@@ -266,7 +277,7 @@ func (d *demo) seedAgents() error {
 			Token:         randomTokenHash(),
 			Status:        status,
 			LastHeartbeat: &heartbeat,
-			Metadata:      models.JSON{"version": "v0.9.0", "cluster": a.Cluster},
+			Metadata:      models.JSON{"version": "v0.10.0", "cluster": a.Cluster},
 			CreatedAt:     d.now.AddDate(0, -4, 2),
 		}
 		if err := d.db.Create(&agent).Error; err != nil {
@@ -309,7 +320,14 @@ func (d *demo) seedServices() error {
 			Source:           s.Source,
 			DiscoveryKey:     s.Key,
 			Version:          s.Version,
+			SlowMs:           s.SlowMs,
+			ExpectText:       s.Text,
+			Headers:          s.Headers,
 			CreatedAt:        d.now.AddDate(0, -3, 0),
+		}
+		if s.Status == "degraded" {
+			since := d.now.Add(-slowFor)
+			svc.SlowSince, svc.SlowWarnedAt = &since, &d.now
 		}
 		if s.CertDays > 0 {
 			expires := d.now.AddDate(0, 0, s.CertDays).Add(5 * time.Hour)
@@ -391,9 +409,12 @@ func (d *demo) seedHistory() error {
 			results = append(results, d.checkResult(s, id, agentID, t, pct))
 		}
 		if s.Status == "degraded" {
-			// Failing right now, but not yet often enough to be down
-			for i := len(results) - 2; i < len(results); i++ {
-				results[i] = d.checkResult(s, id, agentID, results[i].CheckedAt, 0)
+			slow := s
+			slow.Latency = slowLatency
+			for i := range results {
+				if results[i].CheckedAt.After(d.now.Add(-slowFor)) {
+					results[i] = d.checkResult(slow, id, agentID, results[i].CheckedAt, 100)
+				}
 			}
 		}
 		if err := d.db.CreateInBatches(results, 500).Error; err != nil {
@@ -595,7 +616,21 @@ func (d *demo) seedMaintenance() error {
 		CreatedAt:      d.now.AddDate(0, 0, -2),
 		MailedAt:       &d.now,
 	}
-	return d.db.Create(&window).Error
+	if err := d.db.Create(&window).Error; err != nil {
+		return err
+	}
+	repeats := models.MaintenanceWindow{
+		ID:             uuid.New(),
+		Title:          "Cache restart",
+		ServiceIDs:     models.UUIDArray{d.services["Session Cache"]},
+		ScheduledStart: start.AddDate(0, 0, 2),
+		ScheduledEnd:   start.AddDate(0, 0, 2).Add(30 * time.Minute),
+		Repeats:        services.Weekly,
+		TimeZone:       "UTC",
+		CreatedAt:      d.now.AddDate(0, -2, 0),
+		MailedAt:       &d.now,
+	}
+	return d.db.Create(&repeats).Error
 }
 
 func (d *demo) seedChannels() error {
@@ -693,7 +728,7 @@ func runLive(ctx context.Context, db *gorm.DB) error {
 			}
 			pct := 100.0
 			if svc.Status == "degraded" {
-				pct = 90
+				s.Latency = slowLatency
 			}
 			results = append(results, d.checkResult(s, svc.ID, *svc.AgentID, now, pct))
 		}

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"log"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -194,9 +195,10 @@ func (h *PublicHandler) Maintenance(c *gin.Context) {
 }
 
 func publicMaintenance(db *gorm.DB) ([]models.MaintenanceWindow, error) {
+	now := time.Now()
 	windows := []models.MaintenanceWindow{}
-	err := db.Where("scheduled_end > ?", time.Now()).Order("scheduled_start ASC").Find(&windows).Error
-	return windows, err
+	err := db.Where("scheduled_end > ?", now).Order("scheduled_start ASC").Find(&windows).Error
+	return slices.DeleteFunc(windows, func(w models.MaintenanceWindow) bool { return services.AnnouncedFrom(w).After(now) }), err
 }
 
 // averageUptime returns the average daily uptime of one or more services over
