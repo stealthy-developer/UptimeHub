@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -111,6 +112,9 @@ type Config struct {
 	OIDC OIDC
 	// NoPasswords leaves single sign-on as the only way to sign in
 	NoPasswords bool
+
+	// mistakes are settings that Load couldn't read
+	mistakes []string
 }
 
 // OIDC is how to reach an OpenID Connect provider, and who may come in
@@ -130,91 +134,83 @@ type OIDC struct {
 	TrustEmail bool
 }
 
-// Load reads configuration from environment variables
+// Load reads configuration from environment variables. An empty one counts as
+// not set, because Compose files and Helm charts can't always leave one out.
+// Validate tells about values that can't be read.
 func Load() *Config {
-	driver := databaseDriver()
-	// With a database file nothing has to be set up, so nobody would think
-	// of these two: safe settings, and a secret that is made and kept in the
-	// file (see database.StoredSecret)
-	defaultEnv, defaultSecret := "development", "change-me-in-production"
-	if driver == SQLite {
-		defaultEnv, defaultSecret = "production", ""
-	}
+	env := &reader{}
 	cfg := &Config{
-		AppEnv:        getEnv("APP_ENV", defaultEnv),
-		DBDriver:      driver,
-		SQLitePath:    getEnv("SQLITE_PATH", "uptimehub.db"),
-		AppPort:       getEnv("APP_PORT", "8080"),
-		DBHost:        getEnv("DB_HOST", "localhost"),
-		DBPort:        getEnv("DB_PORT", "5432"),
-		DBUser:        getEnv("DB_USER", "uptimehub"),
-		DBPassword:    getEnv("DB_PASSWORD", "uptimehub_secret"),
-		DBName:        getEnv("DB_NAME", "uptimehub"),
-		DBSSLMode:     getEnv("DB_SSLMODE", "disable"),
-		JWTSecret:     getEnv("JWT_SECRET", defaultSecret),
-		AdminEmail:    getEnv("ADMIN_EMAIL", "admin@uptimehub.local"),
-		AdminPassword: getEnv("ADMIN_PASSWORD", ""),
+		AppEnv:     env.text("APP_ENV", "production"),
+		DBDriver:   databaseDriver(),
+		SQLitePath: env.text("SQLITE_PATH", "uptimehub.db"),
+		AppPort:    env.text("APP_PORT", "8080"),
+		DBHost:     env.text("DB_HOST", "localhost"),
+		DBPort:     env.text("DB_PORT", "5432"),
+		DBUser:     env.text("DB_USER", "uptimehub"),
+		DBPassword: env.text("DB_PASSWORD", "uptimehub_secret"),
+		DBName:     env.text("DB_NAME", "uptimehub"),
+		DBSSLMode:  env.text("DB_SSLMODE", "disable"),
+		// Without one, a secret is made and kept in the database, see
+		// database.StoredSecret
+		JWTSecret:     env.text("JWT_SECRET", ""),
+		AdminEmail:    env.text("ADMIN_EMAIL", "admin@uptimehub.local"),
+		AdminPassword: env.text("ADMIN_PASSWORD", ""),
 
-		CheckRetentionDays: getEnvInt("CHECK_RETENTION_DAYS", 90),
-		RawCheckDays:       getEnvInt("RAW_CHECK_DAYS", 7),
-		BuiltinChecks:      getEnvBool("BUILTIN_CHECKS", true),
-		DockerHost:         strings.TrimSpace(getEnv("DOCKER_HOST", "")),
-		AgentOfflineAfter:  time.Duration(getEnvInt("AGENT_OFFLINE_AFTER", 180)) * time.Second,
-		AlertGrouping:      getEnvBool("ALERT_GROUPING", true),
-		CertWarnDays:       getEnvInt("CERT_WARN_DAYS", 14),
-		DomainWarnDays:     getEnvInt("DOMAIN_WARN_DAYS", 30),
-		TrustedProxies:     trustedProxies(getEnv("TRUSTED_PROXIES", "")),
-		LogLevel:           getEnv("LOG_LEVEL", "info"),
-		MetricsToken:       getEnv("METRICS_TOKEN", ""),
-		PublicURL:          strings.TrimRight(strings.TrimSpace(getEnv("PUBLIC_URL", "")), "/"),
+		CheckRetentionDays: env.number("CHECK_RETENTION_DAYS", 90),
+		RawCheckDays:       env.number("RAW_CHECK_DAYS", 7),
+		BuiltinChecks:      env.yes("BUILTIN_CHECKS", true),
+		DockerHost:         strings.TrimSpace(env.text("DOCKER_HOST", "")),
+		AgentOfflineAfter:  env.seconds("AGENT_OFFLINE_AFTER", 180),
+		AlertGrouping:      env.yes("ALERT_GROUPING", true),
+		CertWarnDays:       env.number("CERT_WARN_DAYS", 14),
+		DomainWarnDays:     env.number("DOMAIN_WARN_DAYS", 30),
+		TrustedProxies:     trustedProxies(env.text("TRUSTED_PROXIES", "")),
+		LogLevel:           env.text("LOG_LEVEL", "info"),
+		MetricsToken:       env.text("METRICS_TOKEN", ""),
+		PublicURL:          strings.TrimRight(strings.TrimSpace(env.text("PUBLIC_URL", "")), "/"),
 	}
 	// The pages come from the master itself. Only `npm run dev` has them elsewhere.
-	defaultOrigins := ""
+	defaultOrigins, defaultFormat := "", "json"
 	if cfg.IsDevelopment() {
-		defaultOrigins = "http://localhost:3000"
+		defaultOrigins, defaultFormat = "http://localhost:3000", "text"
 	}
-	cfg.CORSOrigins = getEnv("CORS_ORIGINS", defaultOrigins)
-	cfg.InternetCheck = internetCheck(getEnv("INTERNET_CHECK", ""))
-	cfg.NoPasswords = !getEnvBool("PASSWORD_LOGIN", true)
+	cfg.CORSOrigins = env.text("CORS_ORIGINS", defaultOrigins)
+	cfg.LogFormat = env.text("LOG_FORMAT", defaultFormat)
+	cfg.InternetCheck = internetCheck(env.text("INTERNET_CHECK", ""))
+	cfg.NoPasswords = !env.yes("PASSWORD_LOGIN", true)
 	cfg.OIDC = OIDC{
-		Issuer:       strings.TrimSpace(getEnv("OIDC_ISSUER", "")),
-		ClientID:     strings.TrimSpace(getEnv("OIDC_CLIENT_ID", "")),
-		ClientSecret: strings.TrimSpace(getEnv("OIDC_CLIENT_SECRET", "")),
-		Name:         getEnv("OIDC_NAME", "single sign-on"),
-		Scopes:       strings.Fields(getEnv("OIDC_SCOPES", "openid email profile")),
-		GroupsClaim:  getEnv("OIDC_GROUPS_CLAIM", "groups"),
-		AdminGroups:  splitList(getEnv("OIDC_ADMIN_GROUPS", "")),
-		ViewerGroups: splitList(getEnv("OIDC_VIEWER_GROUPS", "")),
-		DefaultRole:  strings.ToLower(strings.TrimSpace(getEnv("OIDC_DEFAULT_ROLE", ""))),
-		TrustEmail:   getEnvBool("OIDC_TRUST_EMAIL", false),
+		Issuer:       strings.TrimSpace(env.text("OIDC_ISSUER", "")),
+		ClientID:     strings.TrimSpace(env.text("OIDC_CLIENT_ID", "")),
+		ClientSecret: strings.TrimSpace(env.text("OIDC_CLIENT_SECRET", "")),
+		Name:         env.text("OIDC_NAME", "single sign-on"),
+		Scopes:       strings.Fields(env.text("OIDC_SCOPES", "openid email profile")),
+		GroupsClaim:  env.text("OIDC_GROUPS_CLAIM", "groups"),
+		AdminGroups:  splitList(env.text("OIDC_ADMIN_GROUPS", "")),
+		ViewerGroups: splitList(env.text("OIDC_VIEWER_GROUPS", "")),
+		DefaultRole:  strings.ToLower(strings.TrimSpace(env.text("OIDC_DEFAULT_ROLE", ""))),
+		TrustEmail:   env.yes("OIDC_TRUST_EMAIL", false),
 	}
 	cfg.StatusCopy = statuscopy.Config{
-		To:        strings.TrimSpace(getEnv("STATUS_COPY_TO", "")),
-		Endpoint:  strings.TrimSpace(getEnv("STATUS_COPY_ENDPOINT", "")),
-		Region:    strings.TrimSpace(getEnv("STATUS_COPY_REGION", "")),
-		KeyID:     strings.TrimSpace(getEnv("STATUS_COPY_ACCESS_KEY_ID", "")),
-		SecretKey: strings.TrimSpace(getEnv("STATUS_COPY_SECRET_ACCESS_KEY", "")),
-		URL:       strings.TrimSpace(getEnv("STATUS_COPY_URL", "")),
-		Interval:  time.Duration(getEnvInt("STATUS_COPY_INTERVAL", 60)) * time.Second,
+		To:        strings.TrimSpace(env.text("STATUS_COPY_TO", "")),
+		Endpoint:  strings.TrimSpace(env.text("STATUS_COPY_ENDPOINT", "")),
+		Region:    strings.TrimSpace(env.text("STATUS_COPY_REGION", "")),
+		KeyID:     strings.TrimSpace(env.text("STATUS_COPY_ACCESS_KEY_ID", "")),
+		SecretKey: strings.TrimSpace(env.text("STATUS_COPY_SECRET_ACCESS_KEY", "")),
+		URL:       strings.TrimSpace(env.text("STATUS_COPY_URL", "")),
+		Interval:  env.seconds("STATUS_COPY_INTERVAL", 60),
 	}
 	cfg.Mail = mail.Account{
 		Server: mail.Server{
-			Host:     strings.TrimSpace(getEnv("SMTP_HOST", "")),
-			Port:     getEnvInt("SMTP_PORT", 587),
-			User:     strings.TrimSpace(getEnv("SMTP_USER", "")),
-			Password: getEnv("SMTP_PASSWORD", ""),
+			Host:     strings.TrimSpace(env.text("SMTP_HOST", "")),
+			Port:     env.number("SMTP_PORT", 587),
+			User:     strings.TrimSpace(env.text("SMTP_USER", "")),
+			Password: env.text("SMTP_PASSWORD", ""),
 		},
-		From: strings.TrimSpace(getEnv("SMTP_FROM", "")),
+		From: strings.TrimSpace(env.text("SMTP_FROM", "")),
 	}
-	cfg.File = strings.TrimSpace(getEnv("CONFIG_FILE", ""))
-	cfg.MetricsServices = getEnvBool("METRICS_SERVICES", cfg.MetricsToken != "")
-	defaultFormat := "json"
-	if cfg.IsDevelopment() {
-		defaultFormat = "text"
-	}
-	if cfg.LogFormat = getEnv("LOG_FORMAT", ""); cfg.LogFormat == "" {
-		cfg.LogFormat = defaultFormat
-	}
+	cfg.File = strings.TrimSpace(env.text("CONFIG_FILE", ""))
+	cfg.MetricsServices = env.yes("METRICS_SERVICES", cfg.MetricsToken != "")
+	cfg.mistakes = env.mistakes
 	return cfg
 }
 
@@ -275,13 +271,15 @@ func databaseDriver() string {
 
 // insecureJWTSecrets are placeholder values that must never reach production
 var insecureJWTSecrets = map[string]bool{
-	"":                                    true,
 	"change-me-in-production":             true,
 	"dev-jwt-secret-change-in-production": true,
 }
 
 // Validate rejects insecure settings when not running in development
 func (c *Config) Validate() error {
+	if len(c.mistakes) > 0 {
+		return errors.New(strings.Join(c.mistakes, "; "))
+	}
 	if c.DBDriver != Postgres && c.DBDriver != SQLite {
 		return fmt.Errorf("DB_DRIVER must be postgres, sqlite or auto, not %q", c.DBDriver)
 	}
@@ -299,17 +297,14 @@ func (c *Config) Validate() error {
 	if err := c.validateMail(); err != nil {
 		return err
 	}
-	if c.DBDriver == SQLite && c.JWTSecret == "" {
-		return nil // one is made and kept in the database file
-	}
-	if c.IsDevelopment() {
-		return nil
+	if c.JWTSecret == "" || c.IsDevelopment() {
+		return nil // without one, it is made and kept in the database
 	}
 	if insecureJWTSecrets[c.JWTSecret] {
-		return fmt.Errorf("JWT_SECRET must be set to a strong random value when APP_ENV is not development")
+		return fmt.Errorf("JWT_SECRET must be a random value that nobody else knows, or empty: UptimeHub then makes one and keeps it")
 	}
 	if len(c.JWTSecret) < 32 {
-		return fmt.Errorf("JWT_SECRET must be at least 32 characters when APP_ENV is not development")
+		return fmt.Errorf("JWT_SECRET must have at least 32 characters, or be empty: UptimeHub then makes one and keeps it")
 	}
 	return nil
 }
@@ -350,13 +345,18 @@ func (c *Config) validateSSO() error {
 
 // DSN returns the PostgreSQL connection string
 func (c *Config) DSN() string {
-	return "host=" + c.DBHost +
-		" user=" + c.DBUser +
-		" password=" + c.DBPassword +
-		" dbname=" + c.DBName +
-		" port=" + c.DBPort +
-		" sslmode=" + c.DBSSLMode +
+	return "host=" + quoted(c.DBHost) +
+		" user=" + quoted(c.DBUser) +
+		" password=" + quoted(c.DBPassword) +
+		" dbname=" + quoted(c.DBName) +
+		" port=" + quoted(c.DBPort) +
+		" sslmode=" + quoted(c.DBSSLMode) +
 		" TimeZone=UTC"
+}
+
+// quoted lets a value in a connection string have spaces and quotes
+func quoted(value string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
 }
 
 // IsDevelopment returns true if running in dev mode
@@ -364,28 +364,64 @@ func (c *Config) IsDevelopment() bool {
 	return c.AppEnv == "development"
 }
 
-func getEnv(key, fallback string) string {
-	if value, ok := os.LookupEnv(key); ok {
+// reader reads environment variables, and collects the ones that make no sense.
+// Going on with another value than somebody asked for would hide the mistake.
+type reader struct{ mistakes []string }
+
+func (r *reader) text(key, fallback string) string {
+	if value := os.Getenv(key); value != "" {
 		return value
 	}
 	return fallback
 }
 
-func getEnvInt(key string, fallback int) int {
-	if value, ok := os.LookupEnv(key); ok {
-		if i, err := strconv.Atoi(value); err == nil {
-			return i
-		}
-	}
-	return fallback
+func (r *reader) mistake(key, value, want string) {
+	r.mistakes = append(r.mistakes, fmt.Sprintf("%s must be %s, not %q", key, want, value))
 }
 
-// getEnvBool reads true/false (or 1/0); anything else gives the fallback
-func getEnvBool(key string, fallback bool) bool {
-	if b, err := strconv.ParseBool(strings.TrimSpace(os.Getenv(key))); err == nil {
-		return b
+// number reads a whole number, 0 or more
+func (r *reader) number(key string, fallback int) int {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
 	}
-	return fallback
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 0 {
+		r.mistake(key, value, "a whole number")
+		return fallback
+	}
+	return n
+}
+
+// seconds reads a number of seconds, or a time such as 90s or 5m
+func (r *reader) seconds(key string, fallback int) time.Duration {
+	value := strings.TrimSpace(os.Getenv(key))
+	if n, err := strconv.Atoi(value); err == nil && n >= 0 {
+		return time.Duration(n) * time.Second
+	}
+	if value == "" {
+		return time.Duration(fallback) * time.Second
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil || d < 0 {
+		r.mistake(key, value, "a number of seconds, or a time such as 90s or 5m")
+		return time.Duration(fallback) * time.Second
+	}
+	return d
+}
+
+// yes reads true or false (or 1 or 0)
+func (r *reader) yes(key string, fallback bool) bool {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return fallback
+	}
+	b, err := strconv.ParseBool(value)
+	if err != nil {
+		r.mistake(key, value, "true or false")
+		return fallback
+	}
+	return b
 }
 
 // splitList parses a comma-separated list, dropping empty items

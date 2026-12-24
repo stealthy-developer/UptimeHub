@@ -18,7 +18,7 @@ func TestValidate(t *testing.T) {
 	}{
 		{"development allows default secret", "development", "change-me-in-production", false},
 		{"development allows empty secret", "development", "", false},
-		{"production rejects empty secret", "production", "", true},
+		{"production makes a secret of its own", "production", "", false},
 		{"production rejects default secret", "production", "change-me-in-production", true},
 		{"production rejects compose placeholder", "production", "dev-jwt-secret-change-in-production", true},
 		{"production rejects short secret", "production", "short", true},
@@ -46,16 +46,16 @@ func TestDatabase(t *testing.T) {
 		production bool
 		wantErr    bool
 	}{
-		{"as before", nil, Postgres, false, false},
-		{"as before, in production without a secret", map[string]string{"APP_ENV": "production"}, Postgres, true, true},
+		{"outside the image", nil, Postgres, true, false},
+		{"in development", map[string]string{"APP_ENV": "development"}, Postgres, false, false},
 		{"image without settings", map[string]string{"DB_DRIVER": "auto"}, SQLite, true, false},
-		{"image with a database server", map[string]string{"DB_DRIVER": "auto", "DB_HOST": "postgres"}, Postgres, false, false},
-		{"image with only a database password", map[string]string{"DB_DRIVER": "auto", "DB_PASSWORD": "x"}, Postgres, false, false},
-		{"image in Compose with empty settings", map[string]string{"DB_DRIVER": "auto", "DB_HOST": "", "JWT_SECRET": ""}, SQLite, true, false},
+		{"image with a database server", map[string]string{"DB_DRIVER": "auto", "DB_HOST": "postgres"}, Postgres, true, false},
+		{"image with only a database password", map[string]string{"DB_DRIVER": "auto", "DB_PASSWORD": "x"}, Postgres, true, false},
+		{"image in Compose with empty settings", map[string]string{"DB_DRIVER": "auto", "DB_HOST": "", "JWT_SECRET": "", "APP_ENV": "", "SQLITE_PATH": ""}, SQLite, true, false},
 		{"file with a weak secret", map[string]string{"DB_DRIVER": "sqlite", "JWT_SECRET": "short"}, SQLite, true, true},
 		{"file with a strong secret", map[string]string{"DB_DRIVER": "SQLite", "JWT_SECRET": secret}, SQLite, true, false},
 		{"file in development", map[string]string{"DB_DRIVER": "sqlite", "APP_ENV": "development"}, SQLite, false, false},
-		{"unknown", map[string]string{"DB_DRIVER": "mysql"}, "mysql", false, true},
+		{"unknown", map[string]string{"DB_DRIVER": "mysql"}, "mysql", true, true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			for _, key := range keys {
@@ -202,5 +202,47 @@ func TestInternetCheck(t *testing.T) {
 	cfg := &Config{AppEnv: "development", DBDriver: Postgres, InternetCheck: []string{"1.1.1.1"}}
 	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "INTERNET_CHECK") {
 		t.Errorf("an address without a port: %v", err)
+	}
+}
+
+func TestValuesThatMakeNoSense(t *testing.T) {
+	t.Setenv("DB_DRIVER", "sqlite")
+	for key, values := range map[string]map[string]bool{
+		"CERT_WARN_DAYS":       {"": true, " 7 ": true, "0": true, "7d": false, "-1": false, "1.5": false},
+		"AGENT_OFFLINE_AFTER":  {"": true, "300": true, "5m": true, "5 minutes": false, "-5": false, "-5m": false},
+		"STATUS_COPY_INTERVAL": {"": true, "90s": true, "often": false},
+		"ALERT_GROUPING":       {"": true, "False": true, "1": true, "no": false},
+	} {
+		for value, ok := range values {
+			t.Setenv(key, value)
+			err := Load().Validate()
+			if (err == nil) != ok || (err != nil && !strings.Contains(err.Error(), key)) {
+				t.Errorf("%s=%q: %v", key, value, err)
+			}
+		}
+		t.Setenv(key, "")
+	}
+	t.Setenv("AGENT_OFFLINE_AFTER", "5m")
+	if got := Load().AgentOfflineAfter; got != 5*time.Minute {
+		t.Errorf("5m is %s", got)
+	}
+}
+
+// Empty is the same as not set, whatever the default is
+func TestEmptyValues(t *testing.T) {
+	for _, key := range []string{"DB_DRIVER", "ADMIN_EMAIL", "OIDC_SCOPES", "APP_PORT", "CERT_WARN_DAYS", "LOG_LEVEL"} {
+		t.Setenv(key, "")
+	}
+	cfg := Load()
+	if cfg.AdminEmail != "admin@uptimehub.local" || len(cfg.OIDC.Scopes) != 3 || cfg.AppPort != "8080" || cfg.CertWarnDays != 14 || cfg.LogLevel != "info" {
+		t.Errorf("%+v", cfg)
+	}
+}
+
+func TestDSN(t *testing.T) {
+	cfg := &Config{DBHost: "db", DBPort: "5432", DBUser: "me", DBPassword: `it's a \ "secret"`, DBName: "uptimehub", DBSSLMode: "disable"}
+	want := `host='db' user='me' password='it\'s a \\ "secret"' dbname='uptimehub' port='5432' sslmode='disable' TimeZone=UTC`
+	if got := cfg.DSN(); got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }

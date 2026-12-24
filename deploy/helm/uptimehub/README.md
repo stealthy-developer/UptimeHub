@@ -16,7 +16,7 @@ To monitor more clusters, install the separate `uptimehub-agent` chart in each o
 From the published chart (each release is pushed to GitHub Container Registry):
 
 ```bash
-helm install uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version 0.11.0 \
+helm install uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version 1.0.0 \
   -n uptimehub --create-namespace \
   --set ingress.enabled=true --set ingress.host=status.example.com
 ```
@@ -31,8 +31,9 @@ helm install uptimehub ./deploy/helm/uptimehub -n uptimehub --create-namespace \
 The admin password is generated on first start and printed once in the master logs (or set `master.adminPassword`). The JWT secret and the database password are generated once and kept in the release Secret across upgrades.
 
 For a small install, `--set sqlite.enabled=true` leaves out PostgreSQL: one pod
-keeps everything in a file on its volume. Decide this at the first install,
-because the data isn't moved when you change it later.
+keeps everything in a file on its volume. When it grows, `sqlite.copyToPostgresql`
+[moves the data to PostgreSQL](https://github.com/stealthy-developer/UptimeHub/blob/main/docs/operations.md#move-from-the-file-to-postgresql). There is no
+way back from PostgreSQL to a file.
 
 Add the first address to check in **Admin → Services**; the master checks it
 itself. To have the services of this cluster found by label, create an agent group in **Admin → Agents → Groups** and turn on the in-cluster agent:
@@ -46,10 +47,11 @@ helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
 
 | Value | Default | Notes |
 |-------|---------|-------|
-| `imageTag` | `""` (the chart's appVersion) | Tag for both images, such as `0.11.0`; `latest` follows `main` |
+| `imageTag` | `""` (the chart's appVersion) | Tag for both images, such as `1.0.0`; `latest` follows `main` |
 | `master.existingSecret` | `""` | Secret with `JWT_SECRET` and optionally `ADMIN_PASSWORD` |
-| `master.env` | `production` | `development` relaxes the JWT secret check |
+| `master.env` | `production` | `development` is for trying things out: it allows a weak JWT secret and signs you in with `admin123` |
 | `sqlite.enabled` | `false` | Keep the data in one file on a volume, without PostgreSQL; for new, small installs |
+| `sqlite.copyToPostgresql` | `false` | With `sqlite.enabled=false`: copies the file into the empty PostgreSQL before the master starts, once |
 | `postgresql.enabled` | `true` | Set `false` and fill `externalDatabase.*` for a managed database |
 | `externalDatabase.existingSecret` | `""` | Secret with `DB_PASSWORD` |
 | `agent.watchNamespace` | `""` | Empty watches all namespaces |
@@ -84,8 +86,8 @@ See `values.yaml` for everything else, including resources, probes and security 
 
 - Keep `master.replicaCount` at 1 for now: the aggregation and retention workers are not leader-elected yet.
 - The bundled PostgreSQL is a single pod without backups. For production data use a managed database or an operator such as CloudNativePG.
-- **Argo CD and other tools that only render the chart:** the secrets that the chart generates come out different every time, which signs everybody out and locks the bundled PostgreSQL. Set `master.existingSecret`, and `postgresql.auth.password` or your own database.
+- **Argo CD and other tools that only render the chart:** the secrets that the chart generates come out different every time, which signs everybody out and locks the bundled PostgreSQL. Set `master.existingSecret`, and `postgresql.password` or your own database.
 - Upgrades, backups, a lost password and proxies are explained in [Running UptimeHub](https://github.com/stealthy-developer/UptimeHub/blob/main/docs/operations.md).
 - With `sqlite.enabled`, back up with `kubectl exec deploy/uptimehub-master -- /server backup - > uptimehub-backup.db`.
 - The master serves the web pages and the API on one address, so no CORS setup is needed.
-- The Service `<release>-frontend` is left from before 0.3.0, when a separate pod served the web pages. It leads to the master now. Set `frontend.enabled=false` if nothing uses it.
+- The Service `<release>-frontend` is left from before 0.3.0, when a separate pod served the web pages. It leads to the master now, and stays for all of 1.x. Set `frontend.enabled=false` if nothing uses it.

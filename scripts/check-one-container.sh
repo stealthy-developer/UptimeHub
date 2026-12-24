@@ -11,9 +11,9 @@ image=ghcr.io/stealthy-developer/uptimehub-master:one-container
 export UPTIMEHUB_VERSION=one-container UPTIMEHUB_PORT=18083
 compose() { docker compose -p uh-watch -f deploy/docker/compose.containers.yaml "$@"; }
 cleanup() {
-  docker rm -f uh-one uh-one-login uh-one-storage uh-one-mail uh-one-blog uh-one-db uh-one-inbox uh-one-shop > /dev/null 2>&1 || true
+  docker rm -f uh-one uh-one-login uh-one-storage uh-one-mail uh-one-blog uh-one-db uh-one-inbox uh-one-shop uh-one-pg > /dev/null 2>&1 || true
   docker volume rm uh-one-data > /dev/null 2>&1 || true
-  docker network rm uh-one-room > /dev/null 2>&1 || true
+  docker network rm uh-one-room uh-one-move > /dev/null 2>&1 || true
   compose down -v > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -181,9 +181,36 @@ for version in "$image" "${image%:*}:$last"; do
   [ "$(known)" = "$before" ] || fail "$version has other services or incidents, or another session"
   service_is Shop up || fail "$version does not check the service"
 done
-docker rm -f uh-one > /dev/null
-docker volume rm uh-one-data > /dev/null
 echo "from $last and back: nothing is lost"
+
+echo "── From the file to PostgreSQL"
+# The file was last used by $last, and the password has what connection strings trip over
+docker network create uh-one-move > /dev/null
+secret="it's a \\ secret"
+docker run -d --name uh-one-pg --network uh-one-move -e POSTGRES_USER=uptimehub -e POSTGRES_PASSWORD="$secret" postgres:17-alpine > /dev/null
+copy() { docker run --rm --network uh-one-move -v uh-one-data:/data -e DB_HOST=uh-one-pg -e DB_PASSWORD="$secret" "$image" copy-to-postgres "$@"; }
+copy > /tmp/uh-answer 2>&1 && fail "it copies a file that is in use"
+grep -q "stop UptimeHub first" /tmp/uh-answer || fail "it doesn't say that UptimeHub is running: $(cat /tmp/uh-answer)"
+docker rm -f uh-one > /dev/null # not a clean stop, so a part of the data is next to the file
+copy || fail "the copy failed" uh-one-pg
+in_postgres() { docker exec uh-one-pg psql -U uptimehub -qAt -c "$1"; }
+[ "$(in_postgres 'SELECT count(*) > 0 FROM check_results')" = t ] || fail "the checks are missing" uh-one-pg
+docker run -d --name uh-one --network uh-one-move -v uh-one-data:/data -e DB_HOST=uh-one-pg -e DB_PASSWORD="$secret" -p 18082:8080 "$image" > /dev/null
+wait_for "$base" || fail "it did not become ready with PostgreSQL"
+[ "$(known)" = "$before" ] || fail "PostgreSQL has other services or incidents, or the session ended"
+sign_in "$base" correct-horse-1 > /dev/null || fail "the password is gone"
+service_is Shop up || fail "the service is not checked"
+if docker logs uh-one 2>&1 | grep -qi "generated admin password"; then fail "it started as a new install"; fi
+copy > /tmp/uh-answer 2>&1 && fail "a second copy went over the data"
+grep -q "already has data" /tmp/uh-answer || fail "it doesn't say why it copies nothing: $(cat /tmp/uh-answer)"
+copy --once || fail "--once minds a copy that is there"
+[ "$(known)" = "$before" ] || fail "the second copy changed something"
+docker rm -f uh-one uh-one-pg > /dev/null
+with_version "$image"
+[ "$(known)" = "$before" ] || fail "the file is not what it was"
+docker rm -f uh-one > /dev/null
+docker network rm uh-one-move > /dev/null
+docker volume rm uh-one-data > /dev/null
 
 echo "── What a good answer looks like"
 # A network without a way out, and the internet through a second one, which can be unplugged

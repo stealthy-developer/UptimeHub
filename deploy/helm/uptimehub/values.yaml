@@ -53,7 +53,7 @@ master:
   internetCheck: ""
   agentOfflineAfter: 180  # seconds without a heartbeat before an agent is marked offline
 
-  # Secrets: JWT_SECRET (required, 32+ chars) and ADMIN_PASSWORD (optional;
+  # Secrets: JWT_SECRET (32+ chars) and ADMIN_PASSWORD (optional;
   # empty = a random password is printed once in the master logs on first
   # start). Either set them here or point to an existing Secret that has the
   # keys JWT_SECRET and (optionally) ADMIN_PASSWORD.
@@ -212,12 +212,16 @@ ingress:
 # The lightest choice for a small install: the master keeps its data in one
 # file on a volume, and no PostgreSQL runs (the two sections below are then
 # ignored). Choose it for a new install. Turning it on later starts empty: it
-# doesn't copy what is in PostgreSQL.
+# doesn't copy what is in PostgreSQL. The other way round works, see
+# docs/operations.md: turn it off, and copyToPostgresql on.
 sqlite:
   enabled: false
   size: 2Gi             # 100 services checked every 30 seconds need less than 1 GB
   storageClass: ""      # empty = cluster default; use a disk, not NFS
   existingClaim: ""     # use this PersistentVolumeClaim instead of a new one
+  # Copies the file into PostgreSQL before the master starts, once. Needs
+  # enabled=false and an empty database. The volume stays as it is.
+  copyToPostgresql: false
 
 # Bundled single-instance PostgreSQL. Fine for small installs and trials;
 # for production consider a managed database (set enabled=false and fill

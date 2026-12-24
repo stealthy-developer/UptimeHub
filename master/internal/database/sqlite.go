@@ -2,16 +2,15 @@ package database
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
 	"database/sql/driver"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -33,25 +32,44 @@ func init() {
 
 // OpenSQLite opens the database file at path and creates it if needed
 func OpenSQLite(path string, cfg *gorm.Config) (*gorm.DB, error) {
+	// One connection writes at a time; a few let pages load meanwhile
+	return openSQLite(path, cfg, 4,
+		"busy_timeout(10000)",      // wait for another write instead of failing
+		"auto_vacuum(incremental)", // only works before the first table exists
+		"journal_mode(WAL)",        // reading goes on during a write
+	)
+}
+
+// OpenSQLiteAlone opens a database file that nobody else has open, and keeps
+// everybody else out until it is closed. It fails while UptimeHub is running
+// with that file.
+func OpenSQLiteAlone(path string, cfg *gorm.Config) (*gorm.DB, error) {
+	// The driver sorts these by name. The lock only keeps others out when
+	// nothing has read the file before it is asked for, as auto_vacuum and
+	// journal_mode would. The file knows about both already.
+	db, err := openSQLite(path, cfg, 1, "busy_timeout(2000)", "locking_mode(EXCLUSIVE)")
+	if err != nil && strings.Contains(err.Error(), "locked") {
+		return nil, fmt.Errorf("something else is using %s: stop UptimeHub first", path)
+	}
+	return db, err
+}
+
+func openSQLite(path string, cfg *gorm.Config, connections int, pragmas ...string) (*gorm.DB, error) {
 	if dir := filepath.Dir(path); dir != "." {
 		if err := os.MkdirAll(dir, 0o750); err != nil {
 			return nil, fmt.Errorf("create the folder of the database file: %w", err)
 		}
 	}
-	params := url.Values{"_txlock": {"immediate"}, "_pragma": {
-		"busy_timeout(10000)",      // wait for another write instead of failing
-		"auto_vacuum(incremental)", // only works before the first table exists
-		"journal_mode(WAL)",        // reading goes on during a write
+	params := url.Values{"_txlock": {"immediate"}, "_pragma": append(pragmas,
 		"synchronous(NORMAL)",
 		"foreign_keys(1)",
-	}}
+	)}
 	pool, err := sql.Open(sqliteDriver, "file:"+(&url.URL{Path: path}).EscapedPath()+"?"+params.Encode())
 	if err != nil {
 		return nil, err
 	}
-	// One connection writes at a time; a few let pages load meanwhile
-	pool.SetMaxOpenConns(4)
-	pool.SetMaxIdleConns(2)
+	pool.SetMaxOpenConns(connections)
+	pool.SetMaxIdleConns(min(connections, 2))
 
 	cfg.CreateBatchSize = 1000 // SQLite allows about 32,000 values in a statement
 	db, err := gorm.Open(&gormsqlite.Dialector{Conn: pool}, cfg)
@@ -229,19 +247,4 @@ func (r timeRows) Next(dest []driver.Value) error {
 		}
 	}
 	return nil
-}
-
-// StoredSecret returns the secret kept in the database file under name. It is
-// random and made the first time.
-func StoredSecret(db *gorm.DB, name string) (string, error) {
-	random := make([]byte, 32)
-	if _, err := rand.Read(random); err != nil {
-		return "", err
-	}
-	if err := db.Exec("INSERT INTO settings (name, value) VALUES (?, ?) ON CONFLICT DO NOTHING", name, hex.EncodeToString(random)).Error; err != nil {
-		return "", err
-	}
-	var secret string
-	err := db.Raw("SELECT value FROM settings WHERE name = ?", name).Row().Scan(&secret)
-	return secret, err
 }

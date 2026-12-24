@@ -77,7 +77,7 @@ should follow what you deploy.
 - **Certificate warnings** 14, 7, 3 and 1 days before a TLS certificate runs out
 - **Fire drill:** play an outage and see which alerts arrive, and how fast
 - **The reason it's down:** "Connection refused", "HTTP 503" or "TLS certificate expired" in the alert and the incident, with the full error, recent failures and response times on each service's page
-- **Alerts:** email, Slack, Discord, Telegram, Microsoft Teams, ntfy (push on your phone) and webhooks, with a test button for each channel
+- **Alerts:** email, Slack, Discord, Telegram, Microsoft Teams, ntfy (push on your phone) and [webhooks](docs/webhooks.md), with a test button for each channel
 - **Prometheus and Grafana:** metrics for every service, a ready-made dashboard and alert rules, so Alertmanager can reach PagerDuty, Opsgenie and the rest ([how](docs/prometheus-grafana.md))
 - **Dead agent detection:** an agent that stops reporting is marked offline, its services show "unknown", and you get an alert
 - **Maintenance windows:** no incidents, alerts or downtime while planned work is going on, once or every day, week or month
@@ -92,6 +92,7 @@ should follow what you deploy.
 - **Safe to open to the internet:** sessions that scripts can't read, limits on guessing passwords that can't lock you out, and pages that run only their own scripts ([checklist](docs/operations.md#before-you-open-it-to-the-internet))
 - **Single sign-on** with a company login: Keycloak, Authentik, Okta, Entra ID, Google or any other OpenID Connect provider ([how](docs/single-sign-on.md))
 - **API keys** for scripts and pipelines, read-only or not, with an end date
+- **Stable:** settings, API and webhooks that [keep working in every 1.x version](docs/stability.md), and one command that [moves the data from the file to PostgreSQL](docs/operations.md#move-from-the-file-to-postgresql)
 - **Ready to operate:** Helm charts, health probes, JSON logs, versioned database migrations, an [OpenAPI spec](docs/openapi.yaml)
 
 <img src="docs/images/admin-outage.png" alt="Two services that failed together, with the new version that was started 4 minutes before" width="800">
@@ -187,7 +188,8 @@ page to check, a name or the status page, are in
 [docs/architecture.md](docs/architecture.md#docker-containers).
 
 Prefer PostgreSQL? [`deploy/docker/compose.yaml`](deploy/docker/compose.yaml)
-runs UptimeHub with a database server.
+runs UptimeHub with a database server. You can also start with the file and
+[move later](docs/operations.md#move-from-the-file-to-postgresql).
 
 ### Watch a backup
 
@@ -353,14 +355,15 @@ detail, with a sequence diagram and the status rules, is in
 ## Configuration
 
 The master is configured with environment variables. [.env.example](.env.example)
-lists all of them; the main ones:
+lists all of them; the main ones are below. Their names and meanings, like those of the API, the Helm
+values and the file, [stay the same in 1.x](docs/stability.md).
 
 | Variable | Default | Notes |
 |----------|---------|-------|
-| `APP_ENV` | `development`; `production` with a data file | Any value but `development` turns on production checks |
+| `APP_ENV` | `production` | `development` is for trying things out: weak secrets are allowed, and the first password is `admin123` |
 | `DB_DRIVER` | `auto` in the image | `postgres`, `sqlite`, or `auto`: PostgreSQL when a `DB_*` setting is there, otherwise the file `/data/uptimehub.db` |
 | `DOCKER_HOST` | empty | Docker server whose containers are watched, such as `tcp://docker-reader:2375` |
-| `JWT_SECRET` | none | **Required in production with PostgreSQL**, 32+ characters (`openssl rand -hex 32`). With a data file, one is made and kept there |
+| `JWT_SECRET` | made and kept in the database | Signs sessions; your own needs 32+ characters (`openssl rand -hex 32`) |
 | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin@uptimehub.local` / generated | First admin; in production a random password is printed once in the logs |
 | `CHECK_RETENTION_DAYS` | `90` | Days check results are kept; uptime history is kept forever |
 | `RAW_CHECK_DAYS` | `7` | Full days every single result is kept, before results are summed up in steps of 15 minutes |
@@ -401,8 +404,9 @@ itself. The whole HTTP API is described in [docs/openapi.yaml](docs/openapi.yaml
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
 
-- [ ] 1.0: settings, API and database that stay stable
-- [ ] A tool to move from the data file to PostgreSQL
+- [ ] Checks of public sites from several places
+- [ ] "I'm on it": tell the team that somebody looks after an outage
+- [ ] Ping checks, and pages in more languages
 
 ## Contributing
 

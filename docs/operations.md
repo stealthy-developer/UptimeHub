@@ -29,6 +29,9 @@ helm upgrade uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --versi
 Upgrade the server before the agents. An older agent keeps working with a newer
 server; **Admin → Agents** says which ones are behind.
 
+From 1.0 on, an upgrade within 1.x doesn't need changes to your setup or your scripts:
+[what stays the same](stability.md).
+
 To go back, start the old version again. The upgrade notes say when that isn't
 possible.
 
@@ -80,10 +83,56 @@ docker compose start master
 
 With Helm, stop and start it with
 `kubectl scale -n uptimehub deploy/uptimehub-master --replicas=0` (and `1`), and
-load the file with `kubectl exec -i`. Keep `JWT_SECRET` too, or everybody has to
+load the file with `kubectl exec -i`. If you set `JWT_SECRET`, keep it too, or everybody has to
 sign in again.
 
 Try a restore once before you need it.
+
+## Move from the file to PostgreSQL
+
+For when one server becomes a cluster, or your databases should all be in one place. Everything comes
+along: history, users, alert channels, API keys, agents and sessions.
+
+- PostgreSQL gets all of it or, when something goes wrong, nothing. The database has to be empty, so
+  nothing in it can be overwritten.
+- The file stays as it is, and you can go back to it. What happens after the move is only in PostgreSQL, though.
+- UptimeHub is stopped in the meantime. A server with 100 services takes less than a minute.
+- There is no way back from PostgreSQL to a file.
+
+[Make a backup](#back-up-and-restore) first, as before an upgrade.
+
+### One container
+
+`copy-to-postgres` reads the file in the volume and takes the same `DB_*` settings as UptimeHub itself. With a database
+`uptimehub` that a user `uptimehub` owns on `db.example.com`:
+
+```bash
+docker stop uptimehub
+docker run --rm -v uptimehub:/data \
+  -e DB_HOST=db.example.com -e DB_USER=uptimehub -e DB_PASSWORD=... -e DB_NAME=uptimehub -e DB_SSLMODE=require \
+  ghcr.io/stealthy-developer/uptimehub-master:latest copy-to-postgres
+```
+
+It lists every table with its number of rows. Then start UptimeHub with those settings too:
+
+```bash
+docker rm uptimehub
+docker run -d --name uptimehub ... -e DB_HOST=db.example.com -e DB_USER=uptimehub ...
+```
+
+### Helm
+
+```bash
+helm upgrade uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version X.Y.Z -n uptimehub --reuse-values \
+  --set sqlite.enabled=false --set sqlite.copyToPostgresql=true
+```
+
+This starts the chart's PostgreSQL, or uses yours with `postgresql.enabled=false` and `externalDatabase.*`, and copies
+the file before the new pod starts. If the pod doesn't start,
+`kubectl logs -n uptimehub deploy/uptimehub-master -c copy-to-postgres` says why, and `helm rollback` goes back to the file.
+A restart doesn't copy again.
+
+When all is well, set `sqlite.copyToPostgresql=false`. The volume `uptimehub-master-data` stays until you delete it.
 
 ## A lost password
 
@@ -145,7 +194,7 @@ status.example.com {
 
 - [ ] HTTPS, by a proxy
 - [ ] Your own admin password, or [single sign-on](single-sign-on.md)
-- [ ] `APP_ENV=production` and a random `JWT_SECRET` with PostgreSQL (the Helm chart and a data file take care of it)
+- [ ] No `APP_ENV=development`, which is for trying things out: it allows a weak `JWT_SECRET`, and the first password is `admin123`
 - [ ] `viewer` accounts for people who only look, and API keys instead of passwords in scripts
 - [ ] Only the services on the status page that everybody may know about
 - [ ] With [news by email](visitor-emails.md): a test email that didn't end up as spam, and a word about it in your privacy policy if you need one

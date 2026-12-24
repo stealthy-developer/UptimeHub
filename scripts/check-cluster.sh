@@ -3,7 +3,8 @@
 # given release to it, the way people do: with Helm, and an agent that finds a
 # labelled Service. Then it breaks that service with a new version and looks
 # whether the incident says so. The fresh install gets its services from a file
-# in the chart's values. Needs Docker, kind, kubectl, helm and jq.
+# in the chart's values. A third install moves from its file to PostgreSQL.
+# Needs Docker, kind, kubectl, helm and jq.
 #
 #   ./scripts/check-cluster.sh 0.3.0
 set -euo pipefail
@@ -17,7 +18,7 @@ trap 'kill $(jobs -p) 2> /dev/null || true; kind delete cluster --name $cluster 
 fail() {
   echo "::error::$1"
   kubectl get pods -A || true
-  for ns in fresh upgraded; do
+  for ns in fresh upgraded moved; do
     for app in $(kubectl -n "$ns" get deploy,sts -o name 2> /dev/null); do echo "── $ns $app"; kubectl -n "$ns" logs "$app" --tail 30 2>&1 | grep -vi password || true; done
   done
   exit 1
@@ -68,8 +69,12 @@ echo "── Fresh installs of $version and $last"
 file='{"services":[{"name":"Itself","url":"http://localhost:8080/livez","interval":"10s"}]}'
 helm install uptimehub deploy/helm/uptimehub -n fresh --create-namespace --wait --timeout 4m --set-json "config=$file" > /dev/null &
 fresh=$!
+before_move=0.11.0
+helm install uptimehub oci://$registry/charts/uptimehub --version $before_move -n moved --create-namespace --wait --timeout 4m --set sqlite.enabled=true > /dev/null 2>&1 &
+moved=$!
 helm install uptimehub oci://$registry/charts/uptimehub --version "$last" -n upgraded --create-namespace --wait --timeout 4m > /dev/null 2>&1 || fail "$last did not install"
 wait $fresh || fail "$version did not install"
+wait $moved || fail "$before_move did not install"
 restarts=$(kubectl -n fresh get pods -l app.kubernetes.io/component=master -o jsonpath='{.items[0].status.containerStatuses[0].restartCount}')
 [ "$restarts" = 0 ] || fail "the master restarted $restarts times while the database was starting"
 echo "   the master waited for the database"
@@ -119,6 +124,26 @@ pod=$(kubectl -n fresh get pods -l app.kubernetes.io/component=master --field-se
 helm upgrade uptimehub deploy/helm/uptimehub -n fresh --reuse-values --wait --timeout 4m --set-json "config=${file/Itself/Renamed}" > /dev/null
 wait_for 150 "a changed file counts" from_file Renamed
 [ "$pod" = "$(kubectl -n fresh get pods -l app.kubernetes.io/component=master --field-selector status.phase=Running -o name)" ] || fail "changing the file restarted the master"
+
+echo "── From the file to PostgreSQL"
+password=
+open_master moved 18092
+self=$(api /api/admin/agents | jq -r '.[] | select(.built_in) | .id')
+api /api/admin/services -o /dev/null -d "{\"name\":\"Itself\",\"type\":\"http\",\"url\":\"http://localhost:8080/livez\",\"agent_id\":\"$self\",\"check_interval\":10}"
+what() { api /api/admin/services | jq -S '[.[] | {id, name, type, url, agent_id}]'; }
+in_file=$(what)
+helm upgrade uptimehub deploy/helm/uptimehub -n moved --reuse-values --wait --timeout 4m --set sqlite.enabled=false --set sqlite.copyToPostgresql=true > /dev/null || fail "the move failed"
+wait_for 60 "still signed in, with PostgreSQL" api /api/admin/me
+kubectl -n moved get statefulset uptimehub-postgresql > /dev/null || fail "there is no PostgreSQL"
+[ "$in_file" = "$(what)" ] || fail "the move changed services"
+itself_is_up() { [ "$(api /api/admin/services | jq -r '.[].status')" = up ]; }
+wait_for 60 "the service is checked" itself_is_up
+kubectl -n moved rollout restart deploy/uptimehub-master > /dev/null
+kubectl -n moved rollout status deploy/uptimehub-master --timeout 2m > /dev/null || fail "a restart copies again"
+helm upgrade uptimehub deploy/helm/uptimehub -n moved --reuse-values --wait --timeout 4m --set sqlite.copyToPostgresql=false > /dev/null
+wait_for 60 "the same without the old volume" api /api/admin/me
+[ "$in_file" = "$(what)" ] || fail "something is gone after the move"
+kubectl -n moved get pvc uptimehub-master-data > /dev/null || fail "the volume with the file is gone"
 base=$main_base token=$main_token
 
 echo "── A new version that doesn't work"

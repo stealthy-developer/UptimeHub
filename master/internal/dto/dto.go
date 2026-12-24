@@ -244,12 +244,12 @@ type StatusCopyResponse struct {
 }
 
 type UpdateSiteRequest struct {
-	Title       string `json:"title"`
-	Description string `json:"description"`
-	Homepage    string `json:"homepage"`
-	Color       string `json:"color"`
+	Title       *string `json:"title"`
+	Description *string `json:"description"`
+	Homepage    *string `json:"homepage"`
+	Color       *string `json:"color"`
 
-	ResponseTimes bool `json:"response_times"`
+	ResponseTimes *bool `json:"response_times"`
 }
 
 type CreateServiceRequest struct {
@@ -371,10 +371,18 @@ type ServiceUptime struct {
 }
 
 type CreateChannelRequest struct {
-	Name    string                 `json:"name"`
+	Name    string                 `json:"name" binding:"required,max=255"`
 	Type    string                 `json:"type"`
 	Config  map[string]interface{} `json:"config"`
 	Enabled *bool                  `json:"enabled"` // defaults to true
+}
+
+type UpdateChannelRequest struct {
+	Name *string `json:"name" binding:"omitempty,min=1,max=255"`
+	Type *string `json:"type"`
+	// Config replaces all of it. A secret that is sent back masked is kept.
+	Config  map[string]interface{} `json:"config"`
+	Enabled *bool                  `json:"enabled"`
 }
 
 // DrillRequest picks the service whose outage is played
@@ -431,12 +439,21 @@ type CreateMaintenanceRequest struct {
 	TimeZone string `json:"time_zone"`
 }
 
+type UpdateMaintenanceRequest struct {
+	Title          *string      `json:"title" binding:"omitempty,min=1,max=500"`
+	Description    *string      `json:"description"`
+	ServiceIDs     *[]uuid.UUID `json:"service_ids"`
+	ScheduledStart *time.Time   `json:"scheduled_start"`
+	ScheduledEnd   *time.Time   `json:"scheduled_end"`
+	Repeats        *string      `json:"repeats"`
+	TimeZone       *string      `json:"time_zone"`
+}
+
 // ─── Public DTOs ────────────────────────────────────────────────────
 
 type PublicServiceStatus struct {
 	ID        uuid.UUID         `json:"id"`
 	Name      string            `json:"name"`
-	Type      string            `json:"type"`
 	Status    string            `json:"status"`
 	GroupName string            `json:"group_name"`
 	UptimePct *float64          `json:"uptime_pct"` // null until there is data

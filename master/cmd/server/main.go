@@ -71,7 +71,7 @@ func main() {
 	}
 
 	if cfg.JWTSecret == "" {
-		// Only with a database file: kept there, so sessions outlive a restart
+		// One of our own, kept in the database so that sessions outlive a restart
 		if cfg.JWTSecret, err = database.StoredSecret(db, "jwt_secret"); err != nil {
 			log.Fatalf("❌ Reading the session secret failed: %v", err)
 		}

@@ -24,6 +24,11 @@ const usage = `Usage:
   server                 run UptimeHub
   server backup FILE     copy the database file while UptimeHub is running;
                          "-" writes the copy to the standard output
+  server copy-to-postgres [--once]
+                         copy everything in the database file (SQLITE_PATH) to
+                         an empty PostgreSQL database (DB_HOST, DB_PASSWORD and
+                         so on), while UptimeHub is stopped. The file stays.
+                         With --once, a copy that is already there is fine
   server reset-password [EMAIL]
                          give a user a new password and print it; without
                          EMAIL the first admin (ADMIN_EMAIL)
@@ -40,6 +45,8 @@ func runCommand(name string, args []string) error {
 	switch {
 	case name == "backup" && len(args) == 1:
 		return backup(cfg, args[0])
+	case name == "copy-to-postgres" && (len(args) == 0 || (len(args) == 1 && args[0] == "--once")):
+		return copyToPostgres(cfg, len(args) == 1)
 	case name == "reset-password" && len(args) <= 1:
 		email := cfg.AdminEmail
 		if len(args) == 1 {
@@ -149,6 +156,48 @@ func backup(cfg *config.Config, file string) error {
 	defer saved.Close()
 	_, err = io.Copy(os.Stdout, saved)
 	return err
+}
+
+// copyToPostgres moves an install from its file to a PostgreSQL server
+func copyToPostgres(cfg *config.Config, once bool) error {
+	if cfg.DBDriver != config.Postgres {
+		return errors.New("tell where the PostgreSQL database is: DB_HOST, DB_USER, DB_PASSWORD and DB_NAME")
+	}
+	quiet := func() *gorm.Config { return &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)} }
+	to, err := database.Open(cfg, quiet())
+	if err != nil {
+		return err
+	}
+	if once {
+		if copied, err := database.WasCopied(to); err != nil {
+			return err
+		} else if copied {
+			fmt.Println("The data is in PostgreSQL already")
+			return nil
+		}
+	}
+
+	if _, err := os.Stat(cfg.SQLitePath); err != nil { // opening would create a missing file
+		return fmt.Errorf("no database file: %w", err)
+	}
+	from, err := database.OpenSQLiteAlone(cfg.SQLitePath, quiet())
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Copying %s to the database %s on %s\n", cfg.SQLitePath, cfg.DBName, cfg.DBHost)
+	err = database.CopyToPostgres(from, to, func(table string, rows int64) { fmt.Printf("  %-22s %d rows\n", table, rows) })
+	if pool, poolErr := from.DB(); poolErr == nil {
+		pool.Close()
+	}
+	if errors.Is(err, database.ErrNotEmpty) {
+		return fmt.Errorf("%w. Give DB_NAME an empty database", err)
+	}
+	if err != nil {
+		return fmt.Errorf("nothing was copied: %w", err)
+	}
+	fmt.Println("Everything is in PostgreSQL. Start UptimeHub with the same DB_* settings.")
+	fmt.Println("The file is still there. Nothing that happens from now on gets into it.")
+	return nil
 }
 
 func healthcheck(url string) error {

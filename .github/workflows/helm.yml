@@ -61,6 +61,19 @@ jobs:
           test "$(yq 'select(.kind == "Deployment") | .spec.template.spec.volumes[] | select(.name == "data") | .persistentVolumeClaim.claimName' /tmp/sqlite.yaml)" = t-uptimehub-master-data
           test "$(yq 'select(.kind == "Deployment") | .spec.template.spec.securityContext.fsGroup' /tmp/sqlite.yaml)" = 65532
           if helm template t deploy/helm/uptimehub --set sqlite.enabled=true --set master.replicaCount=2 > /dev/null 2>&1; then echo "::error::two masters on one file"; exit 1; fi
+      - name: From the file to PostgreSQL
+        run: |
+          helm template t deploy/helm/uptimehub --set sqlite.copyToPostgresql=true > /tmp/move.yaml
+          pod() { yq "select(.kind == \"Deployment\") | .spec.template.spec | $1" /tmp/move.yaml; }
+          test "$(pod '.initContainers[0].args | join(" ")')" = "copy-to-postgres --once"
+          test "$(pod '.initContainers[0].env[] | select(.name == "DB_HOST") | .value')" = t-uptimehub-postgresql
+          test "$(pod '.containers[0].env[] | select(.name == "DB_DRIVER") | .value')" = postgres
+          test "$(pod '.containers[0].volumeMounts[] | select(.name == "data") | .name')" = ""
+          test "$(pod '.volumes[] | select(.name == "data") | .persistentVolumeClaim.claimName')" = t-uptimehub-master-data
+          test "$(pod '.securityContext.fsGroup')" = 65532
+          test "$(yq 'select(.kind == "PersistentVolumeClaim") | .metadata.annotations."helm.sh/resource-policy"' /tmp/move.yaml)" = keep
+          if helm template t deploy/helm/uptimehub | grep -q "initContainers\|PersistentVolumeClaim$"; then echo "::error::on by default"; exit 1; fi
+          if helm template t deploy/helm/uptimehub --set sqlite.copyToPostgresql=true --set sqlite.enabled=true > /dev/null 2>&1; then echo "::error::in both places at once"; exit 1; fi
       - name: The agent reads workloads only when asked to
         run: |
           render() { helm template t "$@" | yq 'select(.kind == "ClusterRole") | .rules[].resources[]'; }
@@ -138,4 +151,4 @@ jobs:
             --set metrics.grafanaDashboard.enabled=true \
             | ./kubeconform -strict -summary
           helm template t deploy/helm/uptimehub --set sqlite.enabled=true | ./kubeconform -strict -summary
-          ./kubeconform -strict -summary /tmp/mail.yaml /tmp/config.yaml
+          ./kubeconform -strict -summary /tmp/mail.yaml /tmp/config.yaml /tmp/move.yaml

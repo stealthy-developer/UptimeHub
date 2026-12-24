@@ -150,7 +150,12 @@ func (h *PublicHandler) ServiceHistory(c *gin.Context) {
 		return
 	}
 
-	history := h.getDailyHistory(id, historyDays)
+	history, err := h.getDailyHistory(id, historyDays)
+	if err != nil {
+		log.Printf("Error reading the history of service %s: %v", id, err)
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load the history"})
+		return
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"service": dto.PublicServiceStatus{
@@ -248,11 +253,32 @@ func (h *PublicHandler) Maintenance(c *gin.Context) {
 	c.JSON(http.StatusOK, windows)
 }
 
+// publicMaintenance leaves out maintenance that is only about private
+// services, and doesn't tell the IDs of private ones
 func publicMaintenance(db *gorm.DB) ([]models.MaintenanceWindow, error) {
 	now := time.Now()
-	windows := []models.MaintenanceWindow{}
-	err := db.Where("scheduled_end > ?", now).Order("scheduled_start ASC").Find(&windows).Error
-	return slices.DeleteFunc(windows, func(w models.MaintenanceWindow) bool { return services.AnnouncedFrom(w).After(now) }), err
+	var windows []models.MaintenanceWindow
+	if err := db.Where("scheduled_end > ?", now).Order("scheduled_start ASC").Find(&windows).Error; err != nil {
+		return nil, err
+	}
+	var public []uuid.UUID
+	if err := db.Model(&models.Service{}).Where("is_public = true").Pluck("id", &public).Error; err != nil {
+		return nil, err
+	}
+	shown := make([]models.MaintenanceWindow, 0, len(windows))
+	for _, w := range windows {
+		if services.AnnouncedFrom(w).After(now) {
+			continue
+		}
+		if len(w.ServiceIDs) > 0 { // none stands for every service
+			w.ServiceIDs = slices.DeleteFunc(w.ServiceIDs, func(id uuid.UUID) bool { return !slices.Contains(public, id) })
+			if len(w.ServiceIDs) == 0 {
+				continue
+			}
+		}
+		shown = append(shown, w)
+	}
+	return shown, nil
 }
 
 // averageUptime returns the average daily uptime of one or more services over
@@ -273,19 +299,21 @@ func (h *PublicHandler) averageUptime(serviceIDs ...uuid.UUID) *float64 {
 }
 
 // getDailyHistory returns daily uptime data for a service
-func (h *PublicHandler) getDailyHistory(serviceID uuid.UUID, days int) []dto.UptimeDayStatus {
+func (h *PublicHandler) getDailyHistory(serviceID uuid.UUID, days int) ([]dto.UptimeDayStatus, error) {
 	since := time.Now().AddDate(0, 0, -days)
 
 	var aggregations []models.UptimeAggregation
-	h.db.Where("service_id = ? AND period_type = 'daily' AND period_start > ?", serviceID, since).
+	if err := h.db.Where("service_id = ? AND period_type = 'daily' AND period_start > ?", serviceID, since).
 		Order("period_start ASC").
-		Find(&aggregations)
+		Find(&aggregations).Error; err != nil {
+		return nil, err
+	}
 
 	history := make([]dto.UptimeDayStatus, 0, len(aggregations))
 	for _, agg := range aggregations {
 		history = append(history, dayStatus(agg))
 	}
-	return history
+	return history, nil
 }
 
 func dayStatus(day models.UptimeAggregation) dto.UptimeDayStatus {

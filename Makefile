@@ -44,7 +44,7 @@ web: ## Build the web pages into the master (then `make master-run` serves them)
 	cp -R frontend/out/. master/internal/web/dist/
 
 master-run: ## Run the master server locally, with the database from `make db-up`
-	cd master && go run ./cmd/server
+	cd master && APP_ENV=development go run ./cmd/server
 
 master-run-file: ## Run the master server locally with its data in master/uptimehub.db
 	cd master && APP_ENV=development DB_DRIVER=sqlite go run ./cmd/server

@@ -1,4 +1,4 @@
-{{- if and (include "uptimehub.sqlite" .) (not .Values.sqlite.existingClaim) }}
+{{- if and (include "uptimehub.dataVolume" .) (not .Values.sqlite.existingClaim) }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -8,7 +8,7 @@ metadata:
     {{- include "uptimehub.labels" . | nindent 4 }}
     app.kubernetes.io/component: master
   annotations:
-    # Uninstalling the release keeps the data
+    # Uninstalling the release, or moving to a database server, keeps the data
     helm.sh/resource-policy: keep
 spec:
   accessModes: [ReadWriteOnce]

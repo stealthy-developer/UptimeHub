@@ -1,8 +1,7 @@
 # UptimeHub on one server, without Kubernetes: the master (status page, admin
 # pages, API and checks) and its PostgreSQL database.
 #
-#   echo "JWT_SECRET=$(openssl rand -hex 32)" > .env
-#   echo "DB_PASSWORD=$(openssl rand -hex 16)" >> .env
+#   echo "DB_PASSWORD=$(openssl rand -hex 16)" > .env
 #   docker compose up -d
 #   docker compose logs master | grep -i "admin password"
 #
@@ -18,7 +17,8 @@ services:
       - "${UPTIMEHUB_PORT:-8080}:8080"
     environment:
       APP_ENV: production
-      JWT_SECRET: ${JWT_SECRET:?put JWT_SECRET in .env, see the top of this file}
+      # Signs sessions. Empty: UptimeHub makes one and keeps it in the database
+      JWT_SECRET: ${JWT_SECRET:-}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@uptimehub.local}
       PUBLIC_URL: ${PUBLIC_URL:-}
       # A copy of the status page for when this server is down, see

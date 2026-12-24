@@ -39,7 +39,6 @@ services:
       - DB_PASSWORD=uptimehub_secret
       - DB_NAME=uptimehub
       - DB_SSLMODE=disable
-      - JWT_SECRET=dev-jwt-secret-change-in-production
       - CORS_ORIGINS=http://localhost:3000
       - PUBLIC_URL=http://localhost:8080
       # Adds every service by name to /metrics, which anyone who can reach

@@ -2,11 +2,12 @@
 
 ## Supported versions
 
-UptimeHub is young. Security fixes go into the latest release and `main`.
+Security fixes go into the latest release and `main`. Upgrades within 1.x are
+[safe to take](docs/stability.md).
 
 | Version | Supported |
 |---------|-----------|
-| Latest release (0.x) | Yes |
+| Latest release (1.x) | Yes |
 | Older releases | No, please upgrade |
 
 ## Reporting a vulnerability
@@ -40,7 +41,8 @@ vulnerabilities in dependencies that UptimeHub doesn't use in an affected way
 
 ## Running UptimeHub safely
 
-- Set `APP_ENV=production` and a random `JWT_SECRET` of at least 32 characters.
+- Don't set `APP_ENV=development` on a server that others can reach. It allows a weak
+  `JWT_SECRET`, and the first password is `admin123`.
 - Change or set the first admin password (`ADMIN_PASSWORD`); in production a
   random one is printed once to the logs.
 - Put the master behind a proxy with HTTPS before other people use it. It
