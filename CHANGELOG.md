@@ -2,10 +2,59 @@
 
 All notable changes to UptimeHub are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0, minor
-versions may include breaking changes; they are called out under **Changed**.
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+[What stays the same in 1.x](docs/stability.md) says what you can build on.
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-24
+
+From now on, your setup, scripts and dashboards keep working with every 1.x version. This is the
+[promise](docs/stability.md), and this version fixes what would have been in its way.
+
+### Upgrade notes
+
+With the Helm chart, the Docker Compose files from here or a data file, nothing has to be changed. Look at these if you:
+
+- **run the server with PostgreSQL in your own way, without `APP_ENV`.** It now means `production`. Without a `JWT_SECRET`,
+  everybody signs in again once, and the server refuses one that is short or an example. If it made its first user with
+  `admin123` as the password and you never changed that, do it now: **Admin → Account**.
+- **have a setting that makes no sense**, such as `CERT_WARN_DAYS=two weeks`. It used to be ignored in silence. Now the server or
+  the agent doesn't start and says which one it is. An empty setting still means the default.
+- **use the API in scripts:**
+  - `PUT` for the status page, a maintenance window or an alert channel leaves alone what you leave out. Send an empty value to clear
+    something.
+  - Deleting a service, an agent group or an alert channel that isn't there answers 404 instead of 200.
+  - An alert channel with a missing or unknown setting is a 400. Before, only its first alert showed that.
+  - `/api/status/{id}/history` no longer has `service.type`, and neither has `/api/status`. It was always empty.
+  - `/api/maintenance` leaves out private services, and maintenance that is only about those.
+
+Upgrades from any version since 0.1.0 work. **Going back to 0.11.0** works too. With PostgreSQL, set `JWT_SECRET` for it.
+
+**Not tried with real accounts yet:** alerts through Slack, Discord, Telegram, Microsoft Teams and ntfy; signing in with Okta, Entra ID
+and Google; the copy of the status page at a cloud provider; emails to visitors through a mail provider. The tests
+use stand-ins that follow each one's documentation. If one of them doesn't work for you, please
+[tell us](https://github.com/stealthy-developer/UptimeHub/issues). For alerts, the test button of a channel shows it.
+
+### Added
+
+- **Move from the file to PostgreSQL** ([how](docs/operations.md#move-from-the-file-to-postgresql)) with all history, users and
+  settings: `copy-to-postgres` in the container, or `sqlite.copyToPostgresql` in the Helm chart. PostgreSQL gets everything or nothing, and
+  the file stays as it is.
+- **[What stays the same in 1.x](docs/stability.md):** settings, Helm values, the file, the API, webhooks, labels and metrics.
+- **[What a webhook gets](docs/webhooks.md)**, field by field.
+- `JWT_SECRET` is optional with PostgreSQL too. Without one, UptimeHub makes a secret and keeps it in the database.
+- Settings in seconds also take a time, such as `5m`.
+
+### Changed
+
+- `APP_ENV` is `production` unless it says `development`, with PostgreSQL as with a file.
+- The agent no longer reads `DEFAULT_RETRIES` and `FAILURE_THRESHOLD`, which did nothing. Each service has its own.
+
+### Fixed
+
+- A database password with a space or a quote in it works.
+- `/api/status/{id}/history` answers with an error when the database fails, and not with an empty history.
 
 ## [0.11.0] - 2026-12-24
 
@@ -553,7 +602,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.11.0...v1.0.0
 [0.11.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.8.0...v0.9.0

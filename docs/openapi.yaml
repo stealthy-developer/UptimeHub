@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 0.11.0
+  version: 1.0.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -21,7 +21,13 @@ info:
       needs the `admin` role (403). API keys can't call the endpoints for
       users, passwords and API keys (403).
 
-    Errors use the `Error` schema with an HTTP 4xx/5xx status. A request can
+    What is in here [stays the same in 1.x](https://github.com/stealthy-developer/UptimeHub/blob/main/docs/stability.md):
+    addresses, fields and what they mean. New fields and new values can come
+    with any version, so ignore what you don't know. A `PUT` leaves alone what
+    a request leaves out; send an empty value to clear something.
+
+    Errors use the `Error` schema with an HTTP 4xx/5xx status. Look at the
+    status; the texts are for people and can change. A request can
     have 1 MB (agents: 32 MB, before signing in: 64 KB); more is a 413.
   license:
     name: MIT
@@ -148,6 +154,7 @@ paths:
                     items: { $ref: "#/components/schemas/UptimeDayStatus" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
   /api/incidents:
     get:
       tags: [public]
@@ -166,6 +173,9 @@ paths:
     get:
       tags: [public]
       summary: Active and upcoming maintenance windows
+      description: |
+        Leaves out windows that are only about private services, and private
+        services in the others. An empty service_ids stands for every service.
       operationId: getPublicMaintenance
       responses:
         "200":
@@ -621,7 +631,7 @@ paths:
   /api/admin/site:
     put:
       tags: [site]
-      summary: Change the name, text, website and color of the status page (admin role)
+      summary: Change the name, text, website and color of the status page (admin role; only the fields sent are changed)
       operationId: updateSite
       security: [{ bearerAuth: [] }]
       requestBody:
@@ -635,7 +645,7 @@ paths:
                 description: { type: string, maxLength: 300 }
                 homepage: { type: string, format: uri }
                 color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
-                response_times: { type: boolean, default: false, description: Show visitors how fast the services answer }
+                response_times: { type: boolean, description: Show visitors how fast the services answer }
       responses:
         "200":
           description: Saved
@@ -958,6 +968,7 @@ paths:
         "200": { $ref: "#/components/responses/Success" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /api/admin/subscribers:
     get:
       tags: [site]
@@ -1149,6 +1160,7 @@ paths:
         "200": { $ref: "#/components/responses/Success" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/InFile" }
   /api/admin/containers:
     get:
@@ -1315,7 +1327,7 @@ paths:
   /api/admin/maintenance/{id}:
     put:
       tags: [admin]
-      summary: Change a maintenance window (replaces all fields)
+      summary: Change a maintenance window (only the fields sent are changed)
       operationId: updateMaintenance
       security: [{ bearerAuth: [] }]
       parameters:
@@ -1324,7 +1336,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/MaintenanceRequest" }
+            schema: { $ref: "#/components/schemas/MaintenanceUpdate" }
       responses:
         "200":
           description: Updated
@@ -1384,7 +1396,8 @@ paths:
   /api/admin/alerts/channels/{id}:
     put:
       tags: [alerts]
-      summary: Update an alert channel
+      summary: Update an alert channel (only the fields sent are changed)
+      description: "`config` replaces all settings of the channel; a mask sent back keeps the stored value."
       operationId: updateChannel
       security: [{ bearerAuth: [] }]
       parameters:
@@ -1393,7 +1406,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/NotificationChannelInput" }
+            schema: { $ref: "#/components/schemas/NotificationChannelUpdate" }
       responses:
         "200":
           description: Updated
@@ -1413,7 +1426,9 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "200": { $ref: "#/components/responses/Success" }
+        "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
         "409": { $ref: "#/components/responses/InFile" }
   /api/admin/alerts/channels/{id}/test:
     post:
@@ -1584,6 +1599,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    ServerError:
+      description: The database didn't answer
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
 
   schemas:
     Error:
@@ -1728,7 +1748,6 @@ components:
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
-        type: { type: string }
         status: { $ref: "#/components/schemas/ServiceStatus" }
         group_name: { type: string }
         uptime_pct: { type: [number, "null"], description: Average daily uptime over 90 days; null until there is data }
@@ -1860,7 +1879,7 @@ components:
         ends, its incident opens then. An empty service_ids covers every service.
       required: [title, scheduled_start, scheduled_end]
       properties:
-        title: { type: string }
+        title: { type: string, maxLength: 500 }
         description: { type: string }
         service_ids:
           type: array
@@ -1869,6 +1888,19 @@ components:
         scheduled_end: { type: string, format: date-time }
         repeats: { type: string, enum: ["", daily, weekly, monthly], default: "", description: "It must be over before it comes back" }
         time_zone: { type: string, default: UTC, example: Europe/Berlin, description: "It comes back at the same time by this clock, also when daylight saving time begins or ends" }
+    MaintenanceUpdate:
+      type: object
+      description: The fields of MaintenanceRequest. What is left out stays as it is.
+      properties:
+        title: { type: string, minLength: 1, maxLength: 500 }
+        description: { type: string }
+        service_ids:
+          type: array
+          items: { type: string, format: uuid }
+        scheduled_start: { type: string, format: date-time }
+        scheduled_end: { type: string, format: date-time }
+        repeats: { type: string, enum: ["", daily, weekly, monthly] }
+        time_zone: { type: string, example: Europe/Berlin }
 
     Service:
       type: object
@@ -2114,6 +2146,7 @@ components:
               failure_threshold: { type: integer }
               text: { type: string, description: "For http: a text that the page must have" }
               status_codes: { type: string, description: "For http: the status codes that count as up" }
+              record: { type: string, description: "For dns: the kind of record, such as MX" }
               headers:
                 type: object
                 additionalProperties: { type: string }
@@ -2175,9 +2208,22 @@ components:
         updated_at: { type: string, format: date-time }
     NotificationChannelInput:
       type: object
-      required: [name, type]
+      required: [name, type, config]
       properties:
-        name: { type: string }
+        name: { type: string, maxLength: 255 }
+        type:
+          type: string
+          enum: [email, slack, discord, telegram, teams, ntfy, webhook]
+        config:
+          type: object
+          additionalProperties: true
+          description: As in NotificationChannel. A missing or unknown setting is a 400
+        enabled: { type: boolean, default: true }
+    NotificationChannelUpdate:
+      type: object
+      description: What is left out stays as it is.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 255 }
         type:
           type: string
           enum: [email, slack, discord, telegram, teams, ntfy, webhook]

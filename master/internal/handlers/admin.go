@@ -250,8 +250,16 @@ func (h *AdminHandler) DeleteAgentGroup(c *gin.Context) {
 				return err
 			}
 		}
-		return tx.Delete(&models.AgentGroup{}, id).Error
+		res := tx.Delete(&models.AgentGroup{}, "id = ?", id)
+		if res.Error == nil && res.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return res.Error
 	})
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Agent group not found"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to delete agent group"})
 		return
@@ -626,11 +634,15 @@ func (h *AdminHandler) DeleteService(c *gin.Context) {
 		return
 	}
 
-	var inFile int64
-	if !h.load(c, "the service", h.db.Model(&models.Service{}).Where("id = ? AND source = ?", id, models.SourceFile).Count(&inFile)) {
+	var service models.Service
+	if !h.load(c, "the service", h.db.Limit(1).Find(&service, "id = ?", id)) {
 		return
 	}
-	if inFile > 0 {
+	switch {
+	case service.ID == uuid.Nil:
+		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Service not found"})
+		return
+	case service.Source == models.SourceFile:
 		c.JSON(http.StatusConflict, errInFile)
 		return
 	}
@@ -686,7 +698,8 @@ func (h *AdminHandler) CreateMaintenance(c *gin.Context) {
 	c.JSON(http.StatusCreated, window)
 }
 
-// UpdateMaintenance handles PUT /api/admin/maintenance/:id (replaces all fields)
+// UpdateMaintenance handles PUT /api/admin/maintenance/:id. What is left out
+// stays as it is.
 func (h *AdminHandler) UpdateMaintenance(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -700,22 +713,25 @@ func (h *AdminHandler) UpdateMaintenance(c *gin.Context) {
 		return
 	}
 
-	var req dto.CreateMaintenanceRequest
+	var req dto.UpdateMaintenanceRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
 		return
 	}
 
-	if !window.ScheduledStart.Equal(req.ScheduledStart) || !window.ScheduledEnd.Equal(req.ScheduledEnd) {
+	start, end := window.ScheduledStart, window.ScheduledEnd
+	change(&window.Title, req.Title)
+	change(&window.Description, req.Description)
+	change(&window.ScheduledStart, req.ScheduledStart)
+	change(&window.ScheduledEnd, req.ScheduledEnd)
+	change(&window.Repeats, req.Repeats)
+	change(&window.TimeZone, req.TimeZone)
+	if req.ServiceIDs != nil {
+		window.ServiceIDs = models.UUIDArray(*req.ServiceIDs)
+	}
+	if !window.ScheduledStart.Equal(start) || !window.ScheduledEnd.Equal(end) {
 		window.MailedAt = nil // visitors have the old time in their inbox
 	}
-	window.Title = req.Title
-	window.Description = req.Description
-	window.ServiceIDs = models.UUIDArray(req.ServiceIDs)
-	window.ScheduledStart = req.ScheduledStart
-	window.ScheduledEnd = req.ScheduledEnd
-	window.Repeats = req.Repeats
-	window.TimeZone = req.TimeZone
 	if err := services.SetUpMaintenance(&window); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
 		return
@@ -748,6 +764,13 @@ func (h *AdminHandler) DeleteMaintenance(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, dto.SuccessResponse{Message: "Maintenance window deleted"})
+}
+
+// change sets a field to what a request says about it, if it does
+func change[T any](field *T, sent *T) {
+	if sent != nil {
+		*field = *sent
+	}
 }
 
 func defaultInt(val, def int) int {

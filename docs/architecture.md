@@ -145,7 +145,7 @@ people hear about it once:
 
 What still has to be told is stored with the incident (`alerted_at`,
 `recovery_alerted_at`), so an alert that is due isn't lost when the master
-restarts. Webhooks get one message for every incident, because programs read
+restarts. [Webhooks](webhooks.md) get one message for every incident, because programs read
 them; `outage_id` tells which belong together.
 
 ### What changed before an outage
@@ -229,6 +229,7 @@ Scripts send an API key instead, or a token from the same login, in the
 | `subscribers` | Email addresses of visitors who asked for news | Until they stop it; 2 days without a confirmation |
 | `visitor_mails` | The emails to them, without addresses | 30 days |
 | `maintenance_windows`, `notification_channels`, `admin_users`, `api_keys`, `sites` | Admin data | Until deleted |
+| `settings` | What the server keeps for itself, such as the key that signs sessions | Forever |
 
 A service checked every 30 seconds takes about 5 MB this way, instead of 50 to
 70 MB when every check is kept for 90 days.
@@ -251,8 +252,9 @@ Everything works with both, and the same tests run on both.
 | Runs | Nothing next to UptimeHub | A database server |
 | Backup | `/server backup -`, while it runs | `pg_dump`, or what you already use |
 
-The container image takes the file unless a `DB_*` setting is there. There is
-no tool to move data from one to the other yet.
+The container image takes the file unless a `DB_*` setting is there.
+`/server copy-to-postgres` [moves an install](operations.md#move-from-the-file-to-postgresql) from
+the file to PostgreSQL.
 
 ## Kubernetes annotations
 
@@ -338,6 +340,7 @@ storage service more than that of the device it is read on.
 | Kubernetes discovery | [`agent/internal/discovery`](../agent/internal/discovery) |
 | Checks and scheduling | [`checks/checker`](../checks/checker), [`checks/scheduler`](../checks/scheduler) |
 | Docker containers | [`master/internal/services/docker.go`](../master/internal/services/docker.go), [`master/internal/docker`](../master/internal/docker) |
+| From the file to PostgreSQL | [`master/internal/database/copy.go`](../master/internal/database/copy.go) |
 | SQL for both databases | [`master/internal/database/dialect`](../master/internal/database/dialect) |
 | Scheduled jobs | [`master/internal/services/jobs.go`](../master/internal/services/jobs.go), [`master/internal/handlers/ping.go`](../master/internal/handlers/ping.go) |
 | News by email for visitors | [`master/internal/visitors`](../master/internal/visitors), [`master/internal/mail`](../master/internal/mail) |

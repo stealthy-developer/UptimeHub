@@ -87,7 +87,39 @@ master then decides by METRICS_TOKEN)
 {{- if (.Values.sqlite).enabled }}true{{ end }}
 {{- end }}
 
+{{/* "true" when the master's file is copied to PostgreSQL before it starts */}}
+{{- define "uptimehub.sqlite.copy" -}}
+{{- if (.Values.sqlite).copyToPostgresql }}
+{{- if include "uptimehub.sqlite" . }}
+{{- fail "sqlite.copyToPostgresql needs sqlite.enabled=false: from then on, the data is in PostgreSQL" }}
+{{- end }}true{{ end }}
+{{- end }}
+
+{{/* "true" when the pod needs the volume with the file */}}
+{{- define "uptimehub.dataVolume" -}}
+{{- if or (include "uptimehub.sqlite" .) (include "uptimehub.sqlite.copy" .) }}true{{ end }}
+{{- end }}
+
 {{/* Database connection */}}
+{{- define "uptimehub.db.env" -}}
+- name: DB_DRIVER
+  value: postgres
+- name: DB_HOST
+  value: {{ include "uptimehub.db.host" . | quote }}
+- name: DB_PORT
+  value: {{ include "uptimehub.db.port" . | quote }}
+- name: DB_NAME
+  value: {{ include "uptimehub.db.name" . | quote }}
+- name: DB_USER
+  value: {{ include "uptimehub.db.user" . | quote }}
+- name: DB_SSLMODE
+  value: {{ include "uptimehub.db.sslMode" . | quote }}
+- name: DB_PASSWORD
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "uptimehub.db.secretName" . }}
+      key: {{ include "uptimehub.db.secretKey" . }}
+{{- end }}
 {{- define "uptimehub.db.host" -}}
 {{- if .Values.postgresql.enabled }}
 {{- include "uptimehub.postgresql.fullname" . }}

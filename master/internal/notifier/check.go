@@ -61,6 +61,17 @@ func CheckConfig(channelType string, config models.JSON) error {
 	return nil
 }
 
+// DropUnknown takes the settings out of a new config that its type doesn't
+// have, if they were stored before. They never did anything.
+func DropUnknown(channelType string, config, stored models.JSON) {
+	for name := range config {
+		_, before := stored[name]
+		if before && !slices.ContainsFunc(channelSettings[channelType], func(s setting) bool { return s.name == name }) {
+			delete(config, name)
+		}
+	}
+}
+
 func convert(value interface{}, kind string) (interface{}, bool) {
 	switch v := value.(type) {
 	case string:

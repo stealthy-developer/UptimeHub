@@ -1,8 +1,10 @@
 # Releasing UptimeHub
 
 Releases follow [Semantic Versioning](https://semver.org): `v0.1.0`,
-`v0.2.0`, `v0.2.1`. Before 1.0, a minor release may contain breaking changes;
-list them under **Changed** in the changelog.
+`v0.2.0`, `v0.2.1`. From 1.0 on, only a major release may break what
+[docs/stability.md](docs/stability.md) promises. Something that will go away in
+the next one keeps working until then, and is listed under **Deprecated** in the
+changelog.
 
 One tag publishes everything:
 

@@ -38,9 +38,35 @@ spec:
       {{- with .Values.master.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
-        {{- if and (include "uptimehub.sqlite" $) (not (hasKey . "fsGroup")) }}
+        {{- if and (include "uptimehub.dataVolume" $) (not (hasKey . "fsGroup")) }}
         fsGroup: 65532 # so that the master may write to its volume
         {{- end }}
+      {{- end }}
+      {{- if include "uptimehub.sqlite.copy" . }}
+      initContainers:
+        # Copies the file into PostgreSQL, once. When that fails, the master
+        # doesn't start, and this container's log says why.
+        - name: copy-to-postgres
+          image: {{ include "uptimehub.image" (dict "ctx" . "image" .Values.master.image) | quote }}
+          imagePullPolicy: {{ .Values.master.image.pullPolicy }}
+          args: ["copy-to-postgres", "--once"]
+          env:
+            - name: SQLITE_PATH
+              value: /data/uptimehub.db
+            {{- include "uptimehub.db.env" . | nindent 12 }}
+          {{- with .Values.master.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.master.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: data
+              mountPath: /data
       {{- end }}
       containers:
         - name: master
@@ -61,23 +87,7 @@ spec:
             - name: SQLITE_PATH
               value: /data/uptimehub.db
             {{- else }}
-            - name: DB_DRIVER
-              value: postgres
-            - name: DB_HOST
-              value: {{ include "uptimehub.db.host" . | quote }}
-            - name: DB_PORT
-              value: {{ include "uptimehub.db.port" . | quote }}
-            - name: DB_NAME
-              value: {{ include "uptimehub.db.name" . | quote }}
-            - name: DB_USER
-              value: {{ include "uptimehub.db.user" . | quote }}
-            - name: DB_SSLMODE
-              value: {{ include "uptimehub.db.sslMode" . | quote }}
-            - name: DB_PASSWORD
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "uptimehub.db.secretName" . }}
-                  key: {{ include "uptimehub.db.secretKey" . }}
+            {{- include "uptimehub.db.env" . | nindent 12 }}
             {{- end }}
             - name: JWT_SECRET
               valueFrom:
@@ -259,7 +269,7 @@ spec:
           configMap:
             name: {{ include "uptimehub.master.fullname" . }}-config
         {{- end }}
-        {{- if include "uptimehub.sqlite" . }}
+        {{- if include "uptimehub.dataVolume" . }}
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.sqlite.existingClaim | default (printf "%s-data" (include "uptimehub.master.fullname" .)) }}

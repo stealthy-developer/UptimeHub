@@ -82,7 +82,7 @@ func (h *SiteHandler) Logo(c *gin.Context) {
 	c.Data(http.StatusOK, site.LogoType, site.Logo)
 }
 
-// Update handles PUT /api/admin/site
+// Update handles PUT /api/admin/site. What is left out stays as it is.
 func (h *SiteHandler) Update(c *gin.Context) {
 	if h.inFile != nil && h.inFile() {
 		c.JSON(http.StatusConflict, errInFile)
@@ -93,20 +93,30 @@ func (h *SiteHandler) Update(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
 		return
 	}
-	site := models.Site{
-		ID:          models.SiteID,
-		Title:       strings.TrimSpace(req.Title),
-		Description: strings.TrimSpace(req.Description),
-		Homepage:    strings.TrimSpace(req.Homepage),
-		Color:       strings.ToLower(strings.TrimSpace(req.Color)),
-
-		ResponseTimes: req.ResponseTimes,
+	site, columns := models.Site{ID: models.SiteID}, []string{}
+	for _, text := range []struct {
+		column string
+		sent   *string
+		field  *string
+	}{
+		{"title", req.Title, &site.Title},
+		{"description", req.Description, &site.Description},
+		{"homepage", req.Homepage, &site.Homepage},
+		{"color", req.Color, &site.Color},
+	} {
+		if text.sent != nil {
+			*text.field, columns = strings.TrimSpace(*text.sent), append(columns, text.column)
+		}
+	}
+	site.Color = strings.ToLower(site.Color)
+	if req.ResponseTimes != nil {
+		site.ResponseTimes, columns = *req.ResponseTimes, append(columns, "response_times")
 	}
 	if err := services.ValidateSite(site); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid settings", Message: err.Error()})
 		return
 	}
-	h.save(c, site, "title", "description", "homepage", "color", "response_times")
+	h.save(c, site, columns...)
 }
 
 // SetLogo handles PUT /api/admin/site/logo. The body is the image itself.

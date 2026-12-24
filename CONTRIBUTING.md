@@ -105,7 +105,13 @@ CI runs the same checks on every pull request.
   `master/internal/database/dialect`. Migrations
   run in order at startup, each once, in a transaction. Never edit a migration
   that has been released. `make master-db-test` (or CI) checks that every
-  model field has a column.
+  model field has a column. A new table also goes into the list in
+  `master/internal/database/copy.go`, or moving to PostgreSQL stops; a test
+  reminds you.
+- **Nothing that people use may break** within 1.x: settings, Helm values, the
+  file, the API, webhooks, labels and metrics.
+  [docs/stability.md](docs/stability.md) says what that means. A `PUT` leaves
+  alone what a request doesn't mention, so new fields can't be reset by old scripts.
 - **API changes**: the master's HTTP API is described in
   [`docs/openapi.yaml`](docs/openapi.yaml). When you add, remove or change an
   endpoint, update the spec in the same PR; CI checks that every route in

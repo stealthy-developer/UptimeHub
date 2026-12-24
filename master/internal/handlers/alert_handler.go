@@ -51,11 +51,20 @@ func (h *AlertHandler) CreateChannel(c *gin.Context) {
 		return
 	}
 
+	config := models.JSON(req.Config)
+	if config == nil {
+		config = models.JSON{}
+	}
+	if err := notifier.CheckConfig(req.Type, config); err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid settings", Message: err.Error()})
+		return
+	}
+
 	channel := models.NotificationChannel{
 		ID:      uuid.New(),
 		Name:    req.Name,
 		Type:    req.Type,
-		Config:  models.JSON(req.Config),
+		Config:  config,
 		Enabled: req.Enabled == nil || *req.Enabled, // on unless turned off
 	}
 
@@ -67,7 +76,7 @@ func (h *AlertHandler) CreateChannel(c *gin.Context) {
 	c.JSON(http.StatusCreated, maskedChannel(channel))
 }
 
-// UpdateChannel updates an existing channel
+// UpdateChannel updates an existing channel. What is left out stays as it is.
 func (h *AlertHandler) UpdateChannel(c *gin.Context) {
 	id := c.Param("id")
 	var channel models.NotificationChannel
@@ -81,23 +90,32 @@ func (h *AlertHandler) UpdateChannel(c *gin.Context) {
 		return
 	}
 
-	var req models.NotificationChannel
+	var req dto.UpdateChannelRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request"})
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
 		return
 	}
 
-	if !notifier.KnownType(req.Type) {
+	storedType, storedConfig := channel.Type, channel.Config
+	change(&channel.Name, req.Name)
+	change(&channel.Type, req.Type)
+	change(&channel.Enabled, req.Enabled)
+	if !notifier.KnownType(channel.Type) {
 		c.JSON(http.StatusBadRequest, errChannelType)
 		return
 	}
-
-	// Secrets sent back masked (unchanged in the form) keep their stored value
-	storedType := channel.Type
-	channel.Name = req.Name
-	channel.Type = req.Type
-	channel.Config = mergeChannelSecrets(req.Type, req.Config, channel.Config, storedType)
-	channel.Enabled = req.Enabled
+	if req.Config != nil || channel.Type != storedType {
+		// Secrets sent back masked (unchanged in the form) keep their stored value
+		channel.Config = mergeChannelSecrets(channel.Type, req.Config, storedConfig, storedType)
+		if channel.Type == storedType {
+			// Before 1.0, settings were stored without a look at their names
+			notifier.DropUnknown(channel.Type, channel.Config, storedConfig)
+		}
+		if err := notifier.CheckConfig(channel.Type, channel.Config); err != nil {
+			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid settings", Message: err.Error()})
+			return
+		}
+	}
 	channel.UpdatedAt = time.Now()
 
 	if err := h.db.Save(&channel).Error; err != nil {
@@ -110,13 +128,21 @@ func (h *AlertHandler) UpdateChannel(c *gin.Context) {
 
 // DeleteChannel deletes a channel
 func (h *AlertHandler) DeleteChannel(c *gin.Context) {
-	id := c.Param("id")
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid channel ID"})
+		return
+	}
 	var channel models.NotificationChannel
 	if err := h.db.Limit(1).Find(&channel, "id = ?", id).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to delete channel"})
 		return
 	}
-	if channel.Source == models.SourceFile {
+	switch {
+	case channel.ID == uuid.Nil:
+		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Channel not found"})
+		return
+	case channel.Source == models.SourceFile:
 		c.JSON(http.StatusConflict, errInFile)
 		return
 	}

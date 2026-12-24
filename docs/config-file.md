@@ -138,7 +138,7 @@ name after that.
 | `telegram` | `bot_token`, `chat_id`, `thread_id` |
 | `ntfy` | `topic`, `server`, `token` |
 | `email` | `host`, `port`, `user`, `password`, `from`, `to` (a list) |
-| `webhook` | `url`, `headers` |
+| `webhook` | `url`, `headers` ([what it gets](webhooks.md)) |
 
 ## Secrets
 

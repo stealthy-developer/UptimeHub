@@ -27,7 +27,10 @@ var version = "dev"
 func main() {
 	log.Printf("🚀 UptimeHub Agent %s starting...", version)
 
-	cfg := config.Load()
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("❌ Invalid configuration: %v", err)
+	}
 
 	// Enforce strict enrollment token policy
 	if cfg.EnrollmentToken == "" {

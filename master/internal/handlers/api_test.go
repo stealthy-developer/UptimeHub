@@ -60,6 +60,7 @@ func newAPI(t *testing.T, dbName string) *api {
 	agent.POST("/status", agentH.Status)
 	publicH := handlers.NewPublicHandler(db, "")
 	r.GET("/api/status", publicH.Status)
+	r.GET("/api/status/:id/history", publicH.ServiceHistory)
 	r.GET("/api/incidents", publicH.Incidents)
 	r.GET("/api/badges/:id/:kind", publicH.Badge)
 	r.GET("/feed.atom", publicH.Feed)
@@ -295,14 +296,14 @@ func TestSecretsAndTokens(t *testing.T) {
 	// Alert channel secrets are masked and kept on update
 	var ch models.NotificationChannel
 	body := map[string]interface{}{"name": "mail", "type": "email", "enabled": true,
-		"config": map[string]interface{}{"host": "smtp.example.com", "password": "hunter2"}}
+		"config": map[string]interface{}{"host": "smtp.example.com", "port": 587, "user": "me", "password": "hunter2", "from": "a@example.com", "to": []string{"b@example.com"}}}
 	if code := a.do("POST", "/api/admin/alerts/channels", tok, body, &ch); code != http.StatusCreated {
 		t.Fatalf("create channel: %d", code)
 	}
 	if ch.Config["password"] == "hunter2" {
 		t.Fatal("password returned in plain text")
 	}
-	body["config"] = map[string]interface{}{"host": "smtp2.example.com", "password": ch.Config["password"]}
+	body["config"] = map[string]interface{}{"host": "smtp2.example.com", "port": 587, "user": "me", "password": ch.Config["password"], "from": "a@example.com", "to": []string{"b@example.com"}}
 	if code := a.do("PUT", "/api/admin/alerts/channels/"+ch.ID.String(), tok, body, nil); code != http.StatusOK {
 		t.Fatalf("update channel: %d", code)
 	}
@@ -669,10 +670,27 @@ func TestChannelTypes(t *testing.T) {
 	a := newAPI(t, "uptimehub_api_channel_types")
 	a.createUser("admin@example.com", "correct-horse-1", "admin")
 	tok := a.login("admin@example.com", "correct-horse-1")
-	for kind, want := range map[string]int{"discord": http.StatusCreated, "telegram": http.StatusCreated, "teams": http.StatusCreated, "ntfy": http.StatusCreated,
-		"slack": http.StatusCreated, "email": http.StatusCreated, "webhook": http.StatusCreated, "pigeon": http.StatusBadRequest, "": http.StatusBadRequest} {
-		if code := a.do("POST", "/api/admin/alerts/channels", tok, map[string]interface{}{"name": kind, "type": kind, "config": map[string]string{}}, nil); code != want {
-			t.Errorf("%q: %d, want %d", kind, code, want)
+	type config = map[string]interface{}
+	hook := config{"webhook_url": "https://hooks.example.com/x"}
+	for kind, needs := range map[string]config{"discord": hook, "teams": hook, "slack": hook, "telegram": {"bot_token": "t", "chat_id": -100123}, "ntfy": {"topic": "t"},
+		"email": {"host": "smtp.example.com", "port": 587, "from": "a@example.com", "to": []string{"b@example.com"}}, "webhook": {"url": "https://hooks.example.com/x"}} {
+		create := func(what string, settings config, want int) {
+			t.Helper()
+			if code := a.do("POST", "/api/admin/alerts/channels", tok, map[string]interface{}{"name": kind, "type": kind, "config": settings}, nil); code != want {
+				t.Errorf("%s %s: %d, want %d", kind, what, code, want)
+			}
+		}
+		create("with what it needs", needs, http.StatusCreated)
+		create("without settings", nil, http.StatusBadRequest)
+		withMore := config{"hosst": "x"}
+		for name, value := range needs {
+			withMore[name] = value
+		}
+		create("with a setting that doesn't exist", withMore, http.StatusBadRequest)
+	}
+	for _, kind := range []string{"pigeon", ""} {
+		if code := a.do("POST", "/api/admin/alerts/channels", tok, map[string]interface{}{"name": "x", "type": kind, "config": hook}, nil); code != http.StatusBadRequest {
+			t.Errorf("%q: %d, want 400", kind, code)
 		}
 	}
 }

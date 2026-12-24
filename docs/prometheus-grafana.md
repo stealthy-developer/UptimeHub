@@ -139,4 +139,4 @@ UptimeHub's own channels for service alerts, not both.
 
 With PostgreSQL, you can also point Grafana's data source at it, with a
 read-only user, for reports of your own. The tables may change between
-releases, so prefer the metrics for anything you rely on.
+releases, so prefer the metrics for anything you rely on: [those stay](stability.md).

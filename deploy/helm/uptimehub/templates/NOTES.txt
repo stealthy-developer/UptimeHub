@@ -34,11 +34,13 @@ copy its enrollment token, then:
 
 For other clusters, install the uptimehub-agent chart there.
 {{- end }}
+{{- if include "uptimehub.sqlite.copy" . }}
+
+The data in the file was copied to PostgreSQL. The volume {{ .Values.sqlite.existingClaim | default (printf "%s-data" (include "uptimehub.master.fullname" .)) }} still has the
+file. When all is well, set sqlite.copyToPostgresql=false. The volume stays until you delete it.
+{{- end }}
 {{- if .Release.IsUpgrade }}
 
-Since 0.3 the master serves the web pages itself, so the separate frontend
-pods are gone. Check results older than {{ .Values.master.rawCheckDays | default 7 }} days are now summed up in steps of
-15 minutes, which saves most of the storage. Uptime and incidents stay as
-they were. To keep every single result, set master.rawCheckDays to
-{{ .Values.master.checkRetentionDays }}, the same as master.checkRetentionDays.
+What is new, and what to know after an upgrade:
+https://github.com/stealthy-developer/UptimeHub/blob/main/CHANGELOG.md
 {{- end }}
