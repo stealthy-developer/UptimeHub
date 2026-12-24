@@ -25,6 +25,10 @@ type CheckResult struct {
 	// CertExpiresAt is when the TLS certificate of an https address runs out
 	CertExpiresAt *time.Time
 
+	// Unclear is set when nobody can tell whether the service is up, because
+	// the checking server has lost its own connection. See package internet.
+	Unclear bool
+
 	// timedOut is set when the attempt failed because the timeout ran out
 	timedOut bool
 }
@@ -38,6 +42,12 @@ type Target struct {
 	Timeout          time.Duration
 	Retries          int
 	FailureThreshold int
+
+	// For http: a text the page must have, the status codes that count as up
+	// ("200-299, 401"; empty for 200 to 399) and headers to send
+	Text        string
+	StatusCodes string
+	Headers     map[string]string
 }
 
 // retryPause is the pause between attempts of one check. It is short on
@@ -74,13 +84,6 @@ func NewChecker(defaultTimeout time.Duration) *Checker {
 		client: &http.Client{
 			Timeout:   defaultTimeout,
 			Transport: transport,
-			// Don't follow redirects — we want the actual status
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) >= 3 {
-					return fmt.Errorf("too many redirects")
-				}
-				return nil
-			},
 		},
 	}
 }
@@ -210,14 +213,19 @@ func (c *Checker) checkHTTP(ctx context.Context, target Target) CheckResult {
 
 	c.closeOldConnections(result.CheckedAt)
 
-	// Create request with timeout
-	client := c.client
+	codes, err := parseCodes(target.StatusCodes)
+	if err != nil {
+		result.ErrorMessage = err.Error()
+		return result
+	}
+
+	client := &http.Client{
+		Timeout:       c.client.Timeout,
+		Transport:     c.client.Transport,
+		CheckRedirect: followRedirects(target, codes),
+	}
 	if target.Timeout > 0 {
-		client = &http.Client{
-			Timeout:       target.Timeout,
-			Transport:     c.client.Transport,
-			CheckRedirect: c.client.CheckRedirect,
-		}
+		client.Timeout = target.Timeout
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.URL, nil)
@@ -228,6 +236,7 @@ func (c *Checker) checkHTTP(ctx context.Context, target Target) CheckResult {
 	}
 
 	req.Header.Set("User-Agent", "UptimeHub-Agent/1.0")
+	setHeaders(req, target.Headers)
 
 	start := time.Now()
 	resp, err := client.Do(req)
@@ -244,14 +253,25 @@ func (c *Checker) checkHTTP(ctx context.Context, target Target) CheckResult {
 	defer resp.Body.Close()
 
 	result.StatusCode = resp.StatusCode
-	result.IsUp = resp.StatusCode >= 200 && resp.StatusCode < 400
+	result.IsUp = accepts(codes, resp.StatusCode)
 	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
 		expires := resp.TLS.PeerCertificates[0].NotAfter.UTC()
 		result.CertExpiresAt = &expires
 	}
 
-	if !result.IsUp {
+	switch {
+	case !result.IsUp && resp.StatusCode < 400:
+		result.ErrorMessage = fmt.Sprintf("%s: %d", NotAccepted, resp.StatusCode)
+	case !result.IsUp:
 		result.ErrorMessage = fmt.Sprintf("unhealthy status code: %d", resp.StatusCode)
+	case target.Text != "":
+		problem, err := findText(resp.Body, target.Text)
+		if err != nil {
+			problem = fmt.Sprintf("reading the page failed: %v", err)
+			result.StatusCode = 0 // the answer didn't arrive whole
+			result.timedOut = isTimeout(err)
+		}
+		result.IsUp, result.ErrorMessage = problem == "", problem
 	}
 
 	return result
