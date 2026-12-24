@@ -65,6 +65,8 @@ export interface MaintenanceWindow {
     service_ids: string[];
     scheduled_start: string;
     scheduled_end: string;
+    repeats: '' | 'daily' | 'weekly' | 'monthly';
+    time_zone?: string; // whose clock counts for one that repeats
     created_at: string;
 }
 
@@ -106,6 +108,12 @@ export interface Service {
     discovery_key?: string; // starts with docker/ for a container
     version?: string; // what runs behind it, such as its image
     cert_expires_at?: string; // for https addresses
+    // What the answer of a website must look like; empty for the usual
+    expect_text: string;
+    status_codes: string; // such as 200-299, 401
+    header_names?: string[]; // their values may be secrets and stay on the server
+    slow_ms: number; // slower than this is slow; 0 for never
+    slow_since?: string; // left out while it isn't
     // For scheduled jobs (type heartbeat), in seconds
     job_every?: number;
     job_grace?: number;

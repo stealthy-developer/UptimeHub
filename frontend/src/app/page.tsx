@@ -6,6 +6,7 @@ import type { ServiceStatus, Incident, MaintenanceWindow, UptimeDayStatus } from
 import Logo from '@/components/Logo';
 import { overall, siteName } from '@/lib/site';
 import { useSite } from '@/lib/useSite';
+import { repeatText } from '@/lib/answers';
 import { AlertTriangle, CheckCircle2, XCircle, Clock, Mail, Rss, Wrench } from 'lucide-react';
 
 export default function StatusPage() {
@@ -157,6 +158,7 @@ export default function StatusPage() {
                                     <p className="text-sm text-slate-400 mt-1">{m.description}</p>
                                     <p className="text-xs text-slate-500 mt-2 font-mono">
                                         {new Date(m.scheduled_start).toLocaleString()} — {new Date(m.scheduled_end).toLocaleString()}
+                                        {m.repeats && `, ${repeatText(m.repeats)}`}
                                     </p>
                                 </div>
                             ))}

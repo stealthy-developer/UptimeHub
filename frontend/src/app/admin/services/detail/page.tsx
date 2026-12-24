@@ -84,6 +84,13 @@ function ServiceView() {
     const failing = last !== null && !last.is_up;
     const job = isJob(service);
     const texts = job ? jobStatusText : statusText;
+    const slow = service.status === 'degraded' && Boolean(service.slow_since) && !failing;
+    const expects = [
+        service.expect_text && `must have “${service.expect_text}”`,
+        service.status_codes && `accepts ${service.status_codes}`,
+        service.header_names && `sends ${service.header_names.join(', ')}`,
+        service.slow_ms > 0 && `slow from ${formatMs(service.slow_ms)}`,
+    ].filter(Boolean);
     const certificate = service.cert_expires_at ? certificateText(service.cert_expires_at) : null;
 
     return (
@@ -92,7 +99,7 @@ function ServiceView() {
                 {back}
                 <div className="flex flex-wrap items-center gap-3 mt-3">
                     <h1 className="text-2xl font-bold text-white break-words">{service.name}</h1>
-                    <span className={`status-badge status-${service.status}`}>{service.status}</span>
+                    <span className={`status-badge status-${service.status}`}>{slow ? 'slow' : service.status}</span>
                     <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
                         {service.is_public ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
                         {service.is_public ? 'On the status page' : 'Private'}
@@ -107,6 +114,7 @@ function ServiceView() {
                     <span className="uppercase text-xs">{service.type}</span> {service.url}
                     {service.agent && <span className="break-normal"> · checked by {service.agent.built_in ? 'this server' : service.agent.name} every {service.check_interval} s</span>}
                 </p>}
+                {expects.length > 0 && <p className="text-sm text-slate-400 mt-1 break-words">The answer: {expects.join(' · ')}</p>}
                 {service.source === 'file' && <p className="text-sm text-slate-400 mt-1">Set up in the file, so change it there.</p>}
                 {service.version && <p className="text-sm text-slate-400 mt-1 break-all">Runs {service.version}</p>}
                 {certificate && (
@@ -122,9 +130,10 @@ function ServiceView() {
             {/* What is going on */}
             <div className={`glass-card p-5 ${failing ? '!border-red-500/40' : ''}`}>
                 <p className="text-lg font-semibold text-white">
-                    {failing ? last.reason : last?.is_up && service.status !== 'unknown' ? texts.up : texts[service.status] ?? texts.unknown}
+                    {failing ? last.reason : slow ? `Slow since ${formatTime(service.slow_since!)}.` : last?.is_up && service.status !== 'unknown' ? texts.up : texts[service.status] ?? texts.unknown}
                 </p>
                 {failing && <p className="text-sm text-slate-400 mt-1">{texts[service.status]}</p>}
+                {slow && <p className="text-sm text-slate-400 mt-1">It answers, so this doesn’t count as downtime.</p>}
                 {failing && last.error && (
                     <p className="text-sm font-mono text-slate-300 bg-slate-900/60 rounded-lg px-3 py-2 mt-3 break-all whitespace-pre-wrap max-h-60 overflow-auto">{last.error}</p>
                 )}

@@ -10,6 +10,8 @@ import { useRouter } from 'next/navigation';
 import { formatDistanceToNow } from 'date-fns';
 import ConfigFile from '@/components/ConfigFile';
 import UnwatchedContainers from '@/components/UnwatchedContainers';
+import AnswerFields from '@/components/AnswerFields';
+import { headersFrom } from '@/lib/answers';
 import { isJob, lateText, spanText, toSpan, units } from '@/lib/jobs';
 import { Server, Plus, Trash2, Pencil, Eye, EyeOff, X } from 'lucide-react';
 
@@ -122,6 +124,18 @@ export default function ServicesPage() {
             failure_threshold: Number(formData.get('failure_threshold')) || 3,
             is_public: formData.get('is_public') === 'on',
         };
+        if (checkType === 'http') {
+            const text = (name: string) => formData.getAll(name).map(String);
+            const { headers, missing } = headersFrom(text('header_name'), text('header_value'), editing?.header_names);
+            if (missing) {
+                setError(missing);
+                return;
+            }
+            data.expect_text = formData.get('expect_text');
+            data.status_codes = formData.get('status_codes');
+            data.headers = headers;
+        }
+        if (checkType !== 'container') data.slow_ms = Number(formData.get('slow_ms')) || 0;
         // Discovered services get their type and address from the cluster
         if (!editing || editing.source !== 'discovered') {
             data.type = formData.get('type');
@@ -280,6 +294,7 @@ export default function ServicesPage() {
                             />
                             <label htmlFor="is_public" className="text-sm text-slate-300">Show on public status page</label>
                         </div>
+                        {(checkType === 'http' || checkType === 'tcp') && <AnswerFields key={checkType} service={editing} type={checkType} agents={agents} />}
                         {job && !editing && (
                             <p className="md:col-span-2 text-sm text-slate-400">
                                 The job calls an address of its own when it is done. You get that address in the next step. If the call doesn’t come in time, or says that
@@ -350,7 +365,7 @@ export default function ServicesPage() {
                                     </td>
                                     <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400">{svc.group_name || '—'}</td>
                                     <td className="hidden sm:table-cell py-4 px-4 lg:px-6">
-                                        <span className={`status-badge status-${svc.status}`}>{svc.status}</span>
+                                        <span className={`status-badge status-${svc.status}`}>{svc.status === 'degraded' && svc.slow_since ? 'slow' : svc.status}</span>
                                     </td>
                                     <td className="hidden md:table-cell py-4 px-4 lg:px-6 text-sm text-slate-400 whitespace-nowrap" title={isJob(svc) ? `May be ${lateText(svc.job_grace ?? 0)} late` : undefined}>
                                         {isJob(svc) ? `every ${spanText(svc.job_every ?? 0)}` : <span className="font-mono">{svc.check_interval}s</span>}

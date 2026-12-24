@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { apiErrorMessage, logout } from '@/lib/api';
 import { useMe } from '@/lib/useMe';
+import ConnectionNotice from '@/components/ConnectionNotice';
 
 const navItems = [
     { href: '/admin', icon: LayoutDashboard, label: 'Dashboard' },
@@ -176,7 +177,10 @@ export default function AdminLayout({ children }: { children: ReactNode }) {
 
             {/* Main Content */}
             <main className="flex-1 min-w-0">
-                <div className="p-4 sm:p-6 lg:p-8">{children}</div>
+                <div className="p-4 sm:p-6 lg:p-8">
+                    <ConnectionNotice />
+                    {children}
+                </div>
             </main>
         </div>
     );
