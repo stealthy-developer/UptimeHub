@@ -179,6 +179,15 @@ func (h *AdminHandler) serviceDetail(service models.Service, hours int, step tim
 		Order("happened_at DESC").Limit(recentChanges).Find(&out.Changes).Error; err != nil {
 		return nil, err
 	}
+	if name := services.DomainOf(service); name != "" {
+		var known []models.Domain
+		if err := h.db.Where("name = ? AND looked_at IS NOT NULL", name).Limit(1).Find(&known).Error; err != nil {
+			return nil, err
+		}
+		if len(known) > 0 {
+			out.Domain = &known[0]
+		}
+	}
 	return out, nil
 }
 

@@ -63,6 +63,7 @@ should follow what you deploy.
 - **Public status page:** live status per service, 90-day uptime bars, open and past incidents, scheduled maintenance, with your own name, logo and color
 - **A copy that stays up when your server is down:** the status page in cloud storage or a folder, renewed every minute, that says how old it is ([how](docs/status-page-copy.md))
 - **News by email for visitors:** people leave their address on the status page and hear about incidents and maintenance; confirmed by them, stopped with one click ([how](docs/visitor-emails.md))
+- **Response times for visitors,** if you like: how fast each service answered in the last 24 hours
 - **Badges and a feed:** show the status in a README, and let people follow incidents in a feed reader
 - **Built-in checks:** the server checks websites, APIs and TCP ports itself, no agent needed
 - **Scheduled jobs:** an alert when a backup or another cron job fails, or doesn't run at all ([how](docs/scheduled-jobs.md))
@@ -83,7 +84,10 @@ should follow what you deploy.
 - **Broken pages that answer "200 OK":** a check can look for a text on the page, accept only some status codes and send headers such as a login ([how](docs/checks.md#what-a-good-answer-looks-like))
 - **No false alarms when your own internet is down:** services out there are "unknown" then, not "down", and you get one message about it ([how](docs/checks.md#when-your-own-internet-is-down))
 - **Slow warnings:** you hear about a service that answers, but takes too long, without calling it downtime
+- **Domain warnings:** 30 days, 7 days and 1 day before a domain name runs out ([how](docs/checks.md#domain-names))
+- **DNS checks:** an alert when a record is gone or says something else ([how](docs/checks.md#dns-records))
 - **HTTP and TCP checks** with per-service interval, timeout, retries and failure threshold
+- **Many services at once:** pick them in the list, and change their group, interval or agent in one go
 - **Admin dashboard** that works on a phone, with users and two roles (admin, viewer)
 - **Safe to open to the internet:** sessions that scripts can't read, limits on guessing passwords that can't lock you out, and pages that run only their own scripts ([checklist](docs/operations.md#before-you-open-it-to-the-internet))
 - **Single sign-on** with a company login: Keycloak, Authentik, Okta, Entra ID, Google or any other OpenID Connect provider ([how](docs/single-sign-on.md))
@@ -366,6 +370,7 @@ lists all of them; the main ones:
 | `TRUSTED_PROXIES` | private networks | [Proxies](docs/operations.md#behind-a-proxy) whose `X-Forwarded-For` is believed; `none` for nobody |
 | `ALERT_GROUPING` | `true` | One alert for services of an agent that fail together; `false` sends one for each |
 | `CERT_WARN_DAYS` | `14` | Days before a TLS certificate runs out to warn for the first time; `0` turns the warnings off |
+| `DOMAIN_WARN_DAYS` | `30` | The same for [domain names](docs/checks.md#domain-names); `0` asks no registry |
 | `INTERNET_CHECK` | public name servers | Who is asked [whether this server has internet](docs/checks.md#when-your-own-internet-is-down) when a check fails; `false` turns it off |
 | `STATUS_COPY_TO`, `STATUS_COPY_*` | empty | [A copy of the status page](docs/status-page-copy.md) for when the server is down, such as `s3://my-status-page` |
 | `SMTP_HOST`, `SMTP_*` | empty | A mail server, so that visitors can get [news by email](docs/visitor-emails.md) |
@@ -396,9 +401,6 @@ itself. The whole HTTP API is described in [docs/openapi.yaml](docs/openapi.yaml
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
 
-- [ ] A warning before a domain name runs out, and checks of DNS records
-- [ ] Response times on the status page
-- [ ] Changing several services at once
 - [ ] 1.0: settings, API and database that stay stable
 - [ ] A tool to move from the data file to PostgreSQL
 

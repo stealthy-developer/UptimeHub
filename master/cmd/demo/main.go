@@ -135,6 +135,7 @@ type demoService struct {
 	JobEvery int    // for a scheduled job, in seconds
 	SlowMs   int    // slow from this many milliseconds, 0 for never
 	Text     string // must be in the answer
+	Record   string // for dns
 	Headers  models.StringMap
 	// BadDays maps "days ago" to that day's uptime percentage, for days that
 	// were not a clean 100%
@@ -181,6 +182,8 @@ var demoServices = []demoService{
 		BadDays: map[int]float64{6: 99.65}},
 
 	// Internal tools: monitored, but hidden from the public status page
+	{Name: "Mail record", Group: "Internal", Agent: "us", Type: "dns", URL: "demo-shop.example", Record: "MX", Text: "mail.demo-shop.example",
+		Public: false, Source: "manual", Status: "up", Latency: 12, Interval: 300},
 	{Name: "Grafana", Group: "Internal", Agent: "eu", Type: "http", URL: "http://grafana.monitoring.svc.cluster.local:3000/api/health",
 		Public: false, Source: "discovered", Key: "svc/monitoring/grafana", Status: "up", Latency: 58, Interval: 60},
 	{Name: "Argo CD", Group: "Internal", Agent: "us", Type: "http", URL: "http://argocd-server.argocd.svc.cluster.local:8080/healthz",
@@ -277,7 +280,7 @@ func (d *demo) seedAgents() error {
 			Token:         randomTokenHash(),
 			Status:        status,
 			LastHeartbeat: &heartbeat,
-			Metadata:      models.JSON{"version": "v0.10.0", "cluster": a.Cluster},
+			Metadata:      models.JSON{"version": "v0.11.0", "cluster": a.Cluster},
 			CreatedAt:     d.now.AddDate(0, -4, 2),
 		}
 		if err := d.db.Create(&agent).Error; err != nil {
@@ -322,6 +325,7 @@ func (d *demo) seedServices() error {
 			Version:          s.Version,
 			SlowMs:           s.SlowMs,
 			ExpectText:       s.Text,
+			DNSRecord:        s.Record,
 			Headers:          s.Headers,
 			CreatedAt:        d.now.AddDate(0, -3, 0),
 		}

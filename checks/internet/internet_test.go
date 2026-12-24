@@ -217,3 +217,29 @@ func TestWatch(t *testing.T) {
 	cancel()
 	<-done
 }
+
+// Names are looked up at a name server that may be next door
+func TestNames(t *testing.T) {
+	w := newWorld(true)
+	answer := checker.CheckResult{IsUp: true}
+	check := func(name string) checker.CheckResult {
+		w.clock = w.clock.Add(10 * time.Second)
+		return w.Check(func(context.Context, checker.Target) checker.CheckResult { return answer })(t.Context(), checker.Target{Type: checker.DNS, URL: name})
+	}
+	w.online = false
+	w.expect(t, "no internet", shop, "unclear")
+	if r := check("example.com"); !r.IsUp || !w.State().Lost() {
+		t.Errorf("an answer from next door ended the outage: %+v, %+v", r, w.State())
+	}
+	answer = checker.CheckResult{ErrorMessage: "DNS lookup failed"}
+	if r := check("nas.example.com"); !r.Unclear {
+		t.Errorf("without internet: %+v", r)
+	}
+	if r := check("printer.lan"); r.Unclear {
+		t.Errorf("a name at home: %+v", r)
+	}
+	w.online = true
+	if r := check("example.com"); r.Unclear {
+		t.Errorf("with internet: %+v", r)
+	}
+}

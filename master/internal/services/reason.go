@@ -19,7 +19,7 @@ var failureReasons = []struct {
 	texts  []string
 	reason string
 }{
-	{[]string{"no such host", "server misbehaving", "dial tcp: lookup"}, "DNS lookup failed"},
+	{[]string{"no such host", "server misbehaving", "dial tcp: lookup", "dns lookup failed"}, "DNS lookup failed"},
 	{[]string{"certificate has expired"}, "TLS certificate expired"},
 	{[]string{"x509:", "tls: failed to verify certificate"}, "TLS certificate not trusted"},
 	{[]string{"server gave http response to https client"}, "Expected HTTPS, got plain HTTP"},
@@ -44,6 +44,12 @@ func FailureReason(check models.CheckResult) string {
 	}
 	if strings.HasPrefix(check.ErrorMessage, checker.TextMissing) {
 		return "The expected text is not on the page"
+	}
+	if strings.HasPrefix(check.ErrorMessage, checker.RecordMissing) {
+		return "The DNS record is gone"
+	}
+	if strings.HasPrefix(check.ErrorMessage, checker.RecordOther) {
+		return "The DNS record says something else"
 	}
 	if strings.HasPrefix(check.ErrorMessage, checker.NotAccepted) {
 		return strings.TrimSpace(fmt.Sprintf("HTTP %d %s", check.StatusCode, http.StatusText(check.StatusCode))) + ", which is not accepted"

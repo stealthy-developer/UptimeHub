@@ -54,7 +54,7 @@
 <section class="services">
 <h3>{{.Name}}</h3>
 <ul class="card list">
-{{range .Services}}<li><span class="name {{.Status}}">{{.Name}}</span>{{bars .Days}}<span class="state"><span class="badge {{.Status}}">{{.Status}}</span><span class="small">{{if .Uptime}}{{percent .Uptime}} uptime{{else}}No data yet{{end}}</span></span></li>
+{{range .Services}}<li><span class="name {{.Status}}">{{.Name}}</span>{{bars .Days}}<span class="state"><span class="badge {{.Status}}">{{.Status}}</span><span class="small">{{if .Uptime}}{{percent .Uptime}} uptime{{else}}No data yet{{end}}</span>{{if .ResponseMs}}<span class="small">{{speed .ResponseMs}}</span>{{end}}</span></li>
 {{end}}</ul>
 </section>
 {{end}}

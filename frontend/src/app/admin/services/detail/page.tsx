@@ -4,10 +4,10 @@ import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Eye, EyeOff, Lock } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, Globe, Lock } from 'lucide-react';
 import { apiErrorMessage, getAdminService } from '@/lib/api';
 import { formatMs } from '@/lib/chart';
-import { certificateText, changeBefore, changeText } from '@/lib/outages';
+import { certificateText, changeBefore, changeText, domainText } from '@/lib/outages';
 import { badgeMarkdown } from '@/lib/site';
 import { crontabLine, isJob, lateText, spanText } from '@/lib/jobs';
 import type { CheckDetail, ServiceDetail } from '@/types';
@@ -33,6 +33,13 @@ const jobStatusText: Record<string, string> = {
     up: 'The last run went well, and the next one isn’t due yet.',
     down: 'The job is late, or its last run failed.',
     unknown: 'Waiting for the first report.',
+};
+
+const dnsStatusText: Record<string, string> = {
+    up: 'The record is there.',
+    degraded: statusText.degraded,
+    down: 'The record isn’t what it should be.',
+    unknown: statusText.unknown,
 };
 
 const formatTime = (iso: string) =>
@@ -83,14 +90,16 @@ function ServiceView() {
     const lastFailure: CheckDetail | undefined = data.failures[0];
     const failing = last !== null && !last.is_up;
     const job = isJob(service);
-    const texts = job ? jobStatusText : statusText;
+    const dns = service.type === 'dns';
+    const texts = job ? jobStatusText : dns ? dnsStatusText : statusText;
     const slow = service.status === 'degraded' && Boolean(service.slow_since) && !failing;
     const expects = [
-        service.expect_text && `must have “${service.expect_text}”`,
+        service.expect_text && `must ${dns ? 'say' : 'have'} “${service.expect_text}”`,
         service.status_codes && `accepts ${service.status_codes}`,
         service.header_names && `sends ${service.header_names.join(', ')}`,
         service.slow_ms > 0 && `slow from ${formatMs(service.slow_ms)}`,
     ].filter(Boolean);
+    const domain = data.domain?.expires_at ? domainText(data.domain.name, data.domain.expires_at) : null;
     const certificate = service.cert_expires_at ? certificateText(service.cert_expires_at) : null;
 
     return (
@@ -111,12 +120,20 @@ function ServiceView() {
                     </p>
                 )}
                 {!job && <p className="text-sm text-slate-400 mt-1 break-all">
-                    <span className="uppercase text-xs">{service.type}</span> {service.url}
+                    <span className="uppercase text-xs">{service.type}</span> {dns && `${service.dns_record} record of `}{service.url}
                     {service.agent && <span className="break-normal"> · checked by {service.agent.built_in ? 'this server' : service.agent.name} every {service.check_interval} s</span>}
                 </p>}
                 {expects.length > 0 && <p className="text-sm text-slate-400 mt-1 break-words">The answer: {expects.join(' · ')}</p>}
                 {service.source === 'file' && <p className="text-sm text-slate-400 mt-1">Set up in the file, so change it there.</p>}
                 {service.version && <p className="text-sm text-slate-400 mt-1 break-all">Runs {service.version}</p>}
+                {domain && (
+                    <p
+                        className={`flex items-center gap-1.5 text-sm mt-1 ${domain.soon ? 'text-amber-400' : 'text-slate-400'}`}
+                        title={new Date(data.domain!.expires_at!).toLocaleString()}
+                    >
+                        <Globe className="w-3.5 h-3.5 shrink-0" /> {domain.text}
+                    </p>
+                )}
                 {certificate && (
                     <p
                         className={`inline-flex items-center gap-1.5 text-sm mt-1 ${certificate.soon ? 'text-amber-400' : 'text-slate-400'}`}

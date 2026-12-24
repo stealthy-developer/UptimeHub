@@ -147,12 +147,12 @@ func TestPutInFolder(t *testing.T) {
 }
 
 func example() Page {
-	uptime := 99.948
+	uptime, ms := 99.948, 1240
 	at := time.Date(2026, 12, 22, 13, 45, 0, 0, time.UTC)
 	return Page{
 		Title: "Shop & <Co>", Description: "How we are doing.", Homepage: "https://shop.example.com", Color: "#14b8a6",
 		Services: []Service{
-			{Name: "Checkout", Status: "up", Uptime: &uptime, Days: []float64{100, 100, 97, 100, 20}},
+			{Name: "Checkout", Status: "up", Uptime: &uptime, Days: []float64{100, 100, 97, 100, 20}, ResponseMs: &ms},
 			{Group: "Data", Name: "<script>alert(1)</script>", Status: "down"},
 			{Group: "Services", Name: "Search", Status: "unknown"},
 		},
@@ -176,6 +176,7 @@ func TestPage(t *testing.T) {
 		`data-copied="2026-12-22T13:45:00Z" data-old-after="300"`,
 		"&lt;script&gt;alert(1)&lt;/script&gt;",
 		"99.95% uptime",
+		">1.2 s<",
 		"No data yet",
 		`background:#14b8a6;color:#000000`,
 		`href="https://shop.example.com"`,

@@ -41,6 +41,9 @@ type Service struct {
 	Status string   // up, down, degraded or unknown
 	Uptime *float64 // of the last 90 days; nil without data
 	Days   []float64
+	// ResponseMs is the average response time of the last 24 hours; nil when
+	// visitors don't get to see it
+	ResponseMs *int
 }
 
 // Incident is one public incident
@@ -80,6 +83,7 @@ var (
 		"every":    every,
 		"percent":  func(pct *float64) string { return fmt.Sprintf("%.2f%%", *pct) },
 		"severity": severityClass,
+		"speed":    speed,
 	}).Parse(pageHTML))
 
 	// policy lets the page run its own script and load nothing from anywhere
@@ -226,6 +230,14 @@ func bars(days []float64) template.HTML {
 	}
 	out.WriteString("</svg>")
 	return template.HTML(out.String()) //nolint:gosec // G203: only numbers
+}
+
+// speed writes a response time as on the status page
+func speed(ms *int) string {
+	if *ms < 1000 {
+		return fmt.Sprintf("%d ms", *ms)
+	}
+	return fmt.Sprintf("%.1f s", float64(*ms)/1000)
 }
 
 // severityClass colors an incident as on the status page

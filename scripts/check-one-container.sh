@@ -212,7 +212,21 @@ service_is Unasked down || fail "401 is up without being accepted"
 service_is Crawl degraded || fail "a slow service is not degraded"
 [ "$(cause_of Basket)" = "The expected text is not on the page" ] || fail "the incident doesn't name the missing text: $(cause_of Basket)"
 [ "$(cause_of Crawl)" = null ] || fail "a slow service has an incident"
+shop_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "uh-one-room").IPAddress}}' uh-one-shop)
+add "Record" dns uh-one-shop "{\"dns_record\": \"A\", \"expect_text\": \"$shop_ip\"}"
+add "Moved" dns uh-one-shop '{"dns_record": "A", "expect_text": "192.0.2.1"}'
+add "Domain" dns example.com '{"dns_record": "NS"}'
+service_is Record up || fail "the DNS record is not found"
+service_is Moved down || fail "a DNS record that says something else is not down"
+[ "$(cause_of Moved)" = "The DNS record says something else" ] || fail "the incident doesn't say what is wrong with the record: $(cause_of Moved)"
 if api "$base/api/admin/services" | grep -q not-for-everybody; then fail "the API shows the value of a header"; fi
+
+echo "── Several services at once"
+ids() { api "$base/api/admin/services" | jq -c --arg names "$1" '[.[] | select(.name | IN($names | split(",")[])) | .id]'; }
+[ "$(api "$base/api/admin/services/bulk" -d "{\"ids\": $(ids Moved,Unasked), \"group_name\": \"Old\", \"check_interval\": 10}" | jq -c .)" = '{"changed":2,"deleted":0}' ] || fail "two services can't be changed at once"
+[ "$(api "$base/api/admin/services" | jq -r '[.[] | select(.group_name == "Old" and .check_interval == 10) | .name] | sort | join(",")')" = "Moved,Unasked" ] || fail "the change is not there"
+api "$base/api/admin/services/bulk" -o /dev/null -d "{\"ids\": $(ids Moved,Unasked), \"delete\": true}"
+[ "$(ids Moved,Unasked)" = "[]" ] || fail "the services are still there"
 
 echo "── Maintenance that repeats"
 start=$(date -u -d '+3 seconds' +%FT%TZ)
@@ -245,6 +259,10 @@ service_is Website up || fail "it is not up again with internet"
 told "This server's internet connection is back" || fail "nobody hears that the internet is back"
 [ -z "$(lost_since)" ] || fail "it still says that there is no internet"
 service_is Gone down || fail "what was down before is not down any more"
+domain=$(api "$base/api/admin/services/$(ids Domain | jq -r '.[0]')" | jq -c .domain)
+echo "the registry says: $domain"
+# Not a failure: the registry belongs to somebody else
+jq -e '.name == "example.com" and .problem == "" and (.expires_at | fromdate) > now' <<< "$domain" > /dev/null || echo "::warning::the registry didn't tell when example.com runs out: $domain"
 next=$(date -u -d "$start + 1 day" +%FT%TZ)
 api "$base/api/admin/maintenance" | jq -e --arg next "$next" 'any(.[]; .title == "Backup" and .repeats == "daily" and (.scheduled_start | sub("\\.[0-9]+"; "")) == $next)' > /dev/null || fail "the maintenance does not come back at $next: $(api "$base/api/admin/maintenance")"
 docker rm -f uh-one uh-one-shop > /dev/null

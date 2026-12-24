@@ -111,11 +111,16 @@ func (g *Guard) Check(check func(context.Context, checker.Target) checker.CheckR
 		if host == "" || local(host) {
 			return result
 		}
+		// A name server next door may know the answer without the internet, so
+		// one that comes proves nothing
+		dns := t.Type == checker.DNS
 		if result.IsUp || result.StatusCode != 0 {
-			g.answered(ctx, host, began)
+			if !dns {
+				g.answered(ctx, host, began)
+			}
 			return result
 		}
-		if g.goneSince(ctx, began) && g.public(ctx, host) {
+		if g.goneSince(ctx, began) && (dns || g.public(ctx, host)) {
 			result.Unclear = true
 			result.ErrorMessage = "no internet connection here: " + result.ErrorMessage
 		}
@@ -241,6 +246,8 @@ func hostOf(t checker.Target) string {
 			return ""
 		}
 		return host
+	case checker.DNS:
+		return t.URL
 	case "http", "":
 		u, err := url.Parse(t.URL)
 		if err != nil {

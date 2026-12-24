@@ -200,12 +200,13 @@ func applySite(tx *gorm.DB, want models.Site) error {
 	if err := tx.Limit(1).Find(&have, "id = ?", models.SiteID).Error; err != nil {
 		return err
 	}
-	if have.ID == want.ID && have.Title == want.Title && have.Description == want.Description && have.Homepage == want.Homepage && have.Color == want.Color {
+	if have.ID == want.ID && have.Title == want.Title && have.Description == want.Description && have.Homepage == want.Homepage && have.Color == want.Color &&
+		have.ResponseTimes == want.ResponseTimes {
 		return nil
 	}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"title", "description", "homepage", "color", "updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"title", "description", "homepage", "color", "response_times", "updated_at"}),
 	}).Create(&want).Error
 }
 
@@ -325,6 +326,7 @@ func differences(have, want models.Service) (map[string]interface{}, error) {
 	set("expect_text", have.ExpectText != want.ExpectText, want.ExpectText)
 	set("status_codes", have.StatusCodes != want.StatusCodes, want.StatusCodes)
 	set("headers", !maps.Equal(have.Headers, want.Headers), want.Headers)
+	set("dns_record", have.DNSRecord != want.DNSRecord, want.DNSRecord)
 	set("slow_ms", have.SlowMs != want.SlowMs, want.SlowMs)
 	set("job_every", have.JobEvery != want.JobEvery, want.JobEvery)
 	set("job_grace", have.JobGrace != want.JobGrace, want.JobGrace)

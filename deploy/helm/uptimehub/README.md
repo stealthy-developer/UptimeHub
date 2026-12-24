@@ -16,7 +16,7 @@ To monitor more clusters, install the separate `uptimehub-agent` chart in each o
 From the published chart (each release is pushed to GitHub Container Registry):
 
 ```bash
-helm install uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version 0.10.0 \
+helm install uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version 0.11.0 \
   -n uptimehub --create-namespace \
   --set ingress.enabled=true --set ingress.host=status.example.com
 ```
@@ -46,7 +46,7 @@ helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
 
 | Value | Default | Notes |
 |-------|---------|-------|
-| `imageTag` | `""` (the chart's appVersion) | Tag for both images, such as `0.10.0`; `latest` follows `main` |
+| `imageTag` | `""` (the chart's appVersion) | Tag for both images, such as `0.11.0`; `latest` follows `main` |
 | `master.existingSecret` | `""` | Secret with `JWT_SECRET` and optionally `ADMIN_PASSWORD` |
 | `master.env` | `production` | `development` relaxes the JWT secret check |
 | `sqlite.enabled` | `false` | Keep the data in one file on a volume, without PostgreSQL; for new, small installs |
@@ -58,6 +58,7 @@ helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
 | `master.builtinChecks` | `true` | Let the master check services itself |
 | `master.alertGrouping` | `true` | One alert for services of an agent that fail together |
 | `master.certWarnDays` | `14` | Days before a TLS certificate runs out to warn first; `0` never warns |
+| `master.domainWarnDays` | `30` | The same for domain names; `0` never warns and asks no registry |
 | `master.internetCheck` | `""` | Who is asked whether the master has internet when a check of a public address fails: public name servers, or your own list of `host:port`; `"false"` turns it off |
 | `agent.watchChanges` | `false` | Alerts name new versions and restarts just before an outage. The agent may then also list Deployments, StatefulSets and DaemonSets |
 | `agent.allowPublic` | `false` | Lets the annotation `monitoring.public` put a service on the status page |

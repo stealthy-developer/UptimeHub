@@ -3,6 +3,7 @@ package handlers
 import (
 	"database/sql"
 	"log"
+	"math"
 	"net/http"
 	"slices"
 	"time"
@@ -64,6 +65,17 @@ func publicStatus(db *gorm.DB) ([]dto.PublicServiceStatus, error) {
 		sums[day.ServiceID] += day.UptimePct
 	}
 
+	site, err := loadSite(db)
+	if err != nil {
+		return nil, err
+	}
+	var speeds map[uuid.UUID]*speed
+	if site.ResponseTimes {
+		if speeds, err = lastDay(db, public, time.Now()); err != nil {
+			return nil, err
+		}
+	}
+
 	result := make([]dto.PublicServiceStatus, 0, len(svcs))
 	for _, svc := range svcs {
 		status := dto.PublicServiceStatus{
@@ -77,9 +89,51 @@ func publicStatus(db *gorm.DB) ([]dto.PublicServiceStatus, error) {
 			average := sums[svc.ID] / float64(n)
 			status.UptimePct = &average
 		}
+		if s := speeds[svc.ID]; s != nil {
+			status.ResponseMs, status.ResponseTimes = s.average(), s.hours[:]
+		}
 		result = append(result, status)
 	}
 	return result, nil
+}
+
+// speed is how fast a service answered in each of the last 24 hours
+type speed struct {
+	hours [24]*int
+	total int // of all good checks, in ms
+	good  int
+}
+
+func (s *speed) average() *int {
+	average := int(math.Round(float64(s.total) / float64(s.good)))
+	return &average
+}
+
+// lastDay returns the response times of the services in public, the oldest
+// hour first. Hours without a good check stay empty, and so do scheduled jobs
+// and containers, which have no response time.
+func lastDay(db, public *gorm.DB, now time.Time) (map[uuid.UUID]*speed, error) {
+	first := now.UTC().Truncate(time.Hour).Add(-24 * time.Hour)
+	var rows []models.UptimeAggregation
+	if err := db.Where("service_id IN (?) AND period_type = 'hourly' AND period_start >= ?", public, first).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	out := map[uuid.UUID]*speed{}
+	for _, row := range rows {
+		hour := int(row.PeriodStart.Sub(first) / time.Hour)
+		if row.Successful == 0 || row.AvgResponseMs <= 0 || hour < 0 || hour >= 24 {
+			continue
+		}
+		s := out[row.ServiceID]
+		if s == nil {
+			s = &speed{}
+			out[row.ServiceID] = s
+		}
+		ms := row.AvgResponseMs
+		s.hours[hour] = &ms
+		s.total, s.good = s.total+ms*row.Successful, s.good+row.Successful
+	}
+	return out, nil
 }
 
 // ServiceHistory handles GET /api/status/:id/history

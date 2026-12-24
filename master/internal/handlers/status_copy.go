@@ -42,6 +42,7 @@ func StatusPage(db *gorm.DB) func(context.Context) (statuscopy.Page, error) {
 			}
 			page.Services = append(page.Services, statuscopy.Service{
 				Group: svc.GroupName, Name: svc.Name, Status: svc.Status, Uptime: svc.UptimePct, Days: days,
+				ResponseMs: svc.ResponseMs,
 			})
 		}
 

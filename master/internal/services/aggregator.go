@@ -141,7 +141,7 @@ func (s *AggregatorService) aggregatePeriod(periodType string, start, end time.T
 type periodStats struct {
 	Total       int
 	Successful  int
-	AvgResponse float64
+	AvgResponse float64 // of the successful checks: a failed one only took until it gave up
 	Covered     float64 // seconds the checks say something about
 	Up          float64 // seconds of those that the service was up
 }
@@ -156,7 +156,7 @@ type periodStats struct {
 const periodStatsSQL = `
 SELECT COUNT(*) FILTER (WHERE at >= @start) AS total,
        COUNT(*) FILTER (WHERE at >= @start AND is_up) AS successful,
-       CAST(COALESCE(AVG(response_time) FILTER (WHERE at >= @start), 0) AS double precision) AS avg_response,
+       CAST(COALESCE(AVG(response_time) FILTER (WHERE at >= @start AND is_up), 0) AS double precision) AS avg_response,
        COALESCE(SUM(seconds), 0) AS covered,
        COALESCE(SUM(seconds) FILTER (WHERE is_up), 0) AS up
 FROM (
@@ -197,8 +197,8 @@ func (p periodStats) uptimePct() float64 {
 
 // add puts the numbers of another part of the period on top
 func (p periodStats) add(part periodStats) periodStats {
-	if total := p.Total + part.Total; total > 0 {
-		p.AvgResponse = (p.AvgResponse*float64(p.Total) + part.AvgResponse*float64(part.Total)) / float64(total)
+	if good := p.Successful + part.Successful; good > 0 {
+		p.AvgResponse = (p.AvgResponse*float64(p.Successful) + part.AvgResponse*float64(part.Successful)) / float64(good)
 	}
 	p.Total += part.Total
 	p.Successful += part.Successful

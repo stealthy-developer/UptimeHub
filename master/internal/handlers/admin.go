@@ -372,6 +372,7 @@ func (h *AdminHandler) CreateService(c *gin.Context) {
 		StatusCodes:      strings.TrimSpace(req.StatusCodes),
 		Headers:          req.Headers,
 		SlowMs:           req.SlowMs,
+		DNSRecord:        req.DNSRecord,
 	}
 	if err := services.ValidateChecks(service); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
@@ -417,49 +418,46 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 		return
 	}
 
-	if req.URL != nil && req.Type != nil {
-		if err := services.ValidateAddress(*req.Type, *req.URL); err != nil {
-			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid URL for selected type", Message: err.Error()})
-			return
-		}
-	} else if req.URL != nil {
-		// Verify against existing type
-		if err := services.ValidateAddress(service.Type, *req.URL); err != nil {
-			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid URL for selected type", Message: err.Error()})
-			return
-		}
-	}
-
-	if req.Type != nil && *req.Type != service.Type && (*req.Type == services.Heartbeat || service.Type == services.Heartbeat) {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "A scheduled job and a service that is checked can't become one another", Message: "Add a new one instead."})
+	updates, refused := h.serviceUpdates(service, req)
+	if refused != nil {
+		c.JSON(refused.status, refused.body)
 		return
 	}
-	if service.Type == services.Heartbeat {
-		h.updateJob(c, service, req)
-		return
-	}
+	h.saveService(c, service, updates)
+}
 
+// serviceUpdates returns the columns that a request changes, or why it can't
+func (h *AdminHandler) serviceUpdates(service models.Service, req dto.UpdateServiceRequest) (map[string]interface{}, *refusal) {
 	kind, agentID := service.Type, service.AgentID
 	if req.Type != nil {
 		kind = *req.Type
 	}
+	if req.URL != nil {
+		if err := services.ValidateAddress(kind, *req.URL); err != nil {
+			return nil, badRequest("Invalid URL for selected type", err.Error())
+		}
+	}
+	if kind != service.Type && (kind == services.Heartbeat || service.Type == services.Heartbeat) {
+		return nil, badRequest("A scheduled job and a service that is checked can't become one another", "Add a new one instead.")
+	}
+	if service.Type == services.Heartbeat {
+		return jobUpdates(service, req)
+	}
+
 	if req.AgentID != nil {
 		agentID = req.AgentID
 	}
 	if kind == services.ContainerCheck && !h.isBuiltinAgent(agentID) {
-		c.JSON(http.StatusBadRequest, errContainerAgent)
-		return
+		return nil, &refusal{http.StatusBadRequest, errContainerAgent}
 	}
 
 	updates := make(map[string]interface{})
 	if req.AgentID != nil && (service.AgentID == nil || *service.AgentID != *req.AgentID) {
 		if service.Source == "discovered" {
-			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Discovered services belong to the agent that found them"})
-			return
+			return nil, badRequest("Discovered services belong to the agent that found them", "")
 		}
 		if err := h.db.First(&models.Agent{}, "id = ?", *req.AgentID).Error; err != nil {
-			c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Agent not found"})
-			return
+			return nil, badRequest("Agent not found", "")
 		}
 		updates["agent_id"] = *req.AgentID
 		updates["status"] = "unknown" // until the new agent has checked it
@@ -492,11 +490,9 @@ func (h *AdminHandler) UpdateService(c *gin.Context) {
 		updates["group_name"] = *req.GroupName
 	}
 	if err := changeChecks(service, req, updates); err != nil {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
-		return
+		return nil, badRequest("Invalid request", err.Error())
 	}
-
-	h.saveService(c, service, updates)
+	return updates, nil
 }
 
 // changeChecks adds what the answer must look like, and from when on it is
@@ -506,12 +502,18 @@ func changeChecks(service models.Service, req dto.UpdateServiceRequest, updates 
 	if kind, ok := updates["type"].(string); ok {
 		want.Type = kind
 	}
-	if want.Type != "http" && want.Type != service.Type {
-		// These went with the web address
-		want.ExpectText, want.StatusCodes, want.Headers = "", "", nil
-		if want.Type != "tcp" {
+	if address, ok := updates["url"].(string); ok {
+		want.URL = address
+	}
+	if want.Type != service.Type {
+		// These went with the old address
+		want.ExpectText, want.StatusCodes, want.Headers, want.DNSRecord = "", "", nil, ""
+		if want.Type != "tcp" && want.Type != "http" {
 			want.SlowMs = 0
 		}
+	}
+	if req.DNSRecord != nil {
+		want.DNSRecord = *req.DNSRecord
 	}
 	if req.Timeout != nil {
 		want.Timeout = *req.Timeout
@@ -556,6 +558,9 @@ func changeChecks(service models.Service, req dto.UpdateServiceRequest, updates 
 	if !maps.Equal(want.Headers, service.Headers) {
 		updates["headers"] = want.Headers
 	}
+	if want.DNSRecord != service.DNSRecord {
+		updates["dns_record"] = want.DNSRecord
+	}
 	if want.SlowMs != service.SlowMs {
 		updates["slow_ms"] = want.SlowMs
 	}
@@ -570,20 +575,22 @@ func sameServer(a, b string) bool {
 	return errA == nil && errB == nil && left.Scheme == right.Scheme && strings.EqualFold(left.Host, right.Host)
 }
 
-// updateJob changes a scheduled job, which has fewer settings
-func (h *AdminHandler) updateJob(c *gin.Context, job models.Service, req dto.UpdateServiceRequest) {
-	every, grace := job.JobEvery, job.JobGrace
-	if req.JobEvery != nil {
-		every = *req.JobEvery
+// jobUpdates is serviceUpdates for a scheduled job, which has fewer settings
+func jobUpdates(job models.Service, req dto.UpdateServiceRequest) (map[string]interface{}, *refusal) {
+	updates := map[string]interface{}{}
+	if req.JobEvery != nil || req.JobGrace != nil {
+		every, grace := job.JobEvery, job.JobGrace
+		if req.JobEvery != nil {
+			every = *req.JobEvery
+		}
+		if req.JobGrace != nil {
+			grace = *req.JobGrace
+		}
+		if err := services.SetUpJob(&job, every, grace); err != nil {
+			return nil, badRequest("Invalid request", err.Error())
+		}
+		updates["job_every"], updates["job_grace"] = job.JobEvery, job.JobGrace
 	}
-	if req.JobGrace != nil {
-		grace = *req.JobGrace
-	}
-	if err := services.SetUpJob(&job, every, grace); err != nil {
-		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
-		return
-	}
-	updates := map[string]interface{}{"job_every": job.JobEvery, "job_grace": job.JobGrace}
 	if req.Name != nil {
 		updates["name"] = *req.Name
 	}
@@ -593,7 +600,7 @@ func (h *AdminHandler) updateJob(c *gin.Context, job models.Service, req dto.Upd
 	if req.GroupName != nil {
 		updates["group_name"] = *req.GroupName
 	}
-	h.saveService(c, job, updates)
+	return updates, nil
 }
 
 // saveService stores what is new about a service and answers with all of it

@@ -153,6 +153,7 @@ func targetsFrom(cfg *reporter.ConfigResponse) []checker.Target {
 			Text:             svc.Text,
 			StatusCodes:      svc.StatusCodes,
 			Headers:          svc.Headers,
+			Record:           svc.Record,
 		})
 	}
 	return targets

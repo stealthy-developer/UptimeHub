@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 0.10.0
+  version: 0.11.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -412,6 +412,11 @@ paths:
       operationId: getAgentConfig
       security:
         - agentToken: []
+      parameters:
+        - name: types
+          in: query
+          description: The types of service that the agent can check. Those of the type dns are left out unless it is in there.
+          schema: { type: string, default: "http,tcp", example: "http,tcp,dns" }
       responses:
         "200":
           description: Service list and global defaults
@@ -630,6 +635,7 @@ paths:
                 description: { type: string, maxLength: 300 }
                 homepage: { type: string, format: uri }
                 color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+                response_times: { type: boolean, default: false, description: Show visitors how fast the services answer }
       responses:
         "200":
           description: Saved
@@ -1060,6 +1066,35 @@ paths:
               schema: { $ref: "#/components/schemas/Service" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/admin/services/bulk:
+    post:
+      tags: [admin]
+      summary: Change or delete several services at once, all of them or none
+      operationId: changeServices
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ChangeServicesRequest" }
+      responses:
+        "200":
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  changed: { type: integer }
+                  deleted: { type: integer }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: One of them is set up in CONFIG_FILE
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/admin/services/{id}:
     get:
       tags: [admin]
@@ -1651,6 +1686,7 @@ components:
         description: { type: string }
         homepage: { type: string }
         color: { type: string, example: "#2563eb" }
+        response_times: { type: boolean, description: Visitors see how fast the services answer }
         logo_url: { type: string, description: Empty without a logo }
         copy_url: { type: string, description: The copy of the status page that outlives this server; empty without one }
         emails: { type: boolean, description: Visitors can get news by email }
@@ -1674,8 +1710,9 @@ components:
       enum: [up, down, degraded, unknown]
     ServiceType:
       type: string
-      enum: [http, tcp, container, heartbeat]
+      enum: [http, tcp, dns, container, heartbeat]
       description: |
+        dns looks up a record of the name in `url`.
         container is a Docker container on the master's server; only the
         built-in agent checks those. heartbeat is a scheduled job, which calls
         `/ping/{key}` itself when it is done.
@@ -1698,6 +1735,11 @@ components:
         history:
           type: array
           items: { $ref: "#/components/schemas/UptimeDayStatus" }
+        response_ms: { type: integer, description: Average response time of the last 24 hours. Only when the status page is set to show it }
+        response_times:
+          type: array
+          items: { type: [integer, "null"] }
+          description: The average of each of those hours, oldest first; null without an answer
     UptimeDayStatus:
       type: object
       properties:
@@ -1860,6 +1902,7 @@ components:
           type: array
           items: { type: string }
           description: "For http: the headers sent with the check. Their values are never returned"
+        dns_record: { $ref: "#/components/schemas/DNSRecord" }
         slow_ms: { type: integer, description: "For http and tcp: slower than this many milliseconds is slow; 0 for never" }
         slow_since: { type: string, format: date-time, description: "Since when it is slow, which makes its status degraded; missing while it isn't" }
         created_at: { type: string, format: date-time }
@@ -1908,6 +1951,18 @@ components:
           type: array
           description: The newest 10
           items: { $ref: "#/components/schemas/Change" }
+        domain:
+          description: The registered name in its address, and when that runs out; null for one that nobody has to renew
+          oneOf:
+            - $ref: "#/components/schemas/Domain"
+            - type: "null"
+    Domain:
+      type: object
+      properties:
+        name: { type: string, example: example.com }
+        expires_at: { type: [string, "null"], format: date-time, description: "null when the registry doesn't tell" }
+        problem: { type: string, description: "Why it isn't known, or couldn't be asked for the last time" }
+        looked_at: { type: string, format: date-time }
     CheckDetail:
       type: object
       properties:
@@ -1940,6 +1995,7 @@ components:
           additionalProperties: { type: string }
           description: "For http: headers to send, 20 at most"
         slow_ms: { type: integer, minimum: 0, maximum: 300000, description: "For http and tcp: slower than this is slow. Less than the timeout; 0 for never" }
+        dns_record: { $ref: "#/components/schemas/DNSRecord" }
     UpdateServiceRequest:
       type: object
       properties:
@@ -1962,6 +2018,25 @@ components:
           additionalProperties: { type: [string, "null"] }
           description: Replaces all headers. null keeps the value that a header has, unless the address leads to another server
         slow_ms: { type: integer, minimum: 0, maximum: 300000 }
+        dns_record: { $ref: "#/components/schemas/DNSRecord" }
+    DNSRecord:
+      type: string
+      enum: [A, AAAA, CNAME, MX, NS, TXT]
+      description: "Needed for dns: the record to look up. With expect_text, one of the records must be that, or have it in it for TXT"
+    ChangeServicesRequest:
+      type: object
+      required: [ids]
+      description: Either delete, or at least one of the others. What a service doesn't have, such as the interval of a scheduled job, is left out for it.
+      properties:
+        ids: { type: array, minItems: 1, maxItems: 1000, items: { type: string, format: uuid } }
+        delete: { type: boolean }
+        agent_id: { type: string, format: uuid }
+        check_interval: { type: integer, minimum: 1, maximum: 86400 }
+        timeout: { type: integer, minimum: 1, maximum: 300 }
+        retries: { type: integer, minimum: 0, maximum: 10 }
+        failure_threshold: { type: integer, minimum: 1, maximum: 100 }
+        is_public: { type: boolean }
+        group_name: { type: string, maxLength: 255 }
 
     AgentGroup:
       type: object
