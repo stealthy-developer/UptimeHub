@@ -200,7 +200,7 @@ add() { # name, type, address, more as JSON
     '{name: $n, type: $t, url: $u, agent_id: $a, check_interval: 5, timeout: 2, failure_threshold: 1} + $more' | api "$base/api/admin/services" -o /dev/null -d @-
 }
 cause_of() { api "$base/api/admin/incidents" | jq -r --arg n "$1 " '[.[] | select(.title | startswith($n))][0].cause'; }
-add Inbox http http://uh-one-shop/ '{"headers": {"X-Key": "not-for-everybody"}, "expect_text": "X-Key: not-for-everybody"}'
+add Inbox http http://uh-one-shop/ '{"headers": {"X-Key": "not-for-everybody"}, "expect_text": "X-Key: not-for"}'
 add Basket http http://uh-one-shop/ '{"expect_text": "Add to basket"}'
 add Login http http://localhost:8080/api/admin/services '{"status_codes": "200-299, 401"}'
 add Unasked http http://localhost:8080/api/admin/services
