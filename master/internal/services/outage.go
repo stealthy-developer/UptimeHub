@@ -260,7 +260,8 @@ func (o *OutageAlerts) othersFailing(incidents []*models.Incident, now time.Time
 		return false, nil
 	}
 	var failing int64
-	err := o.db.Model(&models.Service{}).Where("agent_id = ? AND status = 'degraded'", *agent).Count(&failing).Error
+	// Slow ones are degraded too, but they aren't about to go down
+	err := o.db.Model(&models.Service{}).Where("agent_id = ? AND status = 'degraded' AND slow_since IS NULL", *agent).Count(&failing).Error
 	return failing > 0, err
 }
 

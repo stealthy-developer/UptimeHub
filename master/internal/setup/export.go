@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	yaml "github.com/goccy/go-yaml"
 	"gorm.io/gorm"
@@ -98,6 +99,19 @@ func exportService(svc models.Service, agents agentList) Service {
 			}
 		}
 	}
+	s.Text = literal(svc.ExpectText)
+	if svc.StatusCodes != "" {
+		s.StatusCodes = svc.StatusCodes
+	}
+	for name := range svc.Headers {
+		if s.Headers == nil {
+			s.Headers = map[string]string{}
+		}
+		s.Headers[name] = variableFor("header", svc.Name, name)
+	}
+	if svc.SlowMs > 0 {
+		s.Slow = (time.Duration(svc.SlowMs) * time.Millisecond).String()
+	}
 	// Only what isn't as usual
 	if svc.CheckInterval != 30 {
 		s.Interval = writeSeconds(svc.CheckInterval)
@@ -122,14 +136,19 @@ func (l agentList) only(name string) bool {
 
 var notInVariable = regexp.MustCompile(`[^A-Z0-9]+`)
 
+// variableFor returns the variable that stands for a secret in the file
+func variableFor(names ...string) string {
+	name := strings.ToUpper(strings.Join(names, "_"))
+	return "${" + strings.Trim(notInVariable.ReplaceAllString(name, "_"), "_") + "}"
+}
+
 func exportChannel(channel models.NotificationChannel) Alert {
 	a := Alert{Name: channel.Name, Type: channel.Type, Config: map[string]interface{}{}}
 	if !channel.Enabled {
 		a.Enabled = &channel.Enabled
 	}
 	variable := func(names ...string) string {
-		name := strings.ToUpper("alert_" + channel.Name + "_" + strings.Join(names, "_"))
-		return "${" + strings.Trim(notInVariable.ReplaceAllString(name, "_"), "_") + "}"
+		return variableFor(append([]string{"alert", channel.Name}, names...)...)
 	}
 	for name, value := range channel.Config {
 		if text, ok := value.(string); ok && text == "" {

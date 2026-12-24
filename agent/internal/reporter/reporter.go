@@ -239,6 +239,11 @@ type ServiceConfig struct {
 	Timeout          int    `json:"timeout"`
 	Retries          int    `json:"retries"`
 	FailureThreshold int    `json:"failure_threshold"`
+
+	// For http, see checker.Target
+	Text        string            `json:"text"`
+	StatusCodes string            `json:"status_codes"`
+	Headers     map[string]string `json:"headers"`
 }
 
 // ConfigResponse from Master

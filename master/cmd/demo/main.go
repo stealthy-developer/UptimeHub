@@ -266,7 +266,7 @@ func (d *demo) seedAgents() error {
 			Token:         randomTokenHash(),
 			Status:        status,
 			LastHeartbeat: &heartbeat,
-			Metadata:      models.JSON{"version": "v0.9.0", "cluster": a.Cluster},
+			Metadata:      models.JSON{"version": "v0.10.0", "cluster": a.Cluster},
 			CreatedAt:     d.now.AddDate(0, -4, 2),
 		}
 		if err := d.db.Create(&agent).Error; err != nil {

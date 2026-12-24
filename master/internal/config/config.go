@@ -2,12 +2,14 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/stealthy-developer/UptimeHub/checks/internet"
 	"github.com/stealthy-developer/UptimeHub/master/internal/mail"
 	"github.com/stealthy-developer/UptimeHub/master/internal/statuscopy"
 )
@@ -57,6 +59,11 @@ type Config struct {
 	// AgentOfflineAfter is how long an agent may go without a heartbeat
 	// before it is marked offline and its services are set to "unknown"
 	AgentOfflineAfter time.Duration
+
+	// InternetCheck are the addresses (host:port) that are asked whether this
+	// server has internet at all when a check of a public address fails; none
+	// turns that off
+	InternetCheck []string
 
 	// AlertGrouping sends one alert when several services of an agent fail
 	// together, instead of one for each
@@ -163,6 +170,7 @@ func Load() *Config {
 		defaultOrigins = "http://localhost:3000"
 	}
 	cfg.CORSOrigins = getEnv("CORS_ORIGINS", defaultOrigins)
+	cfg.InternetCheck = internetCheck(getEnv("INTERNET_CHECK", ""))
 	cfg.NoPasswords = !getEnvBool("PASSWORD_LOGIN", true)
 	cfg.OIDC = OIDC{
 		Issuer:       strings.TrimSpace(getEnv("OIDC_ISSUER", "")),
@@ -228,6 +236,20 @@ func trustedProxies(value string) []string {
 	}
 }
 
+// internetCheck reads INTERNET_CHECK: addresses to ask, nothing for the usual
+// ones, or false to leave it
+func internetCheck(value string) []string {
+	if on, err := strconv.ParseBool(strings.TrimSpace(value)); err == nil && !on {
+		return nil
+	} else if err == nil {
+		value = ""
+	}
+	if list := splitList(value); len(list) > 0 {
+		return list
+	}
+	return internet.Addresses
+}
+
 // databaseDriver works out which database to use from DB_DRIVER. Without it,
 // that is PostgreSQL. The container image sets "auto": PostgreSQL when any of
 // its settings is there, and otherwise a file.
@@ -261,6 +283,11 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateSSO(); err != nil {
 		return err
+	}
+	for _, address := range c.InternetCheck {
+		if _, port, err := net.SplitHostPort(address); err != nil || port == "" {
+			return fmt.Errorf("INTERNET_CHECK must be false or addresses with a port, such as 1.1.1.1:443, not %q", address)
+		}
 	}
 	if err := c.StatusCopy.Validate(); err != nil {
 		return err

@@ -150,6 +150,9 @@ func targetsFrom(cfg *reporter.ConfigResponse) []checker.Target {
 			Timeout:          time.Duration(svc.Timeout) * time.Second,
 			Retries:          svc.Retries,
 			FailureThreshold: svc.FailureThreshold,
+			Text:             svc.Text,
+			StatusCodes:      svc.StatusCodes,
+			Headers:          svc.Headers,
 		})
 	}
 	return targets

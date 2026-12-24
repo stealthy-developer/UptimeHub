@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
@@ -40,6 +41,12 @@ var quoted = regexp.MustCompile(`"[^"]*"`)
 func FailureReason(check models.CheckResult) string {
 	if check.IsUp {
 		return ""
+	}
+	if strings.HasPrefix(check.ErrorMessage, checker.TextMissing) {
+		return "The expected text is not on the page"
+	}
+	if strings.HasPrefix(check.ErrorMessage, checker.NotAccepted) {
+		return strings.TrimSpace(fmt.Sprintf("HTTP %d %s", check.StatusCode, http.StatusText(check.StatusCode))) + ", which is not accepted"
 	}
 	if check.StatusCode >= 100 {
 		return strings.TrimSpace(fmt.Sprintf("HTTP %d %s", check.StatusCode, http.StatusText(check.StatusCode)))

@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
 // incidentNews is what happened to an incident since the last email
@@ -205,6 +206,9 @@ func compose(site string, news []incidentNews, planned []models.MaintenanceWindo
 	}
 	for _, w := range planned {
 		text := fmt.Sprintf("Planned maintenance: %s\nFrom %s to %s", w.Title, clock(w.ScheduledStart), clock(w.ScheduledEnd))
+		if again := map[string]string{services.Daily: "every day", services.Weekly: "every week", services.Monthly: "every month"}[w.Repeats]; again != "" {
+			text += ", and from then on " + again + " at the same time. You won't get an email about each of them."
+		}
 		if d := strings.TrimSpace(w.Description); d != "" {
 			text += "\n\n" + d
 		}

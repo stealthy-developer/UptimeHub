@@ -37,3 +37,16 @@ func TestUUIDArrayScan(t *testing.T) {
 		}
 	}
 }
+
+func TestStringMap(t *testing.T) {
+	var m StringMap
+	if err := m.Scan(`{"b":"2","a":"1"}`); err != nil || m["a"] != "1" || len(m.Names()) != 2 || m.Names()[0] != "a" {
+		t.Errorf("got %v, %v", m, err)
+	}
+	if err := m.Scan(nil); err != nil || len(m) != 0 || m.Names() != nil {
+		t.Errorf("got %v, %v", m, err)
+	}
+	if v, err := StringMap(nil).Value(); err != nil || v != "{}" {
+		t.Errorf("got %v, %v", v, err)
+	}
+}

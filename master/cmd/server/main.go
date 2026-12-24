@@ -104,8 +104,13 @@ func main() {
 		alerts.LookFirst(dockerSvc.LookForChanges)
 	}
 	alerts.Start(ctx)
+	services.NewSlowWarnings(db, notifierSvc).Start(ctx)
+	services.NewRepeatMaintenance(db, cfg.CheckRetentionDays).Start(ctx)
 	builtinChecks := services.NewBuiltinChecks(db, monitorSvc, agentHealthSvc, dockerSvc)
 	jobs := services.NewJobs(db, monitorSvc, func() uuid.UUID { return services.BuiltinAgentID(db) })
+	if len(cfg.InternetCheck) > 0 {
+		builtinChecks.WatchConnection(services.NewConnection(db, notifierSvc, cfg.InternetCheck))
+	}
 	if cfg.BuiltinChecks {
 		builtinChecks.Start(ctx)
 		jobs.Start(ctx)

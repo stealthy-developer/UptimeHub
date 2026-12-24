@@ -176,8 +176,13 @@ func (s *MonitorService) update(serviceID uuid.UUID, now time.Time) error {
 		return nil
 	}
 
-	status := computeStatus(recentChecks, threshold)
-	if status == service.Status && status != "down" {
+	found := finding{status: computeStatus(recentChecks, threshold)}
+	found.answers = found.status == "up"
+	found.slow = isSlow(service, recentChecks, threshold)
+	if found.answers && found.slow {
+		found.status = "degraded"
+	}
+	if found.status == service.Status && found.slow == (service.SlowSince != nil) && found.status != "down" {
 		return nil
 	}
 
@@ -187,13 +192,20 @@ func (s *MonitorService) update(serviceID uuid.UUID, now time.Time) error {
 	tell := false
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		var err error
-		tell, err = s.storeStatus(tx, &service, status, now)
+		tell, err = s.storeStatus(tx, &service, found, now)
 		return err
 	})
 	if err == nil && tell {
 		s.alerts.Wake()
 	}
 	return err
+}
+
+// finding is what the newest checks say about a service
+type finding struct {
+	status  string // up, degraded or down
+	answers bool   // the newest check passed, even when it took long
+	slow    bool
 }
 
 // storeStatus stores a service's status with what follows from it, and
@@ -203,17 +215,26 @@ func (s *MonitorService) update(serviceID uuid.UUID, now time.Time) error {
 // incidents are resolved on any change to "up", and an outage never gets a
 // second one. During a maintenance window, outages open no incident and send
 // no alert.
-func (s *MonitorService) storeStatus(tx *gorm.DB, service *models.Service, status string, now time.Time) (tell bool, err error) {
-	changed := status != service.Status
+func (s *MonitorService) storeStatus(tx *gorm.DB, service *models.Service, found finding, now time.Time) (tell bool, err error) {
+	changed := found.status != service.Status
+	updates := map[string]interface{}{}
 	if changed {
-		if err := tx.Model(service).Update("status", status).Error; err != nil {
+		updates["status"] = found.status
+	}
+	if wasSlow := service.SlowSince != nil; found.slow && !wasSlow {
+		updates["slow_since"] = now
+	} else if !found.slow && wasSlow {
+		updates["slow_since"] = nil
+	}
+	if len(updates) > 0 {
+		if err := tx.Model(&models.Service{}).Where("id = ?", service.ID).Updates(updates).Error; err != nil {
 			return false, err
 		}
 	}
-	switch status {
-	case "up":
+	switch {
+	case found.answers:
 		return s.resolveAutoIncidents(tx, service, now)
-	case "down":
+	case found.status == "down":
 		quiet, err := InMaintenance(tx, service.ID, now)
 		if err != nil {
 			return false, err
@@ -255,6 +276,42 @@ func computeStatus(recentChecks []models.CheckResult, threshold int) string {
 	default:
 		return "up"
 	}
+}
+
+// isSlow reports whether a service is slow: from as many slow checks in a row
+// as make it down when they fail, until as many are fast again. A check that
+// failed says nothing about that.
+func isSlow(service models.Service, recentChecks []models.CheckResult, threshold int) bool {
+	if service.SlowMs <= 0 {
+		return false
+	}
+	slow, fast := 0, 0
+	for _, check := range recentChecks {
+		switch {
+		case !check.IsUp:
+		case check.ResponseTime > service.SlowMs:
+			slow++
+		default:
+			fast++
+		}
+	}
+	if service.SlowSince != nil {
+		return fast < threshold
+	}
+	return slow >= threshold
+}
+
+// Unclear marks services as unknown whose checks say nothing, because this
+// server has no internet connection. One that is down already stays down.
+func (s *MonitorService) Unclear(agentID uuid.UUID, ids []uuid.UUID) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	s.updating.Lock()
+	defer s.updating.Unlock()
+	return s.db.Model(&models.Service{}).
+		Where("agent_id = ? AND id IN ? AND status IN ?", agentID, ids, []string{"up", "degraded"}).
+		Update("status", "unknown").Error
 }
 
 // createAutoIncident automatically creates an incident when a service goes down

@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"net/url"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
@@ -62,6 +64,29 @@ func ValidateAddress(serviceType, address string) error {
 	return nil
 }
 
+// MaxSlowMs is the highest limit for a slow answer: the longest timeout
+const MaxSlowMs = 300_000
+
+// ValidateChecks tells whether the checks of a service can have its settings:
+// what the answer must look like, and from when on it is slow
+func ValidateChecks(svc models.Service) error {
+	web := svc.Type == "http" || svc.Type == ""
+	if !web && (svc.ExpectText != "" || svc.StatusCodes != "" || len(svc.Headers) > 0) {
+		return errors.New("a text, status codes and headers are for web addresses")
+	}
+	if !web && svc.Type != "tcp" && svc.SlowMs != 0 {
+		return errors.New("only web addresses and TCP ports have a response time")
+	}
+	if svc.SlowMs < 0 || svc.SlowMs > MaxSlowMs {
+		return errors.New("slow can be up to 5 minutes")
+	}
+	// A check gives up at the timeout, so it can't take longer and be up
+	if svc.SlowMs >= svc.Timeout*1000 && svc.SlowMs > 0 {
+		return fmt.Errorf("slow must be less than the timeout of %d seconds", svc.Timeout)
+	}
+	return checker.ValidateExpectations(svc.ExpectText, svc.StatusCodes, svc.Headers)
+}
+
 // ValidateSite tells whether the status page can look like this
 func ValidateSite(site models.Site) error {
 	if utf8.RuneCountInString(site.Title) > 80 {
@@ -97,6 +122,10 @@ func ChangeService(db *gorm.DB, service models.Service, updates map[string]inter
 		if kind != Heartbeat {
 			updates["job_every"], updates["job_grace"], updates["ping_key"] = 0, 0, ""
 		}
+	}
+	if limit, ok := updates["slow_ms"]; ok && limit != service.SlowMs {
+		// Nobody needs to hear that it is fast again by another measure
+		updates["slow_since"], updates["slow_warned_at"] = nil, nil
 	}
 	return db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Model(&models.Service{}).Where("id = ?", service.ID).Updates(updates).Error; err != nil {
