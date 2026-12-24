@@ -28,7 +28,7 @@ func TestDomainWarnings(t *testing.T) {
 		}
 	}
 	now := time.Now().UTC().Truncate(time.Second)
-	in := func(days int) time.Time { return now.Add(time.Duration(days)*24*time.Hour + time.Hour) }
+	in := func(days int) time.Time { return now.Add(time.Duration(days) * 24 * time.Hour) }
 	registry := map[string]time.Time{"example.com": in(40), "example.org": in(300)}
 	var broken error
 	asked := []string{}

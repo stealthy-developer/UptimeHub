@@ -132,7 +132,7 @@ func TestChangeServicesAtOnce(t *testing.T) {
 	}
 
 	// All or nothing
-	change("one can't move", body{"agent_id": eu.ID, "group_name": "Half"}, http.StatusBadRequest, shop, db, found)
+	change("one can't move", body{"agent_id": self.ID, "group_name": "Half"}, http.StatusBadRequest, shop, db, found)
 	change("one would never be slow", body{"timeout": 5, "group_name": "Half"}, http.StatusBadRequest, db, shop)
 	change("one is in the file", body{"group_name": "Half"}, http.StatusConflict, db, file)
 	change("one is gone", body{"group_name": "Half"}, http.StatusNotFound, db, uuid.New())
