@@ -127,6 +127,14 @@ wait_for 180 "the service is down" web_is down
 says_why() { api /api/admin/incidents | jq -e 'map(select(.service.discovery_key == "svc/demo/web"))[0] | .cause == "HTTP 503 Service Unavailable" and (.changes | any(.summary == "New version: demo-web:1 → demo-web:2"))'; }
 wait_for 90 "the incident names the new version" says_why
 
+echo "── What a good answer looks like, for an agent"
+web=$(api /api/admin/services | jq -r '.[] | select(.discovery_key == "svc/demo/web") | .id')
+expect() { api "/api/admin/services/$web" -o /dev/null -X PUT -d "{\"status_codes\":\"503\",\"expect_text\":\"$1\"}"; }
+expect "Temporarily Unavailable"
+wait_for 180 "the agent accepts the status code and finds the text" web_is up
+expect "Add to basket"
+wait_for 180 "the agent misses the text" web_is down
+
 echo "── Back to $last"
 helm rollback uptimehub 2 -n upgraded --wait --timeout 4m > /dev/null
 kubectl -n demo set image deployment/web demo-web=demo-web:1 > /dev/null
