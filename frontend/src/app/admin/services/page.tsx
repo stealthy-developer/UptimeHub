@@ -356,7 +356,7 @@ export default function ServicesPage() {
                                                 checked={chosen.length === pickable.length}
                                                 ref={(box) => { if (box) box.indeterminate = chosen.length > 0 && chosen.length < pickable.length; }}
                                                 onChange={(e) => setPicked(e.target.checked ? pickable : [])}
-                                                className="w-4 h-4 rounded border-slate-600 text-brand-500 focus:ring-brand-500"
+                                                className="w-4 h-4 [color-scheme:dark] rounded border-slate-600 text-brand-500 focus:ring-brand-500"
                                             />
                                         )}
                                         Service
@@ -381,7 +381,7 @@ export default function ServicesPage() {
                                                     disabled={svc.source === 'file'}
                                                     checked={chosen.includes(svc.id)}
                                                     onChange={(e) => setPicked(e.target.checked ? [...chosen, svc.id] : chosen.filter((id) => id !== svc.id))}
-                                                    className="w-4 h-4 shrink-0 rounded border-slate-600 text-brand-500 focus:ring-brand-500 disabled:opacity-30"
+                                                    className="w-4 h-4 shrink-0 [color-scheme:dark] rounded border-slate-600 text-brand-500 focus:ring-brand-500 disabled:opacity-30"
                                                 />
                                             )}
                                             <span className={`status-dot-${svc.status} shrink-0`} title={svc.status} />
