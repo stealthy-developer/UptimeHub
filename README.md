@@ -79,7 +79,10 @@ should follow what you deploy.
 - **Alerts:** email, Slack, Discord, Telegram, Microsoft Teams, ntfy (push on your phone) and webhooks, with a test button for each channel
 - **Prometheus and Grafana:** metrics for every service, a ready-made dashboard and alert rules, so Alertmanager can reach PagerDuty, Opsgenie and the rest ([how](docs/prometheus-grafana.md))
 - **Dead agent detection:** an agent that stops reporting is marked offline, its services show "unknown", and you get an alert
-- **Maintenance windows:** no incidents, alerts or downtime while planned work is going on
+- **Maintenance windows:** no incidents, alerts or downtime while planned work is going on, once or every day, week or month
+- **Broken pages that answer "200 OK":** a check can look for a text on the page, accept only some status codes and send headers such as a login ([how](docs/checks.md#what-a-good-answer-looks-like))
+- **No false alarms when your own internet is down:** services out there are "unknown" then, not "down", and you get one message about it ([how](docs/checks.md#when-your-own-internet-is-down))
+- **Slow warnings:** you hear about a service that answers, but takes too long, without calling it downtime
 - **HTTP and TCP checks** with per-service interval, timeout, retries and failure threshold
 - **Admin dashboard** that works on a phone, with users and two roles (admin, viewer)
 - **Safe to open to the internet:** sessions that scripts can't read, limits on guessing passwords that can't lock you out, and pages that run only their own scripts ([checklist](docs/operations.md#before-you-open-it-to-the-internet))
@@ -363,6 +366,7 @@ lists all of them; the main ones:
 | `TRUSTED_PROXIES` | private networks | [Proxies](docs/operations.md#behind-a-proxy) whose `X-Forwarded-For` is believed; `none` for nobody |
 | `ALERT_GROUPING` | `true` | One alert for services of an agent that fail together; `false` sends one for each |
 | `CERT_WARN_DAYS` | `14` | Days before a TLS certificate runs out to warn for the first time; `0` turns the warnings off |
+| `INTERNET_CHECK` | public name servers | Who is asked [whether this server has internet](docs/checks.md#when-your-own-internet-is-down) when a check fails; `false` turns it off |
 | `STATUS_COPY_TO`, `STATUS_COPY_*` | empty | [A copy of the status page](docs/status-page-copy.md) for when the server is down, such as `s3://my-status-page` |
 | `SMTP_HOST`, `SMTP_*` | empty | A mail server, so that visitors can get [news by email](docs/visitor-emails.md) |
 | `CONFIG_FILE` | empty | [A YAML file](docs/config-file.md) with services, alerts and the look of the status page |
@@ -392,6 +396,9 @@ itself. The whole HTTP API is described in [docs/openapi.yaml](docs/openapi.yaml
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
 
+- [ ] A warning before a domain name runs out, and checks of DNS records
+- [ ] Response times on the status page
+- [ ] Changing several services at once
 - [ ] 1.0: settings, API and database that stay stable
 - [ ] A tool to move from the data file to PostgreSQL
 

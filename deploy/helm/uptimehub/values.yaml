@@ -45,6 +45,10 @@ master:
   alertGrouping: true
   # Days before a TLS certificate runs out to warn for the first time; 0 = never
   certWarnDays: 14
+  # Addresses (host:port, separated by commas) that tell whether the master has
+  # internet at all when a check of a public address fails. Empty takes public
+  # name servers; "false" turns that off.
+  internetCheck: ""
   agentOfflineAfter: 180  # seconds without a heartbeat before an agent is marked offline
 
   # Secrets: JWT_SECRET (required, 32+ chars) and ADMIN_PASSWORD (optional;

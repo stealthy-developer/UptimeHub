@@ -58,6 +58,7 @@ helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
 | `master.builtinChecks` | `true` | Let the master check services itself |
 | `master.alertGrouping` | `true` | One alert for services of an agent that fail together |
 | `master.certWarnDays` | `14` | Days before a TLS certificate runs out to warn first; `0` never warns |
+| `master.internetCheck` | `""` | Who is asked whether the master has internet when a check of a public address fails: public name servers, or your own list of `host:port`; `"false"` turns it off |
 | `agent.watchChanges` | `false` | Alerts name new versions and restarts just before an outage. The agent may then also list Deployments, StatefulSets and DaemonSets |
 | `agent.allowPublic` | `false` | Lets the annotation `monitoring.public` put a service on the status page |
 | `master.oidc.issuer` | `""` | [Single sign-on](https://github.com/stealthy-developer/UptimeHub/blob/main/docs/single-sign-on.md) with a company login |
