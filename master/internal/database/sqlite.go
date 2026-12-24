@@ -33,13 +33,20 @@ func init() {
 // OpenSQLite opens the database file at path and creates it if needed
 func OpenSQLite(path string, cfg *gorm.Config) (*gorm.DB, error) {
 	// One connection writes at a time; a few let pages load meanwhile
-	return openSQLite(path, cfg, 4, "busy_timeout(10000)") // wait for another write instead of failing
+	return openSQLite(path, cfg, 4,
+		"busy_timeout(10000)",      // wait for another write instead of failing
+		"auto_vacuum(incremental)", // only works before the first table exists
+		"journal_mode(WAL)",        // reading goes on during a write
+	)
 }
 
 // OpenSQLiteAlone opens a database file that nobody else has open, and keeps
 // everybody else out until it is closed. It fails while UptimeHub is running
 // with that file.
 func OpenSQLiteAlone(path string, cfg *gorm.Config) (*gorm.DB, error) {
+	// The driver sorts these by name. The lock only keeps others out when
+	// nothing has read the file before it is asked for, as auto_vacuum and
+	// journal_mode would. The file knows about both already.
 	db, err := openSQLite(path, cfg, 1, "busy_timeout(2000)", "locking_mode(EXCLUSIVE)")
 	if err != nil && strings.Contains(err.Error(), "locked") {
 		return nil, fmt.Errorf("something else is using %s: stop UptimeHub first", path)
@@ -54,8 +61,6 @@ func openSQLite(path string, cfg *gorm.Config, connections int, pragmas ...strin
 		}
 	}
 	params := url.Values{"_txlock": {"immediate"}, "_pragma": append(pragmas,
-		"auto_vacuum(incremental)", // only works before the first table exists
-		"journal_mode(WAL)",        // reading goes on during a write
 		"synchronous(NORMAL)",
 		"foreign_keys(1)",
 	)}
