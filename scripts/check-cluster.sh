@@ -124,6 +124,10 @@ pod=$(kubectl -n fresh get pods -l app.kubernetes.io/component=master --field-se
 helm upgrade uptimehub deploy/helm/uptimehub -n fresh --reuse-values --wait --timeout 4m --set-json "config=${file/Itself/Renamed}" > /dev/null
 wait_for 150 "a changed file counts" from_file Renamed
 [ "$pod" = "$(kubectl -n fresh get pods -l app.kubernetes.io/component=master --field-selector status.phase=Running -o name)" ] || fail "changing the file restarted the master"
+self=$(api /api/admin/agents | jq -r '.[] | select(.built_in) | .id')
+api /api/admin/services -o /dev/null -d "{\"name\":\"Pinged\",\"type\":\"ping\",\"url\":\"127.0.0.1\",\"agent_id\":\"$self\",\"check_interval\":10}" || fail "the master may not send pings"
+pinged() { [ "$(api /api/admin/services | jq -r '.[] | select(.name == "Pinged") | .status')" = up ]; }
+wait_for 60 "a ping is answered" pinged
 
 echo "── From the file to PostgreSQL"
 password=
