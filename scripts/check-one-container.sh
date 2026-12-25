@@ -366,8 +366,8 @@ sent=$(api "$base/api/admin/alerts/log" | jq -c '[.[] | select(.title | contains
 [ "$sent" = '["Phone"]' ] || fail "the wrong channels are reminded, or too often: $sent"
 incident=$(api "$base/api/admin/incidents" | jq -r '[.[] | select(.title | startswith("Shop "))][0].id')
 api "$base/api/admin/incidents/$incident/taken" -X POST | jq -e '.taken_by != "" and .taken_at != null' > /dev/null || fail "nobody is on it"
-told "is on it" || fail "the team doesn't hear who is on it"
-sent=$(api "$base/api/admin/alerts/log" | jq -c '[.[] | select(.title | contains("is on it")) | .channel]')
+told "is on it: " || fail "the team doesn't hear who is on it"
+sent=$(api "$base/api/admin/alerts/log" | jq -c '[.[] | select(.title | contains("is on it: ")) | .channel]')
 [ "$sent" = '["Phone"]' ] || fail "the wrong channels hear who is on it: $sent"
 if curl -fsS "$base/api/incidents" | grep -q taken; then fail "visitors see who is on it"; fi
 docker start uh-one-shop > /dev/null
