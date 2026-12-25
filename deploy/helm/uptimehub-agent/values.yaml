@@ -87,6 +87,10 @@ nodeSelector: {}
 tolerations: []
 affinity: {}
 
+podSecurityContext:
+  # Lets it send pings without any more rights; Kubernetes counts it as safe
+  sysctls: [{ name: net.ipv4.ping_group_range, value: "0 2147483647" }]
+
 securityContext:
   runAsNonRoot: true
   runAsUser: 65532

@@ -16,7 +16,7 @@ To monitor more clusters, install the separate `uptimehub-agent` chart in each o
 From the published chart (each release is pushed to GitHub Container Registry):
 
 ```bash
-helm install uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version 1.0.0 \
+helm install uptimehub oci://ghcr.io/stealthy-developer/charts/uptimehub --version 1.1.0 \
   -n uptimehub --create-namespace \
   --set ingress.enabled=true --set ingress.host=status.example.com
 ```
@@ -47,7 +47,7 @@ helm upgrade uptimehub ./deploy/helm/uptimehub -n uptimehub --reuse-values \
 
 | Value | Default | Notes |
 |-------|---------|-------|
-| `imageTag` | `""` (the chart's appVersion) | Tag for both images, such as `1.0.0`; `latest` follows `main` |
+| `imageTag` | `""` (the chart's appVersion) | Tag for both images, such as `1.1.0`; `latest` follows `main` |
 | `master.existingSecret` | `""` | Secret with `JWT_SECRET` and optionally `ADMIN_PASSWORD` |
 | `master.env` | `production` | `development` is for trying things out: it allows a weak JWT secret and signs you in with `admin123` |
 | `sqlite.enabled` | `false` | Keep the data in one file on a volume, without PostgreSQL; for new, small installs |

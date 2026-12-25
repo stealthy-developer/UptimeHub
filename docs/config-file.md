@@ -97,18 +97,20 @@ your database nor your secrets, and lists the variables that the server needs.
 
 ## Services
 
-Each needs a `name` and exactly one of the first five:
+Each needs a `name` and exactly one of the first six:
 
 | Setting | Default | |
 |---------|---------|---|
 | `url` | | A web address to check |
 | `tcp` | | `host:port` that must take connections |
 | `dns` | | A name whose DNS record is looked up, such as `example.com` |
+| `ping` | | A name or an IP address that must [answer pings](checks.md#pings) |
 | `container` | | The name of a Docker container on UptimeHub's server (needs `DOCKER_HOST`) |
 | `every` | | A [scheduled job](scheduled-jobs.md) that reports this often, such as `24h` or `7d` |
 | `group` | none | The heading on the status page |
 | `public` | `false` | `true` shows it on the status page |
-| `agent` | the server itself | The name of the agent that checks it (`url`, `tcp` and `dns`) |
+| `agent` | the server itself | The name of the agent that checks it (`url`, `tcp`, `dns` and `ping`) |
+| `also_from` | none | The names of [more agents](places.md) that check it, such as `[frankfurt, virginia]`. `Built-in` is the server itself |
 | `interval` | `30s` | Time between checks, from 5 seconds to a day |
 | `timeout` | `10s` | How long an answer may take, up to 5 minutes |
 | `retries` | `3` | Tries within one check |

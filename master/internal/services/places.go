@@ -386,11 +386,12 @@ func AttachPlaces(db *gorm.DB, svcs []models.Service, now time.Time) error {
 		active[id] = agent.Status == AgentStatusActive
 	}
 	for i := range svcs {
-		if len(svcs[i].AlsoFrom) == 0 {
+		svc := &svcs[i]
+		if len(svc.AlsoFrom) == 0 {
 			continue
 		}
-		for _, id := range known[svcs[i].ID].look(svcs[i], active, now).failing {
-			svcs[i].FailingFrom = append(svcs[i].FailingFrom, placeName(agents[id]))
+		for _, id := range known[svc.ID].look(*svc, active, now).failing {
+			svc.FailingFrom = append(svc.FailingFrom, placeName(agents[id]))
 		}
 	}
 	return nil

@@ -51,7 +51,8 @@ How it compares with two popular open-source tools:
 | Lists running containers nobody watches | Yes | No | No |
 | Many clusters, one status page | Yes, one agent per cluster | No | [Experimental](https://github.com/TwiN/gatus#remote-instances-experimental), one Gatus per cluster |
 | Public status page and incidents | Yes | Yes | Yes |
-| Check types | HTTP, TCP, Docker containers, scheduled jobs | Many | Many |
+| Check types | HTTP, TCP, ping, DNS, Docker containers, scheduled jobs | Many | Many |
+| One service checked from several places | Yes, down when most of them agree | No | No |
 | Alert channels | 7: email, Slack, Discord, Telegram, Teams, ntfy, webhooks | Many | Many |
 
 If you need many check types today, Uptime Kuma and Gatus are great choices.
@@ -86,6 +87,9 @@ should follow what you deploy.
 - **Slow warnings:** you hear about a service that answers, but takes too long, without calling it downtime
 - **Domain warnings:** 30 days, 7 days and 1 day before a domain name runs out ([how](docs/checks.md#domain-names))
 - **DNS checks:** an alert when a record is gone or says something else ([how](docs/checks.md#dns-records))
+- **Checks from several places:** down only when more than half of them can't reach it, and a warning that names the one that can't ([how](docs/places.md))
+- **"I'm on it":** one click tells the team who looks after an outage
+- **Pings** for what has neither a page nor an open port ([how](docs/checks.md#pings))
 - **HTTP and TCP checks** with per-service interval, timeout, retries and failure threshold
 - **Many services at once:** pick them in the list, and change their group, interval or agent in one go ([how](docs/checks.md#several-services-at-once))
 - **Admin dashboard** that works on a phone, with users and two roles (admin, viewer)
@@ -190,6 +194,13 @@ page to check, a name or the status page, are in
 Prefer PostgreSQL? [`deploy/docker/compose.yaml`](deploy/docker/compose.yaml)
 runs UptimeHub with a database server. You can also start with the file and
 [move later](docs/operations.md#move-from-the-file-to-postgresql).
+
+### Check it from another place
+
+A small container on a server somewhere else makes sure that an outage is one, and not only trouble at one provider. Create a
+group under **Admin → Agents → Groups**, and the page shows the command to run there. [How it works](docs/places.md).
+
+<img src="docs/images/admin-places.png" alt="A service that works from one place and can't be reached from another" width="800">
 
 ### Watch a backup
 
@@ -404,9 +415,9 @@ itself. The whole HTTP API is described in [docs/openapi.yaml](docs/openapi.yaml
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
 
-- [ ] Checks of public sites from several places
-- [ ] "I'm on it": tell the team that somebody looks after an outage
-- [ ] Ping checks, and pages in more languages
+- [ ] Pages in more languages
+- [ ] A reminder when nobody is on an outage after a while
+- [ ] The status of a place in Prometheus and Grafana
 
 ## Contributing
 

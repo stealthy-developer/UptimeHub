@@ -7,6 +7,32 @@ All notable changes to UptimeHub are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-25
+
+### Upgrade notes
+
+- Nothing has to be changed. The database gets a table and a few columns.
+- Upgrade the server first. Agents of 1.0 can already check from another place; they need 1.1 for pings.
+- **With Helm**, the pods of a new install ask for the setting that lets them [send pings](docs/checks.md#pings). Kubernetes counts it as
+  safe. If your cluster has a policy against it, set `master.podSecurityContext.sysctls=null`. An upgrade with
+  `--reuse-values` leaves the pods as they are.
+- **Going back to 1.0.0** works. Delete services of the type "Ping" first, because it takes them for websites that are down. A
+  service with several places is then checked by its first one only.
+
+**Not tried yet:** places in different parts of the world, with real networks between them (the tests use containers
+on one computer that get cut off from each other); pings in Kubernetes with CRI-O; and "I'm on it" with real accounts of the chat apps. If
+something doesn't work for you, please [tell us](https://github.com/stealthy-developer/UptimeHub/issues).
+
+### Added
+
+- **Checks from several places** ([how](docs/places.md)): a service is down when more than half of the places can't reach it, and
+  the incident says from where. When only some can't, there is no outage, but a warning after 5 minutes. A place is one
+  small container on any server with Docker, and needs no open port. The admin shows the command for it.
+- **Pings** ([how](docs/checks.md#pings)) for what has neither a page nor an open port, such as a router. UptimeHub still doesn't run as root.
+- **"I'm on it"** ([how](docs/operations.md#who-looks-after-an-outage)): one click tells the team who looks after an outage.
+- In the file: `ping` and `also_from`. In the API: the type `ping`, `also_from`, `places`, `failing_from`, `taken_by`, and
+  `/api/admin/incidents/{id}/taken`.
+
 ## [1.0.0] - 2026-12-24
 
 From now on, your setup, scripts and dashboards keep working with every 1.x version. This is the
@@ -602,7 +628,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.11.0...v1.0.0
 [0.11.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.9.0...v0.10.0
