@@ -202,6 +202,8 @@ and pick groups, single services or both. Services that join a group later are i
 - **When nobody would hear about a service,** the admin says so on its first page, and the page of each service says where its alerts go.
   It is simplest to keep one channel for everything.
 
+![The notice in the admin that names the services nobody would hear about](images/admin-unheard.png)
+
 A channel can also be limited [in the file](config-file.md#alerts).
 
 ![The part of the channel form where you choose what it hears about](images/admin-scope.png)

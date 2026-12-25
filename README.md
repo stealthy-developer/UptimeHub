@@ -325,7 +325,7 @@ On a phone:
 
 <img src="docs/images/admin-phone.png" alt="Status page, dashboard, services and incidents on a phone" width="900">
 
-More: [several services at once](docs/images/admin-bulk.png), [a scheduled job](docs/images/admin-job.png), [signing up for news](docs/images/subscribe.png), [alert channels and the fire drill](docs/images/admin-alerts.png), [API keys](docs/images/admin-api-keys.png), [the look of the status page](docs/images/admin-status-page.png), [the whole status page](docs/images/status-page-full.png).
+More: [several services at once](docs/images/admin-bulk.png), [a scheduled job](docs/images/admin-job.png), [signing up for news](docs/images/subscribe.png), [alert channels and the fire drill](docs/images/admin-alerts.png), [what a channel hears about](docs/images/admin-scope.png), [API keys](docs/images/admin-api-keys.png), [the look of the status page](docs/images/admin-status-page.png), [the whole status page](docs/images/status-page-full.png).
 All screenshots are taken from the real app running on the demo data, by the
 [Screenshots workflow](.github/workflows/screenshots.yml).
 

@@ -11,6 +11,10 @@ The copy knows its own age. When it hasn't been renewed for 5 minutes, it says
 that it is out of date and since when, and "Status Unknown" takes the
 place of "All Systems Operational". Below that, people see how things were.
 
+Readers see it in the language of their browser, here in Urdu:
+
+![The same copy in Urdu, from right to left](images/status-copy-ur.png)
+
 It is off until you set it up.
 
 ## Set it up
