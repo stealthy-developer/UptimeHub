@@ -22,6 +22,9 @@ type Page struct {
 	Color       string // such as #2563eb; empty: UptimeHub's own
 	Logo        []byte
 	LogoType    string // its MIME type
+	// Language is the one for everybody, such as de. Empty shows readers the
+	// page in the language of their browser.
+	Language string
 
 	Services    []Service // in the order they are shown
 	Open        []Incident
@@ -78,9 +81,6 @@ var (
 	pageJS string
 
 	pageTemplate = template.Must(template.New("page").Funcs(template.FuncMap{
-		"when":     when,
-		"bars":     bars,
-		"every":    every,
 		"percent":  func(pct *float64) string { return fmt.Sprintf("%.2f%%", *pct) },
 		"severity": severityClass,
 		"speed":    speed,
@@ -96,6 +96,10 @@ func scriptHash(script string) string {
 	return "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
 }
 
+// withoutGroup is the heading of services that have no group, and stands for
+// the word in the reader's language
+const withoutGroup = "Services"
+
 // group is the services under one heading
 type group struct {
 	Name     string
@@ -108,7 +112,7 @@ func (p Page) groups() []group {
 	for _, svc := range p.Services {
 		name := svc.Group
 		if name == "" {
-			name = "Services"
+			name = withoutGroup
 		}
 		i, ok := at[name]
 		if !ok {
@@ -121,26 +125,26 @@ func (p Page) groups() []group {
 	return out
 }
 
-// summary is the headline, the same as on the status page (see overall in
-// frontend/src/lib/site.ts)
-func (p Page) summary() (class, text string) {
+// summary is the color of the headline and the name of its text, the same as on
+// the status page (see overall in frontend/src/lib/site.ts)
+func (p Page) summary() (class, key string) {
 	seen := map[string]bool{}
 	for _, svc := range p.Services {
 		seen[svc.Status] = true
 	}
 	switch {
 	case seen["down"]:
-		return "down", "Service Outage Detected"
+		return "down", "outage"
 	case seen["degraded"]:
-		return "degraded", "Partial Service Degradation"
+		return "degraded", "degraded"
 	case len(p.Open) > 0:
-		return "degraded", "There Is an Open Incident"
+		return "degraded", "incident"
 	case len(p.Services) == 0:
-		return "unknown", "No services here yet"
+		return "unknown", "empty"
 	case seen["up"]:
-		return "up", "All Systems Operational"
+		return "up", "operational"
 	}
-	return "unknown", "Status Unknown"
+	return "unknown", "unknown"
 }
 
 // render writes the page
@@ -148,9 +152,11 @@ func (p Page) render() ([]byte, error) {
 	if p.Title == "" {
 		p.Title = "UptimeHub"
 	}
-	class, text := p.summary()
+	class, headline := p.summary()
 	data := struct {
 		Page
+		W                       words
+		Texts                   template.JS
 		Policy, Class, Headline string
 		Style                   template.CSS
 		Script                  template.JS
@@ -159,14 +165,11 @@ func (p Page) render() ([]byte, error) {
 		Groups                  []group
 		CopiedAt                time.Time
 		OldAfter                int
-		Every                   time.Duration
-		OldAfterText            string
 	}{
-		Page: p, Policy: policy, Class: class, Headline: text,
+		Page: p, W: newWords(p.Language), Texts: scriptTexts(p.Language), Policy: policy, Class: class, Headline: headline,
 		Style: template.CSS(pageCSS), Script: template.JS(pageJS), //nolint:gosec // G203: parts of this program
 		OnColor: textOn(p.Color), Groups: p.groups(),
 		CopiedAt: p.copiedAt, OldAfter: int(p.oldAfter / time.Second),
-		Every: p.interval, OldAfterText: duration(p.oldAfter),
 	}
 	if len(p.Logo) > 0 && strings.HasPrefix(p.LogoType, "image/") {
 		data.LogoURL = template.URL("data:" + p.LogoType + ";base64," + base64.StdEncoding.EncodeToString(p.Logo)) //nolint:gosec // G203: base64 of a picture, whose type the server found out itself
@@ -176,17 +179,9 @@ func (p Page) render() ([]byte, error) {
 	return out.Bytes(), err
 }
 
-// when writes a time that the page's script turns into the reader's own time
-// zone. Without scripts it is UTC.
-func when(t time.Time) template.HTML {
-	t = t.UTC()
-	//nolint:gosec // G203: only a formatted time
-	return template.HTML(`<time datetime="` + t.Format(time.RFC3339) + `">` + t.Format("Jan 2, 2006, 15:04 UTC") + `</time>`)
-}
-
-// bars draws the uptime of up to 90 days, one bar for each. Neighbors of one
+// Bars draws the uptime of up to 90 days, one bar for each. Neighbors of one
 // color are one dashed line, which keeps the page small.
-func bars(days []float64) template.HTML {
+func (w words) Bars(days []float64) template.HTML {
 	const count, step = 90, 5
 	if len(days) > count {
 		days = days[len(days)-count:]
@@ -217,12 +212,12 @@ func bars(days []float64) template.HTML {
 	if len(days) == 0 {
 		return ""
 	}
-	label := fmt.Sprintf("Uptime of the last %d days: %d of them at 99%% or more", len(days), good)
+	label := w.label("uptimeDays", "days", strconv.Itoa(len(days)), "good", strconv.Itoa(good))
 	if len(days) == 1 {
-		label = "Uptime of the last day: " + strconv.FormatFloat(days[0], 'f', -1, 64) + "%"
+		label = w.label("uptime", "percent", strconv.FormatFloat(days[0], 'f', -1, 64)+"%")
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, `<svg class="bars" viewBox="0 0 %d 32" preserveAspectRatio="none" role="img" aria-label="%s">`, count*step-1, label)
+	fmt.Fprintf(&out, `<svg class="bars" viewBox="0 0 %d 32" preserveAspectRatio="none" role="img"%s>`, count*step-1, label)
 	for i, name := range []string{"up", "degraded", "down"} {
 		if lines[i].Len() > 0 {
 			fmt.Fprintf(&out, `<path class="%s" d="%s"/>`, name, lines[i].String())

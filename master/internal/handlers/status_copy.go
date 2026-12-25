@@ -29,7 +29,7 @@ func StatusPage(db *gorm.DB) func(context.Context) (statuscopy.Page, error) {
 			return page, err
 		}
 		page.Title, page.Description, page.Homepage = site.Title, site.Description, site.Homepage
-		page.Color, page.Logo, page.LogoType = site.Color, site.Logo, site.LogoType
+		page.Color, page.Logo, page.LogoType, page.Language = site.Color, site.Logo, site.LogoType, site.Language
 
 		svcs, err := publicStatus(db)
 		if err != nil {

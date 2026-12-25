@@ -14,14 +14,21 @@ import (
 // ErrIncidentOver is the answer to looking after an incident that is resolved
 var ErrIncidentOver = errors.New("the incident is resolved")
 
+// TeamNews is a message to the team about these services; none when it is about
+// an incident that belongs to no service. Write writes it for some of them.
+type TeamNews struct {
+	Services []models.Service
+	Write    func([]models.Service) *models.Incident
+}
+
 // TakeIncident notes that somebody looks after an open incident, and after all
 // others of the same outage. An empty name means that nobody does any more. It
 // returns what to tell the team; nil when that is nothing new.
-func TakeIncident(db *gorm.DB, id uuid.UUID, name string, now time.Time) (*models.Incident, error) {
-	var alert *models.Incident
+func TakeIncident(db *gorm.DB, id uuid.UUID, name string, now time.Time) (*TeamNews, error) {
+	var news *TeamNews
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var incident models.Incident
-		if err := tx.Preload("Service").First(&incident, "id = ?", id).Error; err != nil {
+		if err := tx.First(&incident, "id = ?", id).Error; err != nil {
 			return err
 		}
 		if incident.ResolvedAt != nil {
@@ -36,8 +43,8 @@ func TakeIncident(db *gorm.DB, id uuid.UUID, name string, now time.Time) (*model
 			}
 			return tx.Model(&models.Incident{}).Where("outage_id = ? AND resolved_at IS NULL", *incident.OutageID)
 		}
-		var together int64
-		if err := query().Count(&together).Error; err != nil {
+		svcs := []models.Service{}
+		if err := tx.Where("id IN (?)", query().Select("service_id")).Order("name").Find(&svcs).Error; err != nil {
 			return err
 		}
 		updates := map[string]interface{}{"taken_by": name, "taken_at": now}
@@ -48,20 +55,21 @@ func TakeIncident(db *gorm.DB, id uuid.UUID, name string, now time.Time) (*model
 		if err := query().Updates(updates).Error; err != nil {
 			return err
 		}
-		alert = takenAlert(incident, name, together, now)
+		news = &TeamNews{Services: svcs, Write: func(svcs []models.Service) *models.Incident { return takenAlert(incident, name, svcs, now) }}
 		return nil
 	})
-	return alert, err
+	return news, err
 }
 
-// takenAlert tells the team who looks after an incident now
-func takenAlert(incident models.Incident, name string, together int64, now time.Time) *models.Incident {
+// takenAlert tells the team who looks after an incident now, and with it after
+// these services
+func takenAlert(incident models.Incident, name string, svcs []models.Service, now time.Time) *models.Incident {
 	what := incident.Title
 	switch {
-	case together > 1:
-		what = fmt.Sprintf("%d services are down", together)
-	case incident.Service != nil && !incident.IsManual:
-		what = incident.Service.Name + " is down"
+	case len(svcs) > 1:
+		what = fmt.Sprintf("%d services are down", len(svcs))
+	case len(svcs) == 1 && !incident.IsManual:
+		what = svcs[0].Name + " is down"
 	}
 	alert := &models.Incident{
 		ID:        incident.ID,

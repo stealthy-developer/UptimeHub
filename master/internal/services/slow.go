@@ -71,11 +71,11 @@ func (w *SlowWarnings) look(now time.Time) error {
 		return err
 	}
 	if len(news) > 0 {
-		alert, err := w.slowAlert(news, now)
+		took, err := w.average(news, now)
 		if err != nil {
 			return err
 		}
-		w.alerts.NotifyOnce(alert)
+		w.alerts.NotifyAbout(news, func(svcs []models.Service) *models.Incident { return slowAlert(svcs, took, now) })
 	}
 
 	var fast []models.Service
@@ -86,7 +86,7 @@ func (w *SlowWarnings) look(now time.Time) error {
 		return err
 	}
 	if len(fast) > 0 {
-		w.alerts.NotifyOnce(fastAlert(fast, now))
+		w.alerts.NotifyAbout(fast, func(svcs []models.Service) *models.Incident { return fastAlert(svcs, now) })
 	}
 	return nil
 }
@@ -104,21 +104,30 @@ func (w *SlowWarnings) mark(svcs []models.Service, at interface{}) error {
 	return w.db.Model(&models.Service{}).Where("id IN ?", ids).UpdateColumn("slow_warned_at", at).Error
 }
 
-// slowAlert is one alert for all services that turned out to be slow
-func (w *SlowWarnings) slowAlert(svcs []models.Service, now time.Time) (*models.Incident, error) {
-	lines := make([]string, 0, len(svcs))
-	for i, svc := range svcs {
-		if i == maxListed {
-			lines = append(lines, fmt.Sprintf("and %d more", len(svcs)-i))
-			break
-		}
+// average returns how many milliseconds each service took to answer lately
+func (w *SlowWarnings) average(svcs []models.Service, now time.Time) (map[uuid.UUID]int, error) {
+	took := map[uuid.UUID]int{}
+	for _, svc := range svcs {
 		var ms float64
 		if err := w.db.Model(&models.CheckResult{}).
 			Where("service_id = ? AND is_up = true AND checked_at >= ?", svc.ID, now.Add(-slowPatience)).
 			Select("CAST(COALESCE(AVG(response_time), 0) AS double precision)").Row().Scan(&ms); err != nil {
 			return nil, err
 		}
-		text := "took " + humanMs(int(ms)) + " on average in the last 5 minutes, more than " + humanMs(svc.SlowMs)
+		took[svc.ID] = int(ms)
+	}
+	return took, nil
+}
+
+// slowAlert is one alert for all services that turned out to be slow
+func slowAlert(svcs []models.Service, took map[uuid.UUID]int, now time.Time) *models.Incident {
+	lines := make([]string, 0, len(svcs))
+	for i, svc := range svcs {
+		if i == maxListed {
+			lines = append(lines, fmt.Sprintf("and %d more", len(svcs)-i))
+			break
+		}
+		text := "took " + humanMs(took[svc.ID]) + " on average in the last 5 minutes, more than " + humanMs(svc.SlowMs)
 		if len(svcs) == 1 {
 			lines = append(lines, "Its answers "+text+".")
 		} else {
@@ -139,7 +148,7 @@ func (w *SlowWarnings) slowAlert(svcs []models.Service, now time.Time) (*models.
 		alert.Description = strings.Join(append(lines, "They answer, so this doesn't count as downtime."), "\n")
 		alert.Link = "/admin/services"
 	}
-	return alert, nil
+	return alert
 }
 
 func fastAlert(svcs []models.Service, now time.Time) *models.Incident {

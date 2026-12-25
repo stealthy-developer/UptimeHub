@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 1.1.0
+  version: 1.3.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -269,6 +269,7 @@ paths:
               required: [email]
               properties:
                 email: { type: string, format: email }
+                language: { type: string, description: "The language for the emails, such as de; English without it. The language of the status page wins when it has one for everybody" }
       responses:
         "202":
           description: An email with a link is on its way
@@ -1517,7 +1518,8 @@ paths:
       operationId: fireDrill
       security: [{ bearerAuth: [] }]
       description: >-
-        Plays an outage of a service. Every enabled channel gets an alert that
+        Plays an outage of a service. Every enabled channel that hears about the
+        service gets an alert that
         it is down and one that it is back, both marked as a fire drill.
         Nothing is stored and the status page doesn't change.
       requestBody:
@@ -1692,6 +1694,7 @@ components:
             properties:
               id: { type: string, format: uuid }
               email: { type: string, format: email }
+              language: { type: string, description: The language of the emails; empty is English }
               confirmed_at: { type: string, format: date-time }
               failures: { type: integer, description: Emails in a row that the mail server refused }
               created_at: { type: string, format: date-time }
@@ -2297,6 +2300,16 @@ components:
             telegram: bot_token, chat_id, thread_id.
             ntfy: topic, server, token. webhook: url, headers.
         enabled: { type: boolean }
+        only_groups:
+          type: array
+          maxItems: 1000
+          items: { type: string, maxLength: 255 }
+          description: The channel only hears about services in these groups, and about only_services. Both empty means everything
+        only_services:
+          type: array
+          maxItems: 1000
+          items: { type: string, format: uuid }
+          description: The IDs of single services that it hears about
         source: { type: string, enum: [manual, file], description: file is CONFIG_FILE; those can't be changed here }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -2313,6 +2326,16 @@ components:
           additionalProperties: true
           description: As in NotificationChannel. A missing or unknown setting is a 400
         enabled: { type: boolean, default: true }
+        only_groups:
+          type: array
+          maxItems: 1000
+          items: { type: string, maxLength: 255 }
+          description: The channel only hears about services in these groups, and about only_services. Both empty means everything
+        only_services:
+          type: array
+          maxItems: 1000
+          items: { type: string, format: uuid }
+          description: The IDs of single services that it hears about
     NotificationChannelUpdate:
       type: object
       description: What is left out stays as it is.
@@ -2325,6 +2348,16 @@ components:
           type: object
           additionalProperties: true
         enabled: { type: boolean }
+        only_groups:
+          type: array
+          maxItems: 1000
+          items: { type: string, maxLength: 255 }
+          description: The channel only hears about services in these groups, and about only_services. Both empty means everything
+        only_services:
+          type: array
+          maxItems: 1000
+          items: { type: string, format: uuid }
+          description: The IDs of single services that it hears about
     DrillResponse:
       type: object
       properties:

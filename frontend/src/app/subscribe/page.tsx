@@ -60,7 +60,7 @@ export default function SubscribePage() {
     } else {
         content = (
             <form
-                onSubmit={(e) => { e.preventDefault(); ask.mutate(String(new FormData(e.currentTarget).get('email') ?? '')); }}
+                onSubmit={(e) => { e.preventDefault(); ask.mutate({ email: String(new FormData(e.currentTarget).get('email') ?? ''), language }); }}
                 className="space-y-4"
             >
                 <h1 className="text-xl font-bold text-white">{fill(t.newsAbout, { name })}</h1>

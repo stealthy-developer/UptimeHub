@@ -7,6 +7,36 @@ All notable changes to UptimeHub are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-25
+
+### Upgrade notes
+
+- Nothing has to be changed. The database gets a few columns. Your alert channels go on hearing about everything.
+- **Emails to visitors and the copy of the status page now speak nine languages,** like the status page. Visitors who signed up before
+  this version go on getting emails in English. If you chose one language for everybody under **Admin → Status page**, it now counts for the
+  emails and the copy as well.
+- **Going back to 1.2.0** works. Channels that only hear about some services then hear about everything again, and `only_groups` and
+  `only_services` have to be taken out of [the file](docs/config-file.md) first.
+
+**Not tried yet:** the translations, including the new ones for emails, haven't been read by anybody who grew up with the languages ([you can
+help](docs/languages.md#does-a-sentence-sound-wrong)); emails in Arabic and Urdu haven't been looked at in real mail programs; and channels for
+some services haven't been used with real accounts of the chat apps. If something doesn't work for you, please
+[tell us](https://github.com/stealthy-developer/UptimeHub/issues).
+
+### Added
+
+- **Alert channels that only hear about some services** ([how](docs/operations.md#a-channel-for-each-team)), for teams that share one UptimeHub:
+  pick groups, single services or both. In an outage of several services, each team reads about its own ones. The fire drill, reminders,
+  warnings and "I'm on it" follow the same choice.
+- **The admin says when nobody would hear about a service,** and the page of each service says where its alerts go.
+- **Emails to visitors in their language** ([how](docs/languages.md)): the one that the page had when they signed up.
+- **The copy of the status page in the visitor's language,** also when it is out of date and the server is gone.
+- In the file and the API: `only_groups` and `only_services` of an alert channel. In the API: `language` when somebody signs up for news.
+
+### Changed
+
+- Emails to visitors about several things at once have shorter subjects, such as "Open incidents: 1, resolved: 1".
+
 ## [1.2.0] - 2026-12-25
 
 ### Upgrade notes
@@ -657,7 +687,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.11.0...v1.0.0

@@ -3,6 +3,7 @@ package statuscopy
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stealthy-developer/UptimeHub/master/internal/languages"
 )
 
 // The example "PUT Object" of the documentation of Signature Version 4
@@ -157,7 +160,7 @@ func example() Page {
 			{Group: "Services", Name: "Search", Status: "unknown"},
 		},
 		Open:        []Incident{{Title: "Data is slow", Severity: "major", StartedAt: at, Updates: []Update{{Message: "We are looking", At: at}}}},
-		Past:        []Incident{{Title: "It was slow", StartedAt: at, ResolvedAt: &at}},
+		Past:        []Incident{{Title: "It was slow", StartedAt: at, ResolvedAt: &at}, {Title: "Search & more is experiencing issues", StartedAt: at, ResolvedAt: &at}},
 		Maintenance: []Maintenance{{Title: "New disks", Start: at, End: at.Add(time.Hour)}},
 		copiedAt:    at, interval: time.Minute, oldAfter: 5 * time.Minute,
 	}
@@ -171,19 +174,19 @@ func TestPage(t *testing.T) {
 	page := string(body)
 	for _, want := range []string{
 		"<title>Shop &amp; &lt;Co&gt; — Status</title>",
-		"Service Outage Detected",
-		"Current status unknown",
+		`<html lang="en" dir="ltr">`,
+		"<span data-t=outage>Service Outage Detected</span>",
 		`data-copied="2026-12-22T13:45:00Z" data-old-after="300"`,
 		"&lt;script&gt;alert(1)&lt;/script&gt;",
-		"99.95% uptime",
+		"<span data-t=uptime><bdi data-v=percent>99.95%</bdi> uptime</span>",
 		">1.2 s<",
-		"No data yet",
+		"<span data-t=noData>No data yet</span>",
 		`background:#14b8a6;color:#000000`,
 		`href="https://shop.example.com"`,
 		"We are looking", "It was slow", "New disks",
 		`<time datetime="2026-12-22T14:45:00Z">Dec 22, 2026, 14:45 UTC</time>`,
-		"renewed every minute",
-		"more than 5 minutes ago",
+		"<span data-t=autoDown><bdi data-v=name>Search &amp; more</bdi> is experiencing issues</span>",
+		`"ur":{`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page lacks %q", want)
@@ -192,7 +195,7 @@ func TestPage(t *testing.T) {
 	if strings.Contains(page, "ZgotmplZ") {
 		t.Error("the template refused a value")
 	}
-	if n := strings.Count(page, "<h3>Services</h3>"); n != 1 {
+	if n := strings.Count(page, "<h3><span data-t=services>Services</span></h3>"); n != 1 {
 		t.Errorf("%d headings for services without a group", n)
 	}
 	// It works wherever it is, and tells nobody else who reads it
@@ -207,6 +210,69 @@ func TestPage(t *testing.T) {
 	}
 	if !marker.Match(body[:8<<10]) {
 		t.Error("the copy's mark isn't at its start")
+	}
+}
+
+// With one language for everybody, the page needs no script to be in it
+func TestPageInOneLanguage(t *testing.T) {
+	p := example()
+	p.Language = "ur"
+	body, err := p.render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(body)
+	urdu := languages.For("ur")
+	for _, want := range []string{
+		`<html lang="ur" dir="rtl">`, urdu["outage"], urdu["copyAbout"], "<title>Shop &amp; &lt;Co&gt; — " + urdu["status"] + "</title>",
+		urdu.Fill("autoDown", "name", "<bdi>Search &amp; more</bdi>"), "<bdi>We are looking</bdi>", "2026-12-22 14:45 UTC",
+		urdu.Fill("uptimeDays", "days", "5", "good", "3"),
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %q", want)
+		}
+	}
+	for _, english := range []string{"Outage", "Incident", "uptime</", "Powered by", "data-t=", "data-label", `"de"`} {
+		if strings.Contains(page[strings.Index(page, "<body>"):strings.LastIndex(page, "<script>")], english) {
+			t.Errorf("the page still has %q", english)
+		}
+	}
+	var texts map[string]map[string]string
+	if err := json.Unmarshal([]byte(scriptTexts("ur")), &texts); err != nil || len(texts) != 1 || texts["ur"]["copyJustNow"] == "" {
+		t.Errorf("for the script: %v, %v", texts, err)
+	}
+}
+
+// The script finds every text that the page has, in every language
+func TestTextsForTheScript(t *testing.T) {
+	p := example()
+	p.Services = append(p.Services, Service{Name: "Slow", Status: "degraded", Days: []float64{97}})
+	for _, status := range []string{"minor", "critical", "major"} {
+		p.Open = append(p.Open, Incident{Title: "Backup did not run as planned", Description: "Automated incident: Backup is late or has failed", Severity: status})
+	}
+	body, err := p.render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts map[string]map[string]string
+	if err := json.Unmarshal([]byte(scriptTexts("")), &texts); err != nil || len(texts) != len(languages.All()) {
+		t.Fatalf("%d languages, %v", len(texts), err)
+	}
+	used := regexp.MustCompile(`data-(?:t|label)=(\w+)`).FindAllStringSubmatch(string(body), -1)
+	if len(used) < 30 {
+		t.Errorf("the page has %d texts", len(used))
+	}
+	for code, own := range texts {
+		for _, key := range used {
+			if own[key[1]] == "" {
+				t.Errorf("%s has no %s", code, key[1])
+			}
+		}
+		for _, key := range pageTexts {
+			if own[key] == "" {
+				t.Errorf("%s has no %s", code, key)
+			}
+		}
 	}
 }
 
@@ -225,12 +291,12 @@ func TestLogo(t *testing.T) {
 func TestSummary(t *testing.T) {
 	for _, tt := range []struct{ statuses, want string }{
 		// The same as in frontend/tests/site.test.mjs
-		{"", "No services here yet"},
-		{"up", "All Systems Operational"},
-		{"up unknown", "All Systems Operational"},
-		{"unknown", "Status Unknown"},
-		{"up degraded", "Partial Service Degradation"},
-		{"degraded down up", "Service Outage Detected"},
+		{"", "empty"},
+		{"up", "operational"},
+		{"up unknown", "operational"},
+		{"unknown", "unknown"},
+		{"up degraded", "degraded"},
+		{"degraded down up", "outage"},
 	} {
 		var p Page
 		for _, status := range strings.Fields(tt.statuses) {
@@ -241,7 +307,7 @@ func TestSummary(t *testing.T) {
 		}
 		// An open incident is news unless the services already look bad
 		p.Open = []Incident{{Title: "Slow"}}
-		want := "There Is an Open Incident"
+		want := "incident"
 		if strings.Contains(tt.statuses, "d") { // degraded, down
 			want = tt.want
 		}
@@ -252,21 +318,24 @@ func TestSummary(t *testing.T) {
 }
 
 func TestBars(t *testing.T) {
-	got := string(bars([]float64{100, 99, 97, 100, 20}))
+	got := string(newWords("en").Bars([]float64{100, 99, 97, 100, 20}))
 	want := `<svg class="bars" viewBox="0 0 449 32" preserveAspectRatio="none" role="img" aria-label="Uptime of the last 5 days: 3 of them at 99% or more">` +
 		`<path class="up" d="M425 16h9M440 16h4"/><path class="degraded" d="M435 16h4"/><path class="down" d="M445 16h4"/></svg>`
 	if got != want {
 		t.Errorf("got  %s\nwant %s", got, want)
 	}
-	if bars(nil) != "" {
+	if open := string(newWords("").Bars([]float64{100, 97})); !strings.Contains(open, `at 99% or more" data-label=uptimeDays data-days=2 data-good=1>`) {
+		t.Errorf("for every language: %s", open)
+	}
+	if newWords("en").Bars(nil) != "" {
 		t.Error("bars without data")
 	}
-	if got := bars(make([]float64, 200)); !strings.Contains(string(got), `d="M0 16h449"`) {
+	if got := newWords("en").Bars(make([]float64, 200)); !strings.Contains(string(got), `d="M0 16h449"`) {
 		t.Errorf("more than 90 days: %s", got)
 	}
 }
 
-// 100 services with 90 days each are still a small page
+// 100 services with 90 days each, in every language, are still a small page
 func TestSize(t *testing.T) {
 	p, uptime := example(), 99.9
 	p.Services = nil
@@ -283,7 +352,7 @@ func TestSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("%d bytes", len(body))
-	if len(body) > 80_000 {
+	if len(body) > 90_000 {
 		t.Errorf("the page has %d bytes", len(body))
 	}
 }

@@ -11,23 +11,45 @@ import (
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/database/dbtest"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 )
 
 // sent keeps alerts instead of sending them
 type sent struct {
+	channel  models.NotificationChannel // hears about everything unless it is limited
+	next     *sent                      // another channel
 	alerts   []models.Incident
 	about    []int
 	programs int // incidents that programs were told about
 }
 
-func (s *sent) Notify(alert *models.Incident, about []*models.Incident) {
+func (s *sent) channels() []models.NotificationChannel {
+	if s.next == nil {
+		return []models.NotificationChannel{s.channel}
+	}
+	return append(s.next.channels(), s.channel)
+}
+
+func (s *sent) Notify(svcs []models.Service, write func([]models.Service) (*models.Incident, []*models.Incident)) {
+	all := s.channels()
+	for to := s; to != nil; to = to.next {
+		if heard, ok := notifier.Heard(to.channel, all, svcs); ok {
+			to.keep(write(heard))
+		}
+	}
+}
+
+func (s *sent) keep(alert *models.Incident, about []*models.Incident) {
 	s.programs += len(about)
 	if alert == nil {
 		return
 	}
 	s.alerts, s.about = append(s.alerts, *alert), append(s.about, len(about))
 }
-func (s *sent) NotifyOnce(alert *models.Incident) { s.Notify(alert, nil) }
+
+func (s *sent) NotifyAbout(svcs []models.Service, write func([]models.Service) *models.Incident) {
+	s.Notify(svcs, func(svcs []models.Service) (*models.Incident, []*models.Incident) { return write(svcs), nil })
+}
 
 // titles returns the titles of the alerts since the last call
 func (s *sent) titles() string {

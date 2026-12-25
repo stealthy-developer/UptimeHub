@@ -25,7 +25,7 @@ const (
 
 // teamSender is a notifier.Service
 type teamSender interface {
-	NotifyTeam(message *models.Incident)
+	NotifyTeam(svcs []models.Service, write func([]models.Service) *models.Incident)
 }
 
 // Reminders tells the team again about outages that nobody looks after: when
@@ -118,7 +118,19 @@ func (r *Reminders) look(now time.Time) error {
 		return err
 	}
 	slices.SortStableFunc(due, func(a, b models.Incident) int { return a.StartedAt.Compare(b.StartedAt) })
-	r.send.NotifyTeam(reminder(due, last, now))
+	svcs := make([]models.Service, 0, len(due))
+	for _, i := range due {
+		svcs = append(svcs, *i.Service)
+	}
+	r.send.NotifyTeam(svcs, func(svcs []models.Service) *models.Incident {
+		var theirs []models.Incident
+		for _, i := range due {
+			if slices.ContainsFunc(svcs, func(svc models.Service) bool { return svc.ID == i.Service.ID }) {
+				theirs = append(theirs, i)
+			}
+		}
+		return reminder(theirs, last, now)
+	})
 	return nil
 }
 

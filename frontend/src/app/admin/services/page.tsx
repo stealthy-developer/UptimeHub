@@ -14,6 +14,7 @@ import AnswerFields from '@/components/AnswerFields';
 import BulkEdit from '@/components/BulkEdit';
 import DNSFields from '@/components/DNSFields';
 import PlaceFields from '@/components/PlaceFields';
+import Unheard from '@/components/Unheard';
 import { headersFrom } from '@/lib/answers';
 import { listText } from '@/lib/places';
 import { isJob, lateText, spanText, toSpan, units } from '@/lib/jobs';
@@ -336,6 +337,8 @@ export default function ServicesPage() {
             {canChange && containers && containers.unwatched.length > 0 && builtIn && (
                 <UnwatchedContainers containers={containers.unwatched} agentId={builtIn.id} onWatched={refresh} />
             )}
+
+            <Unheard />
 
             <ConfigFile />
 

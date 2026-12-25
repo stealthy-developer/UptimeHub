@@ -1,6 +1,7 @@
 package notifier
 
 import (
+	"slices"
 	"sync"
 	"time"
 
@@ -21,11 +22,11 @@ type DrillResult struct {
 	Error   string `json:"error,omitempty"`
 }
 
-// Drill plays an outage of service: every enabled channel gets the alert
-// that it is down and, where that worked, the one that it is back. Nothing is
+// Drill plays an outage of service: every enabled channel that hears about it
+// gets the alert that it is down and, where that worked, the one that it is back. Nothing is
 // stored, and the status page doesn't show it.
 func (s *Service) Drill(service models.Service) []DrillResult {
-	channels := s.enabledChannels()
+	channels := slices.DeleteFunc(s.enabledChannels(), func(c models.NotificationChannel) bool { return !c.Hears(service) })
 	results := make([]DrillResult, len(channels))
 	down := drillAlert(service, time.Now())
 

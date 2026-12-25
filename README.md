@@ -65,7 +65,7 @@ should follow what you deploy.
 - **A copy that stays up when your server is down:** the status page in cloud storage or a folder, renewed every minute, that says how old it is ([how](docs/status-page-copy.md))
 - **News by email for visitors:** people leave their address on the status page and hear about incidents and maintenance; confirmed by them, stopped with one click ([how](docs/visitor-emails.md))
 - **Response times for visitors,** if you like: how fast each service answered in the last 24 hours
-- **In the visitor's language:** Arabic, Chinese, English, French, German, Japanese, Portuguese, Spanish or Urdu ([how](docs/languages.md))
+- **In the visitor's language,** also the emails and the copy: Arabic, Chinese, English, French, German, Japanese, Portuguese, Spanish or Urdu ([how](docs/languages.md))
 - **Badges and a feed:** show the status in a README, and let people follow incidents in a feed reader
 - **Built-in checks:** the server checks websites, APIs and TCP ports itself, no agent needed
 - **Scheduled jobs:** an alert when a backup or another cron job fails, or doesn't run at all ([how](docs/scheduled-jobs.md))
@@ -79,7 +79,7 @@ should follow what you deploy.
 - **Certificate warnings** 14, 7, 3 and 1 days before a TLS certificate runs out
 - **Fire drill:** play an outage and see which alerts arrive, and how fast
 - **The reason it's down:** "Connection refused", "HTTP 503" or "TLS certificate expired" in the alert and the incident, with the full error, recent failures and response times on each service's page
-- **Alerts:** email, Slack, Discord, Telegram, Microsoft Teams, ntfy (push on your phone) and [webhooks](docs/webhooks.md), with a test button for each channel
+- **Alerts:** email, Slack, Discord, Telegram, Microsoft Teams, ntfy (push on your phone) and [webhooks](docs/webhooks.md), with a test button for each channel. A channel can hear about [some services only](docs/operations.md#a-channel-for-each-team), for teams that share one UptimeHub
 - **Prometheus and Grafana:** metrics for every service and each place that checks it, a ready-made dashboard and alert rules, so Alertmanager can reach PagerDuty, Opsgenie and the rest ([how](docs/prometheus-grafana.md))
 - **Dead agent detection:** an agent that stops reporting is marked offline, its services show "unknown", and you get an alert
 - **Maintenance windows:** no incidents, alerts or downtime while planned work is going on, once or every day, week or month
@@ -325,7 +325,7 @@ On a phone:
 
 <img src="docs/images/admin-phone.png" alt="Status page, dashboard, services and incidents on a phone" width="900">
 
-More: [several services at once](docs/images/admin-bulk.png), [a scheduled job](docs/images/admin-job.png), [signing up for news](docs/images/subscribe.png), [alert channels and the fire drill](docs/images/admin-alerts.png), [API keys](docs/images/admin-api-keys.png), [the look of the status page](docs/images/admin-status-page.png), [the whole status page](docs/images/status-page-full.png).
+More: [several services at once](docs/images/admin-bulk.png), [a scheduled job](docs/images/admin-job.png), [signing up for news](docs/images/subscribe.png), [alert channels and the fire drill](docs/images/admin-alerts.png), [what a channel hears about](docs/images/admin-scope.png), [API keys](docs/images/admin-api-keys.png), [the look of the status page](docs/images/admin-status-page.png), [the whole status page](docs/images/status-page-full.png).
 All screenshots are taken from the real app running on the demo data, by the
 [Screenshots workflow](.github/workflows/screenshots.yml).
 
@@ -421,8 +421,6 @@ itself. The whole HTTP API is described in [docs/openapi.yaml](docs/openapi.yaml
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
 
-- [ ] Alert channels that only hear about some services
-- [ ] Emails to visitors, and the copy of the status page, in their language
 - [ ] The admin in more languages
 
 ## Contributing

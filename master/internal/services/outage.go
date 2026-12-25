@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,11 +34,12 @@ const (
 	maxListed = 15
 )
 
-// alertSender is a notifier.Service
+// alertSender is a notifier.Service. What is sent is written for each channel,
+// about those of the services that it hears about.
 type alertSender interface {
 	// Notify with a nil alert only tells programs, which get every incident
-	Notify(alert *models.Incident, about []*models.Incident)
-	NotifyOnce(alert *models.Incident)
+	Notify(svcs []models.Service, write func([]models.Service) (alert *models.Incident, about []*models.Incident))
+	NotifyAbout(svcs []models.Service, write func([]models.Service) *models.Incident)
 }
 
 // OutageAlerts tells people about outages. Services of one agent that fail
@@ -270,9 +272,23 @@ func (o *OutageAlerts) tellDown(incidents []*models.Incident, now time.Time) err
 	if err != nil {
 		return err
 	}
+	network, err := o.wholeAgent(incidents[0].Service.AgentID, newest(all))
+	if err != nil {
+		return err
+	}
 	if err := o.mark(incidents, "alerted_at", now); err != nil {
 		return err
 	}
+	o.send.Notify(servicesOf(all), func(svcs []models.Service) (*models.Incident, []*models.Incident) {
+		return downNews(about(incidents, svcs), about(all, svcs), network)
+	})
+	return nil
+}
+
+// downNews writes what there is to tell about these incidents, in an outage
+// with all of them. network is what to say when the agent's own network may be
+// the problem.
+func downNews(incidents, all []*models.Incident, network string) (*models.Incident, []*models.Incident) {
 	// People still think that a service is down when it was back for a moment
 	// and nobody told them
 	thinkDown := map[uuid.UUID]bool{}
@@ -289,20 +305,16 @@ func (o *OutageAlerts) tellDown(incidents []*models.Incident, now time.Time) err
 	}
 	all = newest(all)
 	if len(news) == 0 {
-		o.send.Notify(nil, incidents)
-		return nil
+		return nil, incidents
 	}
 	if len(all) == 1 {
 		alert := *news[0]
 		alert.Status, alert.ResolvedAt = "investigating", nil
-		o.send.Notify(&alert, []*models.Incident{&alert})
-		return nil
+		return &alert, []*models.Incident{&alert}
 	}
 	alert := downAlert(news, all)
-	if where, err := o.wholeAgent(incidents[0].Service.AgentID, all); err != nil {
-		return err
-	} else if where != "" {
-		alert.Description += "\n" + where
+	if network != "" {
+		alert.Description += "\n" + network
 	}
 	for _, i := range all {
 		if i.TakenBy != "" && i.ResolvedAt == nil {
@@ -310,14 +322,42 @@ func (o *OutageAlerts) tellDown(incidents []*models.Incident, now time.Time) err
 			break
 		}
 	}
-	o.send.Notify(alert, incidents)
-	return nil
+	return alert, incidents
+}
+
+// servicesOf returns the services that failed in an outage
+func servicesOf(incidents []*models.Incident) []models.Service {
+	var out []models.Service
+	for _, i := range newest(incidents) {
+		out = append(out, *i.Service)
+	}
+	return out
+}
+
+// about returns the incidents of these services
+func about(incidents []*models.Incident, svcs []models.Service) []*models.Incident {
+	var out []*models.Incident
+	for _, i := range incidents {
+		if slices.ContainsFunc(svcs, func(svc models.Service) bool { return svc.ID == *i.ServiceID }) {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 func (o *OutageAlerts) tellBack(incidents, all, still []*models.Incident, now time.Time) error {
 	if err := o.mark(incidents, "recovery_alerted_at", now); err != nil {
 		return err
 	}
+	o.send.Notify(servicesOf(all), func(svcs []models.Service) (*models.Incident, []*models.Incident) {
+		return backNews(about(incidents, svcs), about(all, svcs), about(still, svcs))
+	})
+	return nil
+}
+
+// backNews writes what there is to tell when these incidents are over, in an
+// outage with all of them and some that are still open
+func backNews(incidents, all, still []*models.Incident) (*models.Incident, []*models.Incident) {
 	// Those that failed again are not back
 	latest := map[uuid.UUID]bool{}
 	for _, i := range all {
@@ -331,13 +371,12 @@ func (o *OutageAlerts) tellBack(incidents, all, still []*models.Incident, now ti
 	}
 	switch {
 	case len(news) == 0:
-		o.send.Notify(nil, incidents)
+		return nil, incidents
 	case len(all) == 1:
-		o.send.Notify(news[0], incidents)
+		return news[0], incidents
 	default:
-		o.send.Notify(backAlert(news, all, still), incidents)
+		return backAlert(news, all, still), incidents
 	}
-	return nil
 }
 
 func (o *OutageAlerts) mark(incidents []*models.Incident, column string, now time.Time) error {

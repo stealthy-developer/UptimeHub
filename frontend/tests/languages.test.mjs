@@ -28,6 +28,16 @@ test('the server knows the same languages', () => {
     assert.deepEqual([...list.matchAll(/"(\w+)"/g)].map((m) => m[1]).sort(), Object.keys(languages).sort());
 });
 
+// The emails and the copy of the page are written by the server
+test('the server says the same thing in every language', () => {
+    for (const [code, texts] of Object.entries({ en: english, ...translations })) {
+        const server = JSON.parse(readFileSync(new URL(`../../master/internal/languages/texts/${code}.json`, import.meta.url), 'utf8'));
+        const both = Object.keys(server).filter((key) => key in english);
+        assert.ok(both.length > 30, code);
+        for (const key of both) assert.equal(server[key], texts[key], `${code}.${key} is another text in master/internal/languages/texts/${code}.json`);
+    }
+});
+
 test('the language of a visitor', () => {
     assert.equal(pickLanguage(['de-AT', 'en']), 'de');
     assert.equal(pickLanguage(['nl-NL', 'fr', 'en']), 'fr');

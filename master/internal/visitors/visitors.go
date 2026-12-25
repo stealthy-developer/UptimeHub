@@ -24,6 +24,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/stealthy-developer/UptimeHub/master/internal/languages"
 	"github.com/stealthy-developer/UptimeHub/master/internal/mail"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
@@ -91,7 +92,7 @@ type Service struct {
 }
 
 // letter is an email to one person that is not about an incident
-type letter struct{ to, subject, text, token string }
+type letter struct{ to, subject, text, token, language string }
 
 // New creates the service; Start sends the emails
 func New(db *gorm.DB, account mail.Account, publicURL string) *Service {
@@ -138,12 +139,16 @@ var ErrBusy = errors.New("too many people are signing up right now")
 // Subscribe sends a link to an address, with which its owner can confirm that
 // they want news. Whoever asks gets the same answer whether the address is
 // known or not, so nobody can find out who has signed up.
-func (s *Service) Subscribe(email string, now time.Time) error {
+// language is the one of the page where they ask, such as de.
+func (s *Service) Subscribe(email, language string, now time.Time) error {
+	if !languages.Known(language) {
+		language = ""
+	}
 	random := make([]byte, 32)
 	if _, err := rand.Read(random); err != nil {
 		return err
 	}
-	fresh := models.Subscriber{Email: email, Token: hex.EncodeToString(random), AskedAt: now}
+	fresh := models.Subscriber{Email: email, Token: hex.EncodeToString(random), AskedAt: now, Language: language}
 	created := s.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&fresh)
 	if created.Error != nil {
 		return created.Error
@@ -156,21 +161,25 @@ func (s *Service) Subscribe(email string, now time.Time) error {
 		if now.Sub(person.AskedAt) < askAgain {
 			return nil // that email is on its way, or in their inbox
 		}
-		if err := s.db.Model(&person).Update("asked_at", now).Error; err != nil {
+		changes := map[string]interface{}{"asked_at": now}
+		if person.ConfirmedAt == nil {
+			// Not for somebody who gets emails: anybody can type an address
+			changes["language"], person.Language = language, language
+		}
+		if err := s.db.Model(&models.Subscriber{}).Where("id = ?", person.ID).Updates(changes).Error; err != nil {
 			return err
 		}
 	}
 
-	name := s.siteName()
-	l := letter{to: email, token: person.Token}
+	site := s.site()
+	name, in := title(site), speak(languageFor(site, person))
+	l := letter{to: email, token: person.Token, language: in.code}
 	if person.ConfirmedAt == nil {
-		l.subject = "Confirm that you want news about " + name
-		l.text = fmt.Sprintf("Somebody, hopefully you, asked for news about %s by email.\n\nOpen this page and press the button to confirm it:\n%s\n\n"+
-			"The link works for 2 days. If it wasn't you, do nothing, and you won't hear from us again.\n", name, s.link("confirm", person.Token))
+		l.subject = in.Fill("mailConfirm", "name", name)
+		l.text = in.say("mailAsked", "name", name) + "\n\n" + in.Texts["mailConfirmLink"] + "\n" + s.link("confirm", person.Token) + "\n\n" + in.Texts["mailConfirmEnd"] + "\n"
 	} else {
-		l.subject = "You already get news about " + name
-		l.text = fmt.Sprintf("Somebody, hopefully you, asked for news about %s by email. You get it already, so there is nothing to do.\n\n"+
-			"If you don't want it any more:\n%s\n", name, s.link("leave", person.Token))
+		l.subject = in.Fill("mailKnown", "name", name)
+		l.text = in.say("mailAsked", "name", name) + " " + in.Texts["mailKnownText"] + "\n\n" + in.Texts["mailLeave"] + "\n" + s.link("leave", person.Token) + "\n"
 	}
 	select {
 	case s.letters <- l:
@@ -266,12 +275,32 @@ func (s *Service) remember(err error) {
 
 // ─── Emails ─────────────────────────────────────────────────────────
 
-func (s *Service) siteName() string {
+func (s *Service) site() models.Site {
 	var site models.Site
-	if err := s.db.Limit(1).Find(&site, "id = ?", models.SiteID).Error; err != nil || site.Title == "" {
+	if err := s.db.Select("id", "title", "language").Limit(1).Find(&site, "id = ?", models.SiteID).Error; err != nil {
+		return models.Site{}
+	}
+	return site
+}
+
+func title(site models.Site) string {
+	if site.Title == "" {
 		return "UptimeHub"
 	}
 	return site.Title
+}
+
+func (s *Service) siteName() string { return title(s.site()) }
+
+// languageFor returns the language that a visitor gets emails in: the one for
+// everybody, else the one of the page where they signed up
+func languageFor(site models.Site, person models.Subscriber) string {
+	for _, code := range []string{site.Language, person.Language} {
+		if languages.Known(code) {
+			return code
+		}
+	}
+	return languages.English
 }
 
 // link leads to the page where people confirm or leave. It only shows a
@@ -291,26 +320,37 @@ func (s *Service) from(name string) string {
 }
 
 func (s *Service) send(l letter) error {
-	err := s.account.Server.Send(mail.Message{From: s.from(s.siteName()), To: []string{l.to}, Subject: l.subject, Text: l.text, Headers: s.headers(l.token)})
+	err := s.account.Server.Send(mail.Message{From: s.from(s.siteName()), To: []string{l.to}, Subject: l.subject, Text: l.text, Headers: s.headers(l.token, l.language)})
 	s.remember(err)
 	return err
 }
 
-// headers give mail programs an unsubscribe button of their own
-func (s *Service) headers(token string) map[string]string {
+// headers say which language it is, and give mail programs an unsubscribe
+// button of their own
+func (s *Service) headers(token, language string) map[string]string {
 	if token == "" {
 		return nil
 	}
 	return map[string]string{
+		"Content-Language":      languages.Tag(language),
 		"List-Unsubscribe":      "<" + s.publicURL + "/api/subscribers/unsubscribe?token=" + token + ">",
 		"List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
 	}
 }
 
-func (s *Service) newsMessage(m models.VisitorMail, person models.Subscriber, name string) mail.Message {
+func (s *Service) newsMessage(m models.VisitorMail, person models.Subscriber, site models.Site) mail.Message {
+	in, subject, body := speak(languageFor(site, person)), m.Subject, m.Body
+	if in.code != languages.English {
+		if m.Bodies[in.code] == "" {
+			// Written when nobody needed that language
+			in = speak(languages.English)
+		} else {
+			subject, body = m.Subjects[in.code], m.Bodies[in.code]
+		}
+	}
 	return mail.Message{
-		From: s.from(name), To: []string{person.Email}, Subject: m.Subject, Headers: s.headers(person.Token),
-		Text: m.Body + "\n\nThe status page: " + s.publicURL + "\n\n--\nYou asked for this news on the status page. If you don't want it any more:\n" + s.link("leave", person.Token) + "\n",
+		From: s.from(title(site)), To: []string{person.Email}, Subject: subject, Headers: s.headers(person.Token, in.code),
+		Text: body + "\n\n" + in.Fill("mailPage", "link", s.publicURL) + "\n\n--\n" + in.Texts["mailWhy"] + "\n" + s.link("leave", person.Token) + "\n",
 	}
 }
 
@@ -358,11 +398,11 @@ func (s *Service) deliver(ctx context.Context, now time.Time) (wait bool, err er
 			conn.Close()
 		}
 	}()
-	name := ""
+	if len(mails) == 0 {
+		return false, nil
+	}
+	site := s.site()
 	for _, m := range mails {
-		if name == "" {
-			name = s.siteName()
-		}
 		var people []models.Subscriber
 		if err := s.db.Where("confirmed_at <= ? AND (mailed_at IS NULL OR mailed_at < ?)", m.CreatedAt, m.CreatedAt).
 			Order("id").Find(&people).Error; err != nil {
@@ -384,7 +424,7 @@ func (s *Service) deliver(ctx context.Context, now time.Time) (wait bool, err er
 					return true, s.giveUp(m, now, err)
 				}
 			}
-			err := conn.Send(s.newsMessage(m, person, name))
+			err := conn.Send(s.newsMessage(m, person, site))
 			sent++
 			s.remember(err)
 			switch {

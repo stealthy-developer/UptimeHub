@@ -2,14 +2,18 @@
 
 When the server that runs UptimeHub is down, so is the status page on it, just when
 people want to read it. UptimeHub can keep a copy somewhere else: in the cloud
-storage of any provider, or in a folder. It is one small page, renewed every
-minute, and it stays readable when your server isn't.
+storage of any provider, or in a folder. It is one small page in [the language of the
+reader](languages.md), renewed every minute, and it stays readable when your server isn't.
 
 ![A copy of the status page 20 minutes after the server went down. It says that it is out of date, and since when](images/status-copy-old.png)
 
 The copy knows its own age. When it hasn't been renewed for 5 minutes, it says
-that it is out of date and since when, and "Current status unknown" takes the
+that it is out of date and since when, and "Status Unknown" takes the
 place of "All Systems Operational". Below that, people see how things were.
+
+Readers see it in the language of their browser, here in Urdu:
+
+![The same copy in Urdu, from right to left](images/status-copy-ur.png)
 
 It is off until you set it up.
 
@@ -121,7 +125,7 @@ else learns who reads it.
   with services that are private by now.
 - **When you turn the copy off,** the last one stays where it is. Delete it there.
 
-One copy every minute is about 43,000 writes a month, of one file of 10 to 50 KB plus your logo. If your
+One copy every minute is about 43,000 writes a month, of one file of 30 to 90 KB plus your logo. If your
 provider's price for writes matters to you, make the interval longer. The page calls
 itself out of date after three intervals then, if that is more than 5 minutes.
 

@@ -198,7 +198,7 @@ func (h *AdminHandler) setTaken(c *gin.Context, name string) {
 		return
 	}
 	if news != nil && h.tellTeam != nil {
-		h.tellTeam(news)
+		h.tellTeam(news.Services, news.Write)
 	}
 	var incident models.Incident
 	if !h.load(c, "the incident", h.db.Preload("Updates").First(&incident, "id = ?", id)) {

@@ -80,7 +80,7 @@ func TestSignUp(t *testing.T) {
 	defer cancel()
 	v.service.Start(ctx)
 
-	if err := v.service.Subscribe("ana@example.org", v.now); err != nil {
+	if err := v.service.Subscribe("ana@example.org", "", v.now); err != nil {
 		t.Fatal(err)
 	}
 	first := v.inbox.Wait(t)
@@ -97,7 +97,7 @@ func TestSignUp(t *testing.T) {
 	}
 
 	// Asking again soon sends nothing, so nobody's inbox can be filled
-	if err := v.service.Subscribe("ana@example.org", v.now.Add(time.Minute)); err != nil {
+	if err := v.service.Subscribe("ana@example.org", "", v.now.Add(time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := v.service.Confirm(strings.Repeat("0", 64), v.now); ok || err != nil {
@@ -113,7 +113,7 @@ func TestSignUp(t *testing.T) {
 	}
 
 	// Somebody who has it already is told so, in their inbox and only there
-	if err := v.service.Subscribe("ana@example.org", v.now.Add(3*time.Hour)); err != nil {
+	if err := v.service.Subscribe("ana@example.org", "", v.now.Add(3*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	second := v.inbox.Wait(t)
@@ -174,7 +174,7 @@ func TestNews(t *testing.T) {
 		t.Errorf("too early: %+v", got)
 	}
 	got = v.at(9 * time.Minute)
-	if len(got) != 2 || got[0].Subject != "[Acme] 1 open incident, 1 resolved" ||
+	if len(got) != 2 || got[0].Subject != "[Acme] Open incidents: 1, resolved: 1" ||
 		!strings.Contains(got[0].Text, "Resolved: Shop is experiencing issues") || !strings.Contains(got[0].Text, "Phones don't work") {
 		t.Errorf("all news together: %+v", got)
 	}
@@ -263,5 +263,89 @@ func TestOldNews(t *testing.T) {
 	v.incident(nil, "Phones don't work", v.now.Add(-5*time.Hour))
 	if got := v.at(0); len(got) != 0 {
 		t.Errorf("got %+v", got)
+	}
+}
+
+// Everybody reads the emails in the language of the page where they signed up
+func TestLanguages(t *testing.T) {
+	v := newVisitorTest(t, "uptimehub_visitors_languages")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	signUp := New(v.db, v.service.account, v.service.publicURL)
+	signUp.Start(ctx)
+	subscribe := func(language string, after time.Duration) mailtest.Mail {
+		t.Helper()
+		if err := signUp.Subscribe("uli@example.org", language, v.now.Add(after)); err != nil {
+			t.Fatal(err)
+		}
+		return v.inbox.Wait(t)
+	}
+	// The address may have been typed on another page first
+	if m := subscribe("nonsense", -3*time.Hour); m.Subject != "Confirm that you want news about Acme" || m.Header.Get("Content-Language") != "en" {
+		t.Errorf("a language that isn't there: %+v", m)
+	}
+	first := subscribe("de", -time.Hour-time.Minute)
+	link := linkIn.FindStringSubmatch(first.Text)
+	if first.Subject != "Bitte bestätigen: Neuigkeiten zu Acme" || first.Header.Get("Content-Language") != "de" || link == nil {
+		t.Fatalf("got %+v", first)
+	}
+	if ok, err := signUp.Confirm(link[2], v.now.Add(-time.Hour)); !ok || err != nil {
+		t.Fatalf("confirm: %v, %v", ok, err)
+	}
+	// Anybody can type an address, so this doesn't change the language of
+	// somebody who gets the emails
+	if m := subscribe("fr", time.Hour); m.Subject != "Sie bekommen schon Neuigkeiten zu Acme" {
+		t.Errorf("somebody else typed the address: %q", m.Subject)
+	}
+	cancel()
+
+	v.reader("ana@example.org") // signed up before 1.3
+	ali := v.reader("ali@example.org")
+	v.db.Model(&ali).Update("language", "ur")
+	shop := models.Service{Name: "Shop", URL: "http://shop.internal", IsPublic: true}
+	v.create(&shop)
+	down := v.incident(&shop, "Shop is experiencing issues", v.now)
+	v.create(&models.IncidentUpdate{IncidentID: down.ID, Status: "identified", Message: "The disk is full.", CreatedAt: v.now})
+	mails := func(after time.Duration) map[string]mailtest.Mail {
+		t.Helper()
+		out := map[string]mailtest.Mail{}
+		for _, m := range v.at(after) {
+			out[m.To] = m
+		}
+		return out
+	}
+	got := mails(3 * time.Minute)
+	for to, want := range map[string][]string{
+		"ana@example.org": {"[Acme] Shop is experiencing issues", "Began ", "identified: The disk is full.", "You asked for this news"},
+		"uli@example.org": {"[Acme] Shop ist gestört", "Beginn: ", "Ursache gefunden: The disk is full.", "Die Statusseite: https://status.example.com"},
+		"ali@example.org": {"[Acme] Shop میں مسئلہ ہے", "\u2068Shop\u2069 میں مسئلہ ہے", "\u2068The disk is full.\u2069", "subscribe?leave=" + ali.Token},
+	} {
+		m := got[to]
+		if m.Subject != want[0] {
+			t.Errorf("%s: subject %q, want %q", to, m.Subject, want[0])
+		}
+		for _, text := range want[1:] {
+			if !strings.Contains(m.Text, text) {
+				t.Errorf("%s: no %q in\n%s", to, text, m.Text)
+			}
+		}
+	}
+
+	// One language for everybody
+	v.db.Model(&models.Site{}).Where("id = ?", models.SiteID).Update("language", "es")
+	v.create(&models.MaintenanceWindow{Title: "New disks", ScheduledStart: v.now.Add(24 * time.Hour), ScheduledEnd: v.now.Add(25 * time.Hour), CreatedAt: v.now.Add(4 * time.Minute), Repeats: "weekly", TimeZone: "UTC"})
+	got = mails(10 * time.Minute)
+	if len(got) != 3 {
+		t.Errorf("%d mails, want 3", len(got))
+	}
+	for to, m := range got {
+		if m.Subject != "[Acme] Mantenimiento programado: New disks" || !strings.Contains(m.Text, "Se repite cada semana a la misma hora.") || m.Header.Get("Content-Language") != "es" {
+			t.Errorf("%s: %q\n%s", to, m.Subject, m.Text)
+		}
+	}
+	var stored models.VisitorMail
+	v.db.Order("created_at DESC").First(&stored)
+	if stored.Subject != "[Acme] Planned maintenance: New disks" || len(stored.Subjects) != 1 {
+		t.Errorf("stored: %q, %v", stored.Subject, stored.Subjects)
 	}
 }

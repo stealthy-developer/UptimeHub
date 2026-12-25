@@ -1,13 +1,15 @@
 package visitors
 
 import (
-	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/stealthy-developer/UptimeHub/master/internal/languages"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
@@ -65,12 +67,21 @@ func (s *Service) collect(now time.Time) error {
 			return err
 		}
 	}
-	name := s.siteName() // not in the transaction: a data file has one connection
+	// Not in the transaction: a data file has one connection
+	name := s.siteName()
+	needed, err := s.languagesNeeded()
+	if err != nil {
+		return err
+	}
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		if readers > 0 {
 			// Databases keep microseconds, and this is compared later
 			m := models.VisitorMail{CreatedAt: now.UTC().Truncate(time.Microsecond)}
-			m.Subject, m.Body = compose(name, told, planned)
+			m.Subject, m.Body = compose(speak(languages.English), name, told, planned)
+			m.Subjects, m.Bodies = models.StringMap{}, models.StringMap{}
+			for _, code := range needed {
+				m.Subjects[code], m.Bodies[code] = compose(speak(code), name, told, planned)
+			}
 			if err := tx.Create(&m).Error; err != nil {
 				return err
 			}
@@ -192,22 +203,74 @@ func (s *Service) due(news []incidentNews, planned []models.MaintenanceWindow, m
 	return now.Sub(sent[0].CreatedAt) >= wait, nil
 }
 
+// languagesNeeded returns those besides English that somebody gets the emails in
+func (s *Service) languagesNeeded() ([]string, error) {
+	fixed := s.site().Language
+	if fixed != "" {
+		return others([]string{fixed}), nil
+	}
+	var codes []string
+	err := s.db.Model(&models.Subscriber{}).Where("confirmed_at IS NOT NULL").Distinct().Pluck("language", &codes).Error
+	return others(codes), err
+}
+
+func others(codes []string) []string {
+	return slices.DeleteFunc(codes, func(code string) bool { return code == languages.English || !languages.Known(code) })
+}
+
+// speech writes an email in one language
+type speech struct {
+	languages.Texts
+	code string
+}
+
+func speak(code string) speech { return speech{languages.For(code), code} }
+
+// say fills in a text of the email. In Arabic and Urdu, names and times are
+// kept apart from the text around them, or mail programs mix up their order.
+func (s speech) say(key string, values ...string) string {
+	if languages.RightToLeft(s.code) {
+		values = slices.Clone(values)
+		for i := 1; i < len(values); i += 2 {
+			values[i] = "\u2068" + values[i] + "\u2069"
+		}
+	}
+	return s.Fill(key, values...)
+}
+
+// own is a text about an incident: what UptimeHub wrote by itself is in the
+// reader's language, and what people wrote stays as it is
+func (s speech) own(text string) string {
+	if key, service, ok := languages.Auto(text); ok {
+		return s.say(key, "name", service)
+	}
+	return text
+}
+
+// clock writes a time. The month has a name in English only.
+func (s speech) clock(t time.Time) string {
+	if s.code == languages.English {
+		return t.UTC().Format("2 Jan 2006 15:04 UTC")
+	}
+	return t.UTC().Format("2006-01-02 15:04 UTC")
+}
+
 // compose writes the email about these incidents and planned maintenance
-func compose(site string, news []incidentNews, planned []models.MaintenanceWindow) (subject, body string) {
-	open, resolved := 0, 0
+func compose(s speech, site string, news []incidentNews, planned []models.MaintenanceWindow) (subject, body string) {
+	open, over := 0, 0
 	var parts []string
 	for _, n := range news {
 		if n.incident.Status == "resolved" {
-			resolved++
+			over++
 		} else {
 			open++
 		}
-		parts = append(parts, incidentText(n))
+		parts = append(parts, s.incident(n))
 	}
 	for _, w := range planned {
-		text := fmt.Sprintf("Planned maintenance: %s\nFrom %s to %s", w.Title, clock(w.ScheduledStart), clock(w.ScheduledEnd))
-		if again := map[string]string{services.Daily: "every day", services.Weekly: "every week", services.Monthly: "every month"}[w.Repeats]; again != "" {
-			text += ", and from then on " + again + " at the same time. You won't get an email about each of them."
+		text := s.say("mailPlanned", "title", w.Title) + "\n" + s.say("mailFromTo", "from", s.clock(w.ScheduledStart), "to", s.clock(w.ScheduledEnd))
+		if every := map[string]string{services.Daily: "daily", services.Weekly: "weekly", services.Monthly: "monthly"}[w.Repeats]; every != "" {
+			text += "\n" + s.Fill("mailRepeats", "every", s.Texts[every])
 		}
 		if d := strings.TrimSpace(w.Description); d != "" {
 			text += "\n\n" + d
@@ -216,49 +279,50 @@ func compose(site string, news []incidentNews, planned []models.MaintenanceWindo
 	}
 
 	switch {
-	case len(news) == 1 && len(planned) == 0:
-		subject = title(news[0].incident)
 	case len(news) == 0 && len(planned) == 1:
-		subject = "Planned maintenance: " + planned[0].Title
+		subject = s.Fill("mailPlanned", "title", planned[0].Title)
 	case len(news) == 0:
-		subject = fmt.Sprintf("%d times of planned maintenance", len(planned))
-	case resolved == 0:
-		subject = count(open, "open incident")
+		subject = s.Fill("mailPlanned", "title", strconv.Itoa(len(planned)))
+	case len(news) == 1:
+		subject = s.subject(news[0].incident)
+		if len(planned) > 0 {
+			subject = s.Fill("mailAndPlanned", "title", subject)
+		}
+	case over == 0:
+		subject = s.Fill("mailOpen", "count", strconv.Itoa(open))
 	case open == 0:
-		subject = fmt.Sprintf("%d incidents are resolved", resolved)
+		subject = s.Fill("mailOver", "count", strconv.Itoa(over))
 	default:
-		subject = fmt.Sprintf("%s, %d resolved", count(open, "open incident"), resolved)
-	}
-	if len(news) == 1 && len(planned) > 0 {
-		subject = title(news[0].incident) + ", and planned maintenance"
+		subject = s.Fill("mailBoth", "open", strconv.Itoa(open), "over", strconv.Itoa(over))
 	}
 	return "[" + site + "] " + subject, strings.Join(parts, "\n\n────────\n\n")
 }
 
-func count(n int, what string) string {
-	if n != 1 {
-		what += "s"
-	}
-	return fmt.Sprintf("%d %s", n, what)
+// subject is the title of an incident without the signs that keep names apart,
+// which some mail programs show in a subject
+func (s speech) subject(i models.Incident) string {
+	return strings.NewReplacer("\u2068", "", "\u2069", "").Replace(s.title(i))
 }
 
-func title(i models.Incident) string {
+func (s speech) title(i models.Incident) string {
 	if i.Status == "resolved" {
-		return "Resolved: " + i.Title
+		return s.say("mailResolved", "title", s.own(i.Title))
 	}
-	return i.Title
+	return s.own(i.Title)
 }
 
-func incidentText(n incidentNews) string {
-	lines := []string{title(n.incident), "Began " + clock(n.incident.StartedAt)}
+func (s speech) incident(n incidentNews) string {
+	lines := []string{s.title(n.incident), s.say("mailBegan", "time", s.clock(n.incident.StartedAt))}
 	if n.incident.ResolvedAt != nil {
-		lines = append(lines, "Resolved "+clock(*n.incident.ResolvedAt))
+		lines = append(lines, s.say("mailEnded", "time", s.clock(*n.incident.ResolvedAt)))
 	}
 	lines = append(lines, "")
 	for _, u := range n.updates {
-		lines = append(lines, fmt.Sprintf("%s, %s: %s", u.CreatedAt.UTC().Format("15:04 UTC"), u.Status, strings.TrimSpace(u.Message)))
+		status := u.Status
+		if key, ok := map[string]string{"investigating": "statusInvestigating", "identified": "statusIdentified", "monitoring": "statusMonitoring", "resolved": "statusResolved"}[u.Status]; ok {
+			status = s.Texts[key]
+		}
+		lines = append(lines, s.say("mailUpdate", "time", u.CreatedAt.UTC().Format("15:04 UTC"), "status", status, "message", s.own(strings.TrimSpace(u.Message))))
 	}
 	return strings.Join(lines, "\n")
 }
-
-func clock(t time.Time) string { return t.UTC().Format("2 Jan 2006 15:04 UTC") }

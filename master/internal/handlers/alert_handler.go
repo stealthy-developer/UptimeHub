@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -67,6 +68,9 @@ func (h *AlertHandler) CreateChannel(c *gin.Context) {
 		Config:  config,
 		Enabled: req.Enabled == nil || *req.Enabled, // on unless turned off
 	}
+	if !h.limit(c, &channel, &req.OnlyGroups, &req.OnlyServices) {
+		return
+	}
 
 	if err := h.db.Create(&channel).Error; err != nil {
 		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to create channel"})
@@ -74,6 +78,26 @@ func (h *AlertHandler) CreateChannel(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusCreated, maskedChannel(channel))
+}
+
+// limit sets what a channel hears about, as far as a request says so. It
+// answers when that isn't possible, and reports whether it was.
+func (h *AlertHandler) limit(c *gin.Context, channel *models.NotificationChannel, groups *[]string, only *[]uuid.UUID) bool {
+	var err error
+	if groups != nil {
+		channel.OnlyGroups, err = services.CheckGroups(*groups)
+	}
+	if err == nil && only != nil {
+		channel.OnlyServices, err = services.CheckOnlyServices(h.db, *only, channel.OnlyServices)
+	}
+	var wrong services.ErrScope
+	switch {
+	case errors.As(err, &wrong):
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid settings", Message: err.Error()})
+	case err != nil:
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to save the channel"})
+	}
+	return err == nil
 }
 
 // UpdateChannel updates an existing channel. What is left out stays as it is.
@@ -100,6 +124,9 @@ func (h *AlertHandler) UpdateChannel(c *gin.Context) {
 	change(&channel.Name, req.Name)
 	change(&channel.Type, req.Type)
 	change(&channel.Enabled, req.Enabled)
+	if !h.limit(c, &channel, req.OnlyGroups, req.OnlyServices) {
+		return
+	}
 	if !notifier.KnownType(channel.Type) {
 		c.JSON(http.StatusBadRequest, errChannelType)
 		return
@@ -182,7 +209,8 @@ func (h *AlertHandler) TestChannel(c *gin.Context) {
 }
 
 // Drill handles POST /api/admin/alerts/drill: it plays an outage of a service
-// and returns which channels took the alert, and how fast
+// and returns which of the channels that hear about it took the alert, and how
+// fast
 func (h *AlertHandler) Drill(c *gin.Context) {
 	var req dto.DrillRequest
 	if err := c.ShouldBindJSON(&req); err != nil {

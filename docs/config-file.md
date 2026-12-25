@@ -134,6 +134,19 @@ name after that.
 
 `name`, `type` and `config`, and `enabled: false` to pause one.
 
+A channel hears about everything, unless you name groups or services. Then it hears about [only those](operations.md#a-channel-for-each-team):
+
+```yaml
+alerts:
+  - name: Shop team
+    type: slack
+    config: { webhook_url: "${SHOP_SLACK_URL}" }
+    only_groups: [Storefront]
+    only_services: [Payments]   # the name or id in this file, or the name of one that is only in the admin
+```
+
+A name in `only_services` that fits no service is a warning under **Admin → Alerts**. It never makes the channel hear about everything.
+
 | Type | `config` |
 |------|----------|
 | `slack` | `webhook_url`, `channel` |

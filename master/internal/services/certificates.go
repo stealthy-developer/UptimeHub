@@ -91,7 +91,7 @@ func (w *CertificateWarnings) warn(now time.Time) error {
 	}
 	if len(due) > 0 {
 		log.Printf("🔐 %d TLS certificates run out soon", len(due))
-		w.alerts.NotifyOnce(certificateAlert(due, now))
+		w.alerts.NotifyAbout(due, func(svcs []models.Service) *models.Incident { return certificateAlert(svcs, now) })
 	}
 	return nil
 }

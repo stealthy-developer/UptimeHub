@@ -1,13 +1,16 @@
 'use client';
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getNotificationChannels, createNotificationChannel, updateNotificationChannel, deleteNotificationChannel, testNotificationChannel, apiErrorMessage } from '@/lib/api';
+import { getAdminServices, getNotificationChannels, createNotificationChannel, updateNotificationChannel, deleteNotificationChannel, testNotificationChannel, apiErrorMessage } from '@/lib/api';
 import AlertLog from '@/components/AlertLog';
 import ConfigFile from '@/components/ConfigFile';
 import FireDrill from '@/components/FireDrill';
+import ScopeFields from '@/components/ScopeFields';
+import Unheard from '@/components/Unheard';
 import { channelConfig, channelKinds, channelTarget, channelTypes } from '@/lib/channels';
+import { hearsEverything, scopeFrom, scopeText } from '@/lib/scope';
 import { useCanChange } from '@/lib/useMe';
-import type { ChannelType, NotificationChannel } from '@/types';
+import type { ChannelType, NotificationChannel, Service } from '@/types';
 import { useState } from 'react';
 import { Bell, Plus, Trash2, CheckCircle, AlertTriangle, Send, Pencil, X } from 'lucide-react';
 
@@ -24,6 +27,11 @@ export default function AlertsPage() {
     const { data: channels, isLoading } = useQuery<NotificationChannel[]>({
         queryKey: ['admin-channels'],
         queryFn: () => getNotificationChannels().then((r) => r.data),
+    });
+
+    const { data: services } = useQuery<Service[]>({
+        queryKey: ['admin-services'],
+        queryFn: () => getAdminServices().then((r) => r.data),
     });
 
     const createMutation = useMutation({
@@ -75,7 +83,15 @@ export default function AlertsPage() {
             config = { ...editingChannel.config, ...config };
         }
 
+        // Without the services, the form doesn't show what it hears about
+        const scope = services?.length ? scopeFrom(formData) : {};
+        if (!scope) {
+            setMessage({ ok: false, text: 'Pick a group or a service, or let the channel hear about everything.' });
+            return;
+        }
+
         const payload = {
+            ...scope,
             name,
             type: channelType,
             config,
@@ -130,6 +146,8 @@ export default function AlertsPage() {
                     {message.text}
                 </div>
             )}
+
+            <Unheard link={false} />
 
             <ConfigFile />
 
@@ -205,6 +223,8 @@ export default function AlertsPage() {
                             })}
                         </div>
 
+                        {services && services.length > 0 && <ScopeFields channel={editingChannel} services={services} />}
+
                         <div className="flex justify-end pt-4">
                             <button type="submit" className="btn-primary" disabled={createMutation.isPending || updateMutation.isPending}>
                                 {createMutation.isPending || updateMutation.isPending ? 'Saving...' : 'Save Channel'}
@@ -254,6 +274,7 @@ export default function AlertsPage() {
                             <div className="text-sm text-slate-400 truncate">
                                 {channelTarget(channel.type, channel.config)}
                             </div>
+                            {services && !hearsEverything(channel) && <Scope channel={channel} services={services} />}
                         </div>
                         <div className="mt-4 pt-4 border-t border-slate-700/50 flex items-center gap-2">
                             {channel.enabled ? (
@@ -277,9 +298,15 @@ export default function AlertsPage() {
                 )}
             </div>
 
-            {canChange && <FireDrill channels={channels?.filter((c) => c.enabled).length ?? 0} />}
+            {canChange && <FireDrill channels={channels?.filter((c) => c.enabled) ?? []} />}
 
             <AlertLog />
         </div>
     );
+}
+
+// Scope says what a channel is for, when that isn't everything
+function Scope({ channel, services }: { channel: NotificationChannel; services: Service[] }) {
+    const { text, nothing } = scopeText(channel, services);
+    return <p className={`text-sm mt-1 break-words ${nothing ? 'text-amber-400' : 'text-slate-400'}`}>{text}</p>;
 }

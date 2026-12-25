@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { getAdminServices, getAdminAgents, getAdminIncidents } from '@/lib/api';
+import Unheard from '@/components/Unheard';
 import type { Service, Agent, Incident } from '@/types';
 import { Server, Cpu, AlertTriangle, CheckCircle2, XCircle, Activity, HelpCircle } from 'lucide-react';
 
@@ -81,6 +82,8 @@ export default function AdminDashboard() {
                 </h1>
                 <p className="text-slate-400 mt-1">Overview of your monitoring system</p>
             </div>
+
+            <Unheard />
 
             {/* Stats Grid */}
             <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 sm:gap-4">

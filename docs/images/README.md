@@ -22,9 +22,10 @@ To refresh them:
 | `status-page-full.png` | The whole status page |
 | `status-page-branded.png` | The status page with its own name, logo and color |
 | `status-page-de.png`, `status-page-ur.png` | The status page in German and in Urdu |
-| `status-copy.png`, `status-copy-old.png` | The copy of the status page, new and out of date (needs `COPY_URL`) |
+| `status-copy.png`, `status-copy-old.png`, `status-copy-ur.png` | The copy of the status page: new, out of date, and out of date in Urdu (needs `COPY_URL`) |
 | `subscribe.png`, `admin-subscribers.png` | Signing up for news by email, and who has (needs `MAIL_URL`) |
 | `admin-answer.png`, `admin-bulk.png` | Parts of the services page: what a good answer looks like, and several services at once |
+| `admin-scope.png`, `admin-unheard.png` | Parts of the admin: what an alert channel hears about, and the notice when nobody would hear about a service |
 | `admin-*.png` | README screenshot gallery |
 | `benchmark-memory.png` | Chart in [benchmarks.md](../benchmarks.md), drawn from its table |
 | `social-preview.png` | GitHub social preview (1280×640, upload in repository settings) and link previews |

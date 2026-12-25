@@ -209,7 +209,7 @@ jobs:
       fail-fast: false
       matrix:
         # The first release, the first of 1.x, and the last one
-        version: ["0.1.1", "1.0.0", "1.1.0"]
+        version: ["0.1.1", "1.0.0", "1.2.0"]
     steps:
       - uses: actions/checkout@v7
       - name: Upgrade an install with 90 days of checks, and go back

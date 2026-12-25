@@ -12,7 +12,9 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
-func (s *sent) NotifyNow(alert *models.Incident) { s.Notify(alert, nil) }
+func (s *sent) NotifyNow(svcs []models.Service, write func([]models.Service) *models.Incident) {
+	s.NotifyAbout(svcs, write)
+}
 
 func TestSlowServices(t *testing.T) {
 	o := newOutageTest(t, "uptimehub_slow", true)
