@@ -25,7 +25,8 @@ start() {
 }
 wait_for_log() {
   for i in $(seq 1 120); do
-    docker logs uh-upgrade-master 2>&1 | grep -q "$1" && return
+    # Not a pipe: grep stops at the first match, and "docker logs" failing to write the rest would count as no match
+    grep -q "$1" < <(docker logs uh-upgrade-master 2>&1) && return
     sleep 1
   done
   fail "no \"$1\" in the log"
