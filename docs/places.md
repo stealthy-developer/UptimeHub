@@ -48,7 +48,7 @@ services:
 | 5 | 3 can't |
 
 Three places are a good number: with one of them gone, the other two still agree or disagree clearly. The incident says from
-where it fails: "Connection refused, from 2 of 3 places. It works from virginia".
+where it fails: "Connection refused, from 2 of 3 places. It works from virginia". It names a place as working only when that has reached the service since the outage began.
 
 **When only some can't reach it,** there is no incident and no downtime. The list of services and the page of the service
 show who can't. After 5 minutes you get one warning, and one more when it is over. If a place can't

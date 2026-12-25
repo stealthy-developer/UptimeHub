@@ -355,7 +355,8 @@ api "$base/api/admin/incidents" | jq -e 'all(.[]; .title | startswith("Shop") | 
 docker stop uh-one-shop > /dev/null
 service_is Shop down || fail "the shop is not down"
 service_is Pinged down || fail "the ping is not down"
-cause_of Shop | grep -q "from all 3 places" || fail "the incident doesn't say from where: $(cause_of Shop)"
+# The last place may not have looked yet when the incident opens
+[[ "$(cause_of Shop)" =~ "from "(all|"2 of")" 3 places"$ ]] || fail "the incident doesn't say from where: $(cause_of Shop)"
 
 echo "── I'm on it"
 incident=$(api "$base/api/admin/incidents" | jq -r '[.[] | select(.title | startswith("Shop "))][0].id')

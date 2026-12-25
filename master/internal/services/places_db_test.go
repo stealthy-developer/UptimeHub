@@ -93,6 +93,7 @@ func TestSeveralPlaces(t *testing.T) {
 	step("one of three can't reach it", p.eu, false, 0, "up")
 	step("the next one speaks", p.us, true, 1, "up")
 	step("two of three can't", p.self, false, 0, "up")
+	step("the last one still can", p.us, true, 0, "up")
 	step("and its own agent says so", p.eu, false, 1, "down")
 	step("one still can", p.us, true, 0, "down")
 	var incident models.Incident
@@ -132,6 +133,21 @@ func TestSeveralPlaces(t *testing.T) {
 	// Old news say nothing
 	if all, err = PlacesOf(p.db, list[0], time.Now().Add(time.Hour)); err != nil || all[1].Check != nil || all[2].Check != nil {
 		t.Errorf("after an hour: %+v, %v", all, err)
+	}
+}
+
+// A place that hasn't looked since the outage began isn't said to reach it
+func TestCauseBeforeAllPlacesLooked(t *testing.T) {
+	p := newPlacesTest(t, "uptimehub_places_cause")
+	shop := p.everywhere("shop")[0]
+	for _, agent := range []models.Agent{p.eu, p.us, p.self} {
+		p.report(agent, true, shop)
+	}
+	p.report(p.us, false, shop)
+	p.report(p.eu, false, shop)
+	var incident models.Incident
+	if p.db.First(&incident); incident.Cause != "Connection refused, from 2 of 3 places" {
+		t.Errorf("cause %q", incident.Cause)
 	}
 }
 

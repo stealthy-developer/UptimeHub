@@ -316,6 +316,7 @@ type Place struct {
 	Agent models.Agent
 	// Check is its newest one; nil when there is none that still counts
 	Check        *models.CheckResult
+	SeenAt       time.Time // when that arrived
 	FailingSince *time.Time
 }
 
@@ -341,7 +342,7 @@ func PlacesOf(db *gorm.DB, svc models.Service, now time.Time) ([]Place, error) {
 		}
 		place := Place{Agent: agent}
 		if row := known[svc.ID][id]; row != nil && agent.Status == AgentStatusActive && now.Sub(row.SeenAt) <= placePatience(svc) {
-			place.FailingSince = row.FailingSince
+			place.SeenAt, place.FailingSince = row.SeenAt, row.FailingSince
 			place.Check = &models.CheckResult{ServiceID: svc.ID, AgentID: id, IsUp: row.IsUp, StatusCode: row.StatusCode,
 				ResponseTime: row.ResponseTime, ErrorMessage: row.ErrorMessage, CheckedAt: row.CheckedAt}
 		}
@@ -407,12 +408,23 @@ func causeFrom(db *gorm.DB, svc models.Service, reason string, now time.Time) (s
 	if err != nil {
 		return "", err
 	}
-	var working, failing []string
+	// The others may only not have looked since it went down. They are named
+	// when they reached it after the last place began to fail.
+	var began time.Time
+	for _, place := range all {
+		if place.FailingSince != nil && place.FailingSince.After(began) {
+			began = *place.FailingSince
+		}
+	}
+	var working, failing, reached []string
 	for _, place := range all {
 		switch name := placeName(place.Agent); {
 		case place.Check == nil:
 		case place.Check.IsUp:
 			working = append(working, name)
+			if place.SeenAt.After(began) {
+				reached = append(reached, name)
+			}
 		default:
 			failing = append(failing, name)
 		}
@@ -427,7 +439,10 @@ func causeFrom(db *gorm.DB, svc models.Service, reason string, now time.Time) (s
 	case len(working) == 0:
 		reason += fmt.Sprintf(", from all %d places that report", reporting)
 	default:
-		reason += fmt.Sprintf(", from %d of %d places. It works from %s", len(failing), reporting, strings.Join(working, ", "))
+		reason += fmt.Sprintf(", from %d of %d places", len(failing), reporting)
+		if len(reached) > 0 {
+			reason += ". It works from " + strings.Join(reached, ", ")
+		}
 	}
 	if runes := []rune(reason); len(runes) > 255 {
 		reason = string(runes[:254]) + "…"
