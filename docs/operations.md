@@ -190,6 +190,15 @@ status.example.com {
   on the same site (`status.example.com` and `api.example.com` are), and in
   `CORS_ORIGINS`.
 
+## Who looks after an outage
+
+An alert that five people get is often looked at by all five, or by nobody because each thinks that somebody else does. So
+the page **Incidents**, where alerts lead to, has the button **I'm on it**. Everybody then hears who it is, over the
+same channels, and the incident shows it. It holds for all services of the outage, also for those that fail later.
+
+Somebody else can take over, and **Not any more** gives it back. Webhooks don't get these messages, and visitors of the status page don't see
+them. For a sentence to visitors, post an update to the incident.
+
 ## Before you open it to the internet
 
 - [ ] HTTPS, by a proxy

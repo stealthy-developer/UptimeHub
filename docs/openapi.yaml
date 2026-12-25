@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 1.0.0
+  version: 1.1.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -425,8 +425,8 @@ paths:
       parameters:
         - name: types
           in: query
-          description: The types of service that the agent can check. Those of the type dns are left out unless it is in there.
-          schema: { type: string, default: "http,tcp", example: "http,tcp,dns" }
+          description: The types of service that the agent can check. Those of the types dns and ping are left out unless they are in there.
+          schema: { type: string, default: "http,tcp", example: "http,tcp,dns,ping" }
       responses:
         "200":
           description: Service list and global defaults
@@ -1289,6 +1289,55 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/admin/incidents/{id}/taken:
+    post:
+      tags: [admin]
+      summary: Say that you look after an incident
+      description: |
+        Applies to every open incident of the same outage. The alert channels
+        are told who it is, except webhooks. Visitors of the status page don't
+        see it.
+      operationId: takeIncident
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The incident, with taken_by and taken_at
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Incident" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The incident is over
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [admin]
+      summary: Say that nobody looks after an incident any more
+      operationId: releaseIncident
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The incident
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Incident" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409":
+          description: The incident is over
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/admin/maintenance:
     get:
       tags: [admin]
@@ -1730,9 +1779,11 @@ components:
       enum: [up, down, degraded, unknown]
     ServiceType:
       type: string
-      enum: [http, tcp, dns, container, heartbeat]
+      enum: [http, tcp, dns, ping, container, heartbeat]
       description: |
         dns looks up a record of the name in `url`.
+        ping asks the server in `url` for an answer, for what has neither a
+        page nor a port; only an agent that is allowed to send pings can do it.
         container is a Docker container on the master's server; only the
         built-in agent checks those. heartbeat is a scheduled job, which calls
         `/ping/{key}` itself when it is done.
@@ -1788,6 +1839,8 @@ components:
           type: [string, "null"]
           format: uuid
           description: The same for incidents of services that failed together; null for incidents opened by hand
+        taken_by: { type: string, description: The name of who looks after it; missing while nobody does }
+        taken_at: { type: string, format: date-time, description: Since when they do }
         changes:
           type: array
           description: What happened to the service in the 30 minutes before, newest first
@@ -1907,9 +1960,17 @@ components:
       properties:
         id: { type: string, format: uuid }
         agent_id: { type: [string, "null"], format: uuid }
+        also_from:
+          type: array
+          items: { type: string, format: uuid }
+          description: More agents that check the same address. With any, it is down when more than half of the agents that report can't reach it
+        failing_from:
+          type: array
+          items: { type: string }
+          description: The names of the agents that can't reach it while the others can; only in the list and the details of services, and missing when there are none
         name: { type: string }
         type: { $ref: "#/components/schemas/ServiceType" }
-        url: { type: string, description: "URL for http, host:port for tcp, the container's name for container, empty for heartbeat" }
+        url: { type: string, description: "URL for http, host:port for tcp, a name or an IP address for dns and ping, the container's name for container, empty for heartbeat" }
         job_every: { type: integer, description: "For heartbeat: how often the job runs, in seconds" }
         job_grace: { type: integer, description: "For heartbeat: how late it may be, in seconds" }
         last_ping_at: { type: string, format: date-time, description: "For heartbeat: when the job last reported" }
@@ -1950,6 +2011,10 @@ components:
           oneOf:
             - $ref: "#/components/schemas/CheckDetail"
             - type: "null"
+        places:
+          type: array
+          description: What each agent sees when several check it, the service's own first; empty with one agent
+          items: { $ref: "#/components/schemas/PlaceDetail" }
         failures:
           type: array
           description: Up to 20 failed checks of the last 7 days, newest first
@@ -2004,6 +2069,18 @@ components:
         response_time_ms: { type: integer }
         reason: { type: string, examples: ["Connection refused"] }
         error: { type: string, description: The agent's error text }
+    PlaceDetail:
+      type: object
+      properties:
+        agent_id: { type: string, format: uuid }
+        name: { type: string, description: The agent's name }
+        built_in: { type: boolean }
+        check:
+          description: The newest check from there; null while the agent is offline or hasn't checked it lately
+          oneOf:
+            - $ref: "#/components/schemas/CheckDetail"
+            - type: "null"
+        failing_since: { type: [string, "null"], format: date-time, description: Since when it can't be reached from there; null while it can }
     CreateServiceRequest:
       type: object
       required: [name, type]
@@ -2014,6 +2091,11 @@ components:
         job_every: { type: integer, minimum: 60, maximum: 31622400, description: "Needed for heartbeat: how often the job runs, in seconds" }
         job_grace: { type: integer, minimum: 0, maximum: 2678400, description: "For heartbeat: how late it may be, in seconds. 0 is a tenth of job_every, but at most an hour" }
         agent_id: { type: [string, "null"], format: uuid }
+        also_from:
+          type: array
+          maxItems: 19
+          items: { type: string, format: uuid }
+          description: "For http, tcp, dns and ping, and next to agent_id: more agents that check the same address"
         check_interval: { type: integer, default: 30, maximum: 86400 }
         timeout: { type: integer, default: 10, maximum: 300 }
         retries: { type: integer, default: 3, maximum: 10 }
@@ -2032,6 +2114,11 @@ components:
       type: object
       properties:
         agent_id: { type: string, format: uuid, description: Moves a manual service to another agent }
+        also_from:
+          type: array
+          maxItems: 19
+          items: { type: string, format: uuid }
+          description: Replaces the other agents that check it; an empty list leaves only agent_id
         name: { type: string }
         type: { $ref: "#/components/schemas/ServiceType" }
         url: { type: string }
@@ -2063,6 +2150,11 @@ components:
         ids: { type: array, minItems: 1, maxItems: 1000, items: { type: string, format: uuid } }
         delete: { type: boolean }
         agent_id: { type: string, format: uuid }
+        also_from:
+          type: array
+          maxItems: 19
+          items: { type: string, format: uuid }
+          description: Replaces the other agents that check them. Left out for container and heartbeat
         check_interval: { type: integer, minimum: 1, maximum: 86400 }
         timeout: { type: integer, minimum: 1, maximum: 300 }
         retries: { type: integer, minimum: 0, maximum: 10 }
@@ -2171,7 +2263,7 @@ components:
               name: { type: string }
               namespace: { type: string }
               type: { type: string, enum: [http, tcp], default: http }
-              url: { type: string, description: "URL for http, host:port for tcp, the container's name for container" }
+              url: { type: string, description: "URL for http, host:port for tcp, a name or an IP address for dns and ping, the container's name for container" }
               title: { type: string, description: The annotation monitoring.name }
               group: { type: string, description: The annotation monitoring.group }
               interval: { type: integer, minimum: 5, maximum: 86400, description: "The annotation monitoring.interval, in seconds" }

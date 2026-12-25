@@ -88,6 +88,12 @@ type Service struct {
 	SlowSince    *time.Time `json:"slow_since,omitempty"`
 	SlowWarnedAt *time.Time `json:"-"`
 
+	// AlsoFrom are more agents that check the same address, next to AgentID, see
+	// services.CheckPlaces. FailingFrom are the names of those that can't reach
+	// it, only filled in where services.AttachPlaces was called.
+	AlsoFrom    UUIDArray `gorm:"type:uuid[];not null" json:"also_from"`
+	FailingFrom []string  `gorm:"-" json:"failing_from,omitempty"`
+
 	// The next ones are for scheduled jobs, see services.Heartbeat. JobEvery is
 	// how often the job runs and JobGrace how late it may be, in seconds.
 	JobEvery int `gorm:"not null;default:0" json:"job_every,omitempty"`
@@ -134,6 +140,24 @@ type CheckResult struct {
 
 	// CertExpiresAt is kept with the service, not with every check
 	CertExpiresAt *time.Time `gorm:"-" json:"-"`
+}
+
+// ServicePlace is the newest check of a service from one of several places,
+// see services.CheckPlaces
+type ServicePlace struct {
+	ServiceID    uuid.UUID `gorm:"type:uuid;primaryKey"`
+	AgentID      uuid.UUID `gorm:"type:uuid;primaryKey"`
+	IsUp         bool      `gorm:"not null"`
+	StatusCode   int       `gorm:"not null"`
+	ResponseTime int       `gorm:"not null"` // milliseconds
+	ErrorMessage string    `gorm:"type:text;not null"`
+	CheckedAt    time.Time `gorm:"not null"` // by the agent's clock
+	SeenAt       time.Time `gorm:"not null"` // when it arrived, by ours
+	Failures     int       `gorm:"not null"` // in a row
+	FailingSince *time.Time
+	// WarnedAt is when people were told that this place can't reach the service
+	// and others can; empty while they weren't
+	WarnedAt *time.Time
 }
 
 // Change is something that happened to a service and may explain an outage:
@@ -204,6 +228,11 @@ type Incident struct {
 	// service is down and back up; empty while that is still to be done
 	AlertedAt         *time.Time `json:"-"`
 	RecoveryAlertedAt *time.Time `json:"-"`
+
+	// TakenBy is the name of who looks after it, empty while nobody does. Only
+	// the team gets to see it.
+	TakenBy string     `gorm:"type:text;not null" json:"taken_by,omitempty"`
+	TakenAt *time.Time `json:"taken_at,omitempty"`
 
 	// Changes are what happened to the service just before, newest first
 	Changes []Change `gorm:"-" json:"changes,omitempty"`

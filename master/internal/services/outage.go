@@ -304,6 +304,12 @@ func (o *OutageAlerts) tellDown(incidents []*models.Incident, now time.Time) err
 	} else if where != "" {
 		alert.Description += "\n" + where
 	}
+	for _, i := range all {
+		if i.TakenBy != "" && i.ResolvedAt == nil {
+			alert.Description += "\n" + i.TakenBy + " is on it."
+			break
+		}
+	}
 	o.send.Notify(alert, incidents)
 	return nil
 }
@@ -349,7 +355,8 @@ func (o *OutageAlerts) wholeAgent(agentID *uuid.UUID, all []*models.Incident) (s
 		return "", nil
 	}
 	var up int64
-	if err := o.db.Model(&models.Service{}).Where("agent_id = ? AND status <> 'down'", *agentID).Count(&up).Error; err != nil || up > 0 {
+	// What can't be reached from other places either has another problem
+	if err := o.db.Model(&models.Service{}).Where("agent_id = ? AND (status <> 'down' OR also_from <> '{}')", *agentID).Count(&up).Error; err != nil || up > 0 {
 		return "", err
 	}
 	var agent models.Agent

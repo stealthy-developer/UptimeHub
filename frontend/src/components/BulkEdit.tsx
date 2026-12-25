@@ -5,6 +5,7 @@ import { useMutation } from '@tanstack/react-query';
 import { Trash2, X } from 'lucide-react';
 import { apiErrorMessage, changeServices } from '@/lib/api';
 import { bulkChange, bulkFields, countText, type BulkField } from '@/lib/bulk';
+import { PlaceBoxes } from '@/components/PlaceFields';
 import type { Agent } from '@/types';
 
 /** Changes or deletes the picked services at once. */
@@ -32,7 +33,8 @@ export default function BulkEdit({ ids, agents, groups, onDone, onClear }: {
 
     const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
-        const data = bulkChange(field, String(new FormData(e.currentTarget).get('value') ?? ''));
+        const form = new FormData(e.currentTarget);
+        const data = bulkChange(field, String(form.get('value') ?? ''), form.getAll('also_from').map(String));
         if (data) change.mutate(data);
         else setMessage({ ok: false, text: 'Enter a value first.' });
     };
@@ -66,6 +68,8 @@ export default function BulkEdit({ ids, agents, groups, onDone, onClear }: {
                     <select key={field} name="value" aria-label={label} className="input-field appearance-none !w-auto max-w-full">
                         {agents?.filter((a) => a.status !== 'inactive').map((a) => <option key={a.id} value={a.id}>{a.built_in ? 'This server (built-in)' : a.name}</option>)}
                     </select>
+                ) : field === 'also_from' ? (
+                    <PlaceBoxes agents={agents?.filter((a) => a.status !== 'inactive') ?? []} />
                 ) : field === 'group_name' ? (
                     <>
                         <input key={field} name="value" aria-label={label} className="input-field !w-56" placeholder="Production" maxLength={255} list="bulk-groups" />

@@ -56,6 +56,26 @@ UptimeHub asks the name server that its own computer uses, so it can take as lon
 until it sees a change. An agent asks the name server of its cluster, and needs version 0.11 or newer.
 Older ones leave the service "unknown".
 
+## Pings
+
+A service of the type **Ping** is up while the server answers a ping. Use it for what has neither a page nor an open port, such as a
+router, a printer or a VPN gateway. For a website, check the page instead: a server can answer pings with a broken shop on it.
+
+UptimeHub sends a ping every second until one is answered or the timeout is over, so one lost packet is no outage. Some
+servers and firewalls never answer pings, and then this check can't work.
+
+**Who may send them:** UptimeHub doesn't run as root, so its system has to allow it with the setting
+`net.ipv4.ping_group_range`.
+
+- **Docker** allows it by itself, since version 20.10.
+- **Kubernetes:** the Helm charts ask for it. After an upgrade with `--reuse-values`, add
+  `--set 'master.podSecurityContext.sysctls[0].name=net.ipv4.ping_group_range' --set-string 'master.podSecurityContext.sysctls[0].value=0 2147483647'`,
+  and the same for `agent.podSecurityContext`. For the chart that has only the agent, it is `podSecurityContext`.
+- **Elsewhere**, as root on that computer: `sysctl -w net.ipv4.ping_group_range="0 2147483647"`.
+
+Where it isn't allowed, the form says so instead of adding a service that would always seem to be down. Agents need version
+1.1 or newer.
+
 ## Domain names
 
 When nobody renews a domain name, the website and the email under it stop, and somebody else can take it.
@@ -74,6 +94,11 @@ get to see the registered name, such as `example.com`, and nothing else.
   left out.
 
 `DOMAIN_WARN_DAYS=60` warns earlier, and `0` turns it off and asks nobody.
+
+## From several places
+
+A second and a third place can check the same address. A service is then down when more than half of them can't reach it, so
+trouble at one of them raises no alarm: [Checks from several places](places.md).
 
 ## Several services at once
 
@@ -105,7 +130,7 @@ blocks them, and they are ignored from then on. A server that never had internet
 To ask other addresses, set `INTERNET_CHECK=10.0.0.1:53,example.com:443`. `INTERNET_CHECK=false` turns it off.
 
 This is for services that UptimeHub's own server checks. An agent that loses its connection can't
-report either, and is shown as offline.
+report either, and is shown as offline. With [several places](places.md), the others carry on.
 
 ## Maintenance that repeats
 

@@ -118,6 +118,9 @@ export const createIncident = (data: Record<string, unknown>) =>
     adminApi.post('/api/admin/incidents', data);
 export const updateIncident = (id: string, data: Record<string, unknown>) =>
     adminApi.put(`/api/admin/incidents/${id}`, data);
+// Says that whoever is signed in looks after an open incident, or doesn't any more
+export const takeIncident = (id: string) => adminApi.post(`/api/admin/incidents/${id}/taken`);
+export const releaseIncident = (id: string) => adminApi.delete(`/api/admin/incidents/${id}/taken`);
 export const deleteIncident = (id: string) => adminApi.delete(`/api/admin/incidents/${id}`);
 
 // Admin — Maintenance

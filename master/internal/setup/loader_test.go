@@ -236,3 +236,52 @@ func TestExport(t *testing.T) {
 		t.Errorf("channels: %+v", channels)
 	}
 }
+
+func TestFileWithSeveralPlaces(t *testing.T) {
+	f := newFileTest(t, "uptimehub_setup_places")
+	self := f.agent(services.BuiltinAgentName, true)
+	f.write(`
+services:
+  - {name: Shop, url: "https://shop.example.com", also_from: [eu, us]}
+  - {name: Router, ping: 192.0.2.1, agent: eu}
+`)
+	eu := f.agent("eu", false)
+	f.db.Model(&eu).Update("metadata", models.JSON{"ping": true})
+	f.now = f.now.Add(2 * time.Minute)
+	if err := f.loader.Look(f.now); err != nil {
+		t.Fatal(err)
+	}
+	if shop := f.service("Shop"); *shop.AgentID != self.ID || len(shop.AlsoFrom) != 1 || shop.AlsoFrom[0] != eu.ID {
+		t.Errorf("shop: %+v", shop)
+	}
+	if router := f.service("Router"); router.Type != "ping" || *router.AgentID != eu.ID {
+		t.Errorf("router: %+v", router)
+	}
+	if warnings := f.loader.State().Warnings; len(warnings) != 1 || !strings.Contains(warnings[0], `service "Shop", also_from: there is no agent "us" yet`) {
+		t.Errorf("warnings %q", warnings)
+	}
+
+	// The export says the same thing
+	data, err := Export(f.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, problems := Read(data, true)
+	if len(problems) > 0 || len(plan.Services) != 2 {
+		t.Fatalf("%q in\n%s", problems, data)
+	}
+	for _, svc := range plan.Services {
+		if svc.Name == "Shop" && (len(svc.alsoFrom) != 1 || svc.alsoFrom[0] != "eu") || svc.Name == "Router" && svc.URL != "192.0.2.1" {
+			t.Errorf("%s in the export: %+v", svc.Name, svc)
+		}
+	}
+
+	f.write("services:\n  - {name: Shop, url: \"https://shop.example.com\"}\n")
+	if shop := f.service("Shop"); len(shop.AlsoFrom) != 0 {
+		t.Errorf("taken out of the file: %+v", shop)
+	}
+	f.write("services:\n  - {name: Backup, every: 24h, also_from: [eu]}\n")
+	if problems := f.loader.State().Problems; len(problems) != 1 || !strings.Contains(problems[0], "leave out also_from") {
+		t.Errorf("problems %q", problems)
+	}
+}

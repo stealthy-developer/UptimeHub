@@ -103,9 +103,12 @@ func (s *AgentHealthService) markSilentAgentsOffline(now time.Time) {
 			continue
 		}
 
-		services := s.db.Model(&models.Service{}).
-			Where("agent_id = ?", agent.ID).
-			Update("status", "unknown").RowsAffected
+		// The others are checked from another place too
+		alone, err := onlyFrom(s.db, agent.ID, nil)
+		if err != nil {
+			log.Printf("⚠️  Looking up the services of agent %s failed: %v", agent.Name, err)
+		}
+		services := s.db.Model(&models.Service{}).Where("id IN ?", alone).Update("status", "unknown").RowsAffected
 
 		log.Printf("📴 Agent %s marked offline (no heartbeat since %s); %d services set to unknown",
 			agent.Name, lastSeen(agent).Format(time.RFC3339), services)
@@ -136,8 +139,12 @@ func lastSeen(agent models.Agent) time.Time {
 // ReleaseAgentServices detaches services from agents that are about to be
 // deleted, so none of them keeps showing its last status forever. Discovered
 // services are deleted with their agent and their open automatic incidents
-// are closed; services added by hand are kept as "unknown" without an agent.
+// are closed; services added by hand are kept as "unknown" without an agent,
+// or with the next one that checks them.
 func ReleaseAgentServices(tx *gorm.DB, agentIDs []uuid.UUID) error {
+	if err := releasePlaces(tx, agentIDs); err != nil {
+		return err
+	}
 	var discovered []uuid.UUID
 	if err := tx.Model(&models.Service{}).
 		Where("agent_id IN ? AND source = 'discovered'", agentIDs).
@@ -160,6 +167,9 @@ func RemoveServices(tx *gorm.DB, ids []uuid.UUID) error {
 	if err := tx.Model(&models.Incident{}).
 		Where("service_id IN ? AND is_manual = false AND resolved_at IS NULL", ids).
 		Updates(map[string]interface{}{"status": "resolved", "resolved_at": time.Now(), "recovery_alerted_at": time.Now()}).Error; err != nil {
+		return err
+	}
+	if err := tx.Where("service_id IN ?", ids).Delete(&models.ServicePlace{}).Error; err != nil {
 		return err
 	}
 	return tx.Where("id IN ?", ids).Delete(&models.Service{}).Error

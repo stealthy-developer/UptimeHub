@@ -8,17 +8,21 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 fail() { echo "::error::$1"; docker logs --tail 40 "${2:-uh-one}" 2>&1 || true; exit 1; }
 image=ghcr.io/stealthy-developer/uptimehub-master:one-container
+agent_image=ghcr.io/stealthy-developer/uptimehub-agent:one-container
 export UPTIMEHUB_VERSION=one-container UPTIMEHUB_PORT=18083
 compose() { docker compose -p uh-watch -f deploy/docker/compose.containers.yaml "$@"; }
 cleanup() {
-  docker rm -f uh-one uh-one-login uh-one-storage uh-one-mail uh-one-blog uh-one-db uh-one-inbox uh-one-shop uh-one-pg > /dev/null 2>&1 || true
+  docker rm -f uh-one uh-one-login uh-one-storage uh-one-mail uh-one-blog uh-one-db uh-one-inbox uh-one-shop uh-one-pg uh-one-frankfurt uh-one-virginia uh-one-quiet > /dev/null 2>&1 || true
   docker volume rm uh-one-data > /dev/null 2>&1 || true
-  docker network rm uh-one-room uh-one-move > /dev/null 2>&1 || true
+  docker network rm uh-one-room uh-one-move uh-one-world > /dev/null 2>&1 || true
   compose down -v > /dev/null 2>&1 || true
 }
 trap cleanup EXIT
 cleanup
+docker build -q -t "$agent_image" -f agent/Dockerfile . > /dev/null &
+agent_built=$!
 docker build -q -t "$image" -f master/Dockerfile . > /dev/null
+wait $agent_built
 
 wait_for() { # URL
   for i in $(seq 1 60); do curl -fsS "$1/readyz" > /dev/null 2>&1 && return; sleep 0.5; done
@@ -301,6 +305,71 @@ next=$(date -u -d "$start + 1 day" +%FT%TZ)
 api "$base/api/admin/maintenance" | jq -e --arg next "$next" 'any(.[]; .title == "Backup" and .repeats == "daily" and (.scheduled_start | sub("\\.[0-9]+"; "")) == $next)' > /dev/null || fail "the maintenance does not come back at $next: $(api "$base/api/admin/maintenance")"
 docker rm -f uh-one uh-one-shop > /dev/null
 docker network rm uh-one-room > /dev/null
+
+echo "── Checks from several places"
+# Three places reach the shop through one network, and the server can be cut off from it
+docker network create uh-one-room > /dev/null
+docker network create uh-one-world > /dev/null
+docker run -d --name uh-one-shop --network uh-one-world traefik/whoami > /dev/null
+shop_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "uh-one-world").IPAddress}}' uh-one-shop)
+docker run -d --name uh-one --network uh-one-room -e ADMIN_PASSWORD=correct-horse-1 -p 18082:8080 "$image" > /dev/null
+docker network connect uh-one-world uh-one
+base=http://localhost:18082
+wait_for "$base" || fail "it did not become ready with two networks"
+token=$(sign_in "$base" correct-horse-1)
+builtin_agent || fail "there is no built-in agent"
+enroll=$(api "$base/api/admin/agent-groups" -d '{"name":"elsewhere"}' | jq -r .token)
+place() { # name, more for docker run
+  docker run -d --name "uh-one-$1" --network uh-one-room -e MASTER_URL=http://uh-one:8080 -e ENROLLMENT_TOKEN="$enroll" -e AGENT_NAME="$1" -e IN_CLUSTER=false \
+    -e HEARTBEAT_INTERVAL=5 -e CONFIG_SYNC_INTERVAL=5 -e REPORT_INTERVAL=1 -e RECHECK_INTERVAL=2 "${@:2}" "$agent_image" > /dev/null
+  docker network connect uh-one-world "uh-one-$1"
+}
+place frankfurt; place virginia
+place quiet --sysctl net.ipv4.ping_group_range="1 0"
+agent_id() { api "$base/api/admin/agents" | jq -r --arg n "$1" '.[] | select(.name == $n and .status == "active") | .id'; }
+for i in $(seq 1 60); do [ -n "$(agent_id frankfurt)" ] && [ -n "$(agent_id virginia)" ] && [ -n "$(agent_id quiet)" ] && break; sleep 1; done
+frankfurt=$(agent_id frankfurt) virginia=$(agent_id virginia)
+[ -n "$frankfurt" ] && [ -n "$virginia" ] || fail "the agents did not enroll" uh-one-frankfurt
+add Shop http "http://$shop_ip/" "{\"also_from\": [\"$frankfurt\", \"$virginia\"]}"
+add Pinged ping "$shop_ip" "{\"also_from\": [\"$frankfurt\"]}"
+api "$base/api/admin/alerts/channels" -o /dev/null -d "{\"name\":\"Phone\",\"type\":\"ntfy\",\"enabled\":true,\"config\":{\"server\":\"http://uh-one-inbox\",\"topic\":\"ops\"}}"
+api "$base/api/admin/alerts/channels" -o /dev/null -d '{"name":"Program","type":"webhook","enabled":true,"config":{"url":"http://uh-one-inbox/"}}'
+docker run -d --name uh-one-inbox --network uh-one-room traefik/whoami > /dev/null
+code=$(curl -s -o /tmp/uh-answer -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' "$base/api/admin/services" \
+  -d "{\"name\":\"Quiet\",\"type\":\"ping\",\"url\":\"$shop_ip\",\"agent_id\":\"$(agent_id quiet)\"}")
+[ "$code" = 400 ] && grep -q "may not send pings" /tmp/uh-answer || fail "an agent that may not send pings: $code $(cat /tmp/uh-answer)" uh-one-quiet
+places_say() { # service, jq filter on the details
+  id=$(api "$base/api/admin/services" | jq -r --arg n "$1" '.[] | select(.name == $n) | .id')
+  for i in $(seq 1 60); do api "$base/api/admin/services/$id" > /tmp/uh-answer; jq -e "$2" /tmp/uh-answer > /dev/null && return; sleep 1; done
+  jq -c '{status: .service.status, places}' /tmp/uh-answer
+  return 1
+}
+places_say Shop '.service.status == "up" and (.places | length == 3) and all(.places[]; .check.is_up)' || fail "the shop is not up from all three places" uh-one-frankfurt
+places_say Pinged '.service.status == "up" and (.places | length == 2) and all(.places[]; .check.is_up)' || fail "the pings don't arrive" uh-one-frankfurt
+docker network disconnect uh-one-world uh-one
+places_say Shop '[.places[] | .check.is_up] == [false, true, true]' || fail "the server still reaches the shop"
+sleep 8 # some more failures
+places_say Shop '.service.status == "up" and .places[0].failing_since != null' || fail "one place alone makes the shop go down"
+api "$base/api/admin/services" | jq -e '.[] | select(.name == "Shop") | .failing_from == ["this server"]' > /dev/null || fail "the list doesn't say from where the shop can't be reached"
+api "$base/api/admin/incidents" | jq -e 'all(.[]; .title | startswith("Shop") | not)' > /dev/null || fail "there is an incident for one place"
+docker stop uh-one-shop > /dev/null
+service_is Shop down || fail "the shop is not down"
+service_is Pinged down || fail "the ping is not down"
+# The last place may not have looked yet when the incident opens
+[[ "$(cause_of Shop)" =~ "from "(all|"2 of")" 3 places"$ ]] || fail "the incident doesn't say from where: $(cause_of Shop)"
+
+echo "── I'm on it"
+incident=$(api "$base/api/admin/incidents" | jq -r '[.[] | select(.title | startswith("Shop "))][0].id')
+api "$base/api/admin/incidents/$incident/taken" -X POST | jq -e '.taken_by != "" and .taken_at != null' > /dev/null || fail "nobody is on it"
+told "is on it" || fail "the team doesn't hear who is on it"
+sent=$(api "$base/api/admin/alerts/log" | jq -c '[.[] | select(.title | contains("is on it")) | .channel]')
+[ "$sent" = '["Phone"]' ] || fail "the wrong channels hear who is on it: $sent"
+if curl -fsS "$base/api/incidents" | grep -q taken; then fail "visitors see who is on it"; fi
+docker start uh-one-shop > /dev/null
+service_is Shop up || fail "the shop is not up again"
+[ "$(report "/api/admin/incidents/$incident/taken" -X POST -H "Authorization: Bearer $token")" = 409 ] || fail "somebody can look after what is over"
+docker rm -f uh-one uh-one-shop uh-one-inbox uh-one-frankfurt uh-one-virginia uh-one-quiet > /dev/null
+docker network rm uh-one-room uh-one-world > /dev/null
 
 echo "── News by email for visitors, with a real mail server"
 base=http://localhost:18084 inbox=http://localhost:18087

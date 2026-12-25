@@ -214,7 +214,11 @@ func nextBackoff(current, base, max time.Duration) time.Duration {
 func flush(ctx context.Context, rep *reporter.Reporter, results *scheduler.Buffer) error {
 	for results.Len() > 0 {
 		batch := results.Take(maxBatch)
-		if err := rep.ReportResults(ctx, toPayloads(batch)); err != nil {
+		payloads := toPayloads(batch)
+		if len(payloads) == 0 {
+			continue
+		}
+		if err := rep.ReportResults(ctx, payloads); err != nil {
 			results.Requeue(batch)
 			return err
 		}
@@ -225,6 +229,9 @@ func flush(ctx context.Context, rep *reporter.Reporter, results *scheduler.Buffe
 func toPayloads(results []checker.CheckResult) []reporter.CheckResultPayload {
 	payloads := make([]reporter.CheckResultPayload, 0, len(results))
 	for _, r := range results {
+		if r.Unclear { // it says nothing about the service
+			continue
+		}
 		payloads = append(payloads, reporter.CheckResultPayload{
 			ServiceID:    r.ServiceID,
 			URL:          r.URL,
@@ -320,6 +327,7 @@ func (a *authenticator) reregister(ctx context.Context) {
 func (a *authenticator) registerOnce(ctx context.Context) error {
 	result, err := a.rep.Register(ctx, a.cfg.AgentName, a.lookUpCluster(ctx), a.cfg.EnrollmentToken, map[string]interface{}{
 		"version": version,
+		"ping":    checker.CanPing(),
 	})
 	if err != nil {
 		return err

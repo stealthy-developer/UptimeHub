@@ -26,6 +26,8 @@ func (z zone) LookupNetIP(_ context.Context, network, host string) ([]netip.Addr
 		return []netip.Addr{netip.MustParseAddr("203.0.113.7"), netip.MustParseAddr("203.0.113.8")}, nil
 	case "ip6 shop.example.com.":
 		return []netip.Addr{netip.MustParseAddr("2001:db8::7")}, nil
+	case "ip both.example.com":
+		return []netip.Addr{netip.MustParseAddr("::1"), netip.MustParseAddr("127.0.0.1")}, nil
 	}
 	return nil, z.missing(host)
 }

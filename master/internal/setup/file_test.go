@@ -22,6 +22,7 @@ services:
   - name: Database
     tcp: db.internal:5432
     agent: prod
+    also_from: [Built-in, us]
     failures: 5
   - id: mail
     name: Mail server
@@ -61,7 +62,7 @@ func TestRead(t *testing.T) {
 	if shop.ExpectText != "Add to basket" || shop.StatusCodes != "200-299, 401" || shop.Headers["X-Api-Key"] != "https://hooks.example.com/#a: b" || shop.SlowMs != 1500 {
 		t.Errorf("shop: %+v", shop.Service)
 	}
-	if database.Type != "tcp" || database.URL != "db.internal:5432" || database.agent != "prod" || database.FailureThreshold != 5 || database.IsPublic {
+	if database.Type != "tcp" || database.URL != "db.internal:5432" || database.agent != "prod" || len(database.alsoFrom) != 2 || database.FailureThreshold != 5 || database.IsPublic {
 		t.Errorf("database: %+v", database.Service)
 	}
 	if mail.Type != "container" || mail.DiscoveryKey != "file/mail" {

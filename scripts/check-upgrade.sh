@@ -25,13 +25,22 @@ start() {
 }
 wait_for_log() {
   for i in $(seq 1 120); do
-    docker logs uh-upgrade-master 2>&1 | grep -q "$1" && return
+    # Not a pipe: grep stops at the first match, and "docker logs" failing to write the rest would count as no match
+    grep -q "$1" < <(docker logs uh-upgrade-master 2>&1) && return
     sleep 1
   done
   fail "no \"$1\" in the log"
 }
 daily="SELECT md5(string_agg(service_id::text || period_start || uptime_pct, ',' ORDER BY service_id, period_start))
        FROM uptime_aggregations WHERE period_type = 'daily' AND period_start < current_date - 1"
+
+# Versions from 0.3.0 on have summaries already
+sums() { [ -n "$(sql -c "SELECT to_regclass('check_summaries')")" ]; }
+checks() {
+  sql -c "SELECT sum(c), sum(f), sum(t), max(m) FROM (
+    SELECT count(*) c, count(*) FILTER (WHERE NOT is_up) f, sum(response_time) FILTER (WHERE is_up) t, max(response_time) FILTER (WHERE is_up) m FROM check_results
+    $(sums && echo 'UNION ALL SELECT sum(checks), sum(failures), sum(total_ms), max(max_ms) FROM check_summaries')) every"
+}
 
 trap cleanup EXIT
 cleanup
@@ -53,18 +62,18 @@ FROM services s, generate_series(0, 88 * 2880 - 1) n,
 SQL
 start "$old_image" # works out the daily uptime of all those days
 wait_for_log "Uptime history rebuilt"
-before=$(sql -c "SELECT count(*), count(*) FILTER (WHERE NOT is_up), sum(response_time) FILTER (WHERE is_up), max(response_time) FILTER (WHERE is_up) FROM check_results")
+told="Summed up the checks"
+if sums; then wait_for_log "$told"; told="Uptime history rebuilt"; fi
+before=$(checks)
 uptime=$(sql -c "$daily")
 size=$(sql -c "SELECT pg_total_relation_size('check_results')")
 
 echo "── this version"
 start "$new_image"
-wait_for_log "Summed up the checks"
+wait_for_log "$told"
 [ "$(sql -c "SELECT count(*) FROM check_results WHERE checked_at < current_date - 7")" = 0 ] || fail "old results are left"
 [ "$(sql -c "SELECT count(*) FROM check_results WHERE checked_at >= current_date - 7 AND checked_at < current_date")" = $((3 * 7 * 2880)) ] || fail "the last 7 days are not complete"
-after=$(sql -c "SELECT sum(c), sum(f), sum(t), max(m) FROM (
-  SELECT count(*) c, count(*) FILTER (WHERE NOT is_up) f, sum(response_time) FILTER (WHERE is_up) t, max(response_time) FILTER (WHERE is_up) m FROM check_results
-  UNION ALL SELECT sum(checks), sum(failures), sum(total_ms), max(max_ms) FROM check_summaries) every")
+after=$(checks)
 echo "checks|failures|total ms|slowest: $before before, $after after"
 [ "$before" = "$after" ] || fail "checks were lost or counted twice"
 [ "$uptime" = "$(sql -c "$daily")" ] || fail "the uptime of past days changed"
@@ -77,4 +86,7 @@ start "$old_image"
 wait_for_log "Uptime history rebuilt"
 [ "$(curl -fsS "http://localhost:$port/api/status" | jq length)" = 3 ] || fail "the status page is empty"
 [ "$uptime" = "$(sql -c "$daily")" ] || fail "going back changed the uptime of past days"
+token=$(curl -fsS "http://localhost:$port/api/admin/login" -H 'Content-Type: application/json' -d '{"email":"admin@uptimehub.local","password":"admin123"}' | jq -r .token)
+curl -fsS -o /dev/null "http://localhost:$port/api/admin/services" -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  -d '{"name":"added after going back","type":"http","url":"http://127.0.0.1:1"}' || fail "no service can be added after going back"
 echo "all good"

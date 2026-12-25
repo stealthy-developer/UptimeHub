@@ -24,6 +24,7 @@ var copiedModels = []interface{}{
 	&models.UptimeAggregation{}, &models.Incident{}, &models.IncidentUpdate{}, &models.Change{},
 	&models.MaintenanceWindow{}, &models.NotificationChannel{}, &models.AlertLog{}, &models.AdminUser{},
 	&models.APIKey{}, &models.Site{}, &models.Subscriber{}, &models.VisitorMail{}, &models.Domain{},
+	&models.ServicePlace{},
 }
 
 const awkward = `it's "é" \ \u0000 %s $1 ? 🚀` + "\t\n"

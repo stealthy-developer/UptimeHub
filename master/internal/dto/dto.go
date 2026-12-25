@@ -254,9 +254,11 @@ type UpdateSiteRequest struct {
 
 type CreateServiceRequest struct {
 	Name    string     `json:"name" binding:"required,max=255"`
-	Type    string     `json:"type" binding:"required,oneof=http tcp dns container heartbeat"`
+	Type    string     `json:"type" binding:"required,oneof=http tcp dns ping container heartbeat"`
 	URL     string     `json:"url" binding:"max=2048"` // see services.ValidateAddress
 	AgentID *uuid.UUID `json:"agent_id"`
+	// AlsoFrom are more agents that check it, see services.CheckPlaces
+	AlsoFrom []uuid.UUID `json:"also_from"`
 	// For a scheduled job, in seconds: how often it runs and how late it may be
 	JobEvery int `json:"job_every"`
 	JobGrace int `json:"job_grace"`
@@ -279,20 +281,22 @@ type CreateServiceRequest struct {
 
 type UpdateServiceRequest struct {
 	// AgentID moves a manual service to another agent
-	AgentID          *uuid.UUID `json:"agent_id"`
-	Name             *string    `json:"name" binding:"omitempty,min=1,max=255"`
-	Type             *string    `json:"type" binding:"omitempty,oneof=http tcp dns container heartbeat"`
-	URL              *string    `json:"url" binding:"omitempty,max=2048"`
-	JobEvery         *int       `json:"job_every"`
-	JobGrace         *int       `json:"job_grace"`
-	CheckInterval    *int       `json:"check_interval" binding:"omitempty,min=1,max=86400"`
-	Timeout          *int       `json:"timeout" binding:"omitempty,min=1,max=300"`
-	Retries          *int       `json:"retries" binding:"omitempty,min=0,max=10"`
-	FailureThreshold *int       `json:"failure_threshold" binding:"omitempty,min=1,max=100"`
-	IsPublic         *bool      `json:"is_public"`
-	GroupName        *string    `json:"group_name" binding:"omitempty,max=255"`
-	ExpectText       *string    `json:"expect_text"`
-	StatusCodes      *string    `json:"status_codes"`
+	AgentID *uuid.UUID `json:"agent_id"`
+	// AlsoFrom replaces the other agents that check it
+	AlsoFrom         *[]uuid.UUID `json:"also_from"`
+	Name             *string      `json:"name" binding:"omitempty,min=1,max=255"`
+	Type             *string      `json:"type" binding:"omitempty,oneof=http tcp dns ping container heartbeat"`
+	URL              *string      `json:"url" binding:"omitempty,max=2048"`
+	JobEvery         *int         `json:"job_every"`
+	JobGrace         *int         `json:"job_grace"`
+	CheckInterval    *int         `json:"check_interval" binding:"omitempty,min=1,max=86400"`
+	Timeout          *int         `json:"timeout" binding:"omitempty,min=1,max=300"`
+	Retries          *int         `json:"retries" binding:"omitempty,min=0,max=10"`
+	FailureThreshold *int         `json:"failure_threshold" binding:"omitempty,min=1,max=100"`
+	IsPublic         *bool        `json:"is_public"`
+	GroupName        *string      `json:"group_name" binding:"omitempty,max=255"`
+	ExpectText       *string      `json:"expect_text"`
+	StatusCodes      *string      `json:"status_codes"`
 	// Headers replaces all of them. A value of null keeps the one there is,
 	// which the API never tells.
 	Headers   *map[string]*string `json:"headers"`
@@ -307,13 +311,14 @@ type ChangeServicesRequest struct {
 	IDs    []uuid.UUID `json:"ids" binding:"required,min=1,max=1000"`
 	Delete bool        `json:"delete"`
 
-	AgentID          *uuid.UUID `json:"agent_id"`
-	CheckInterval    *int       `json:"check_interval" binding:"omitempty,min=1,max=86400"`
-	Timeout          *int       `json:"timeout" binding:"omitempty,min=1,max=300"`
-	Retries          *int       `json:"retries" binding:"omitempty,min=0,max=10"`
-	FailureThreshold *int       `json:"failure_threshold" binding:"omitempty,min=1,max=100"`
-	IsPublic         *bool      `json:"is_public"`
-	GroupName        *string    `json:"group_name" binding:"omitempty,max=255"`
+	AgentID          *uuid.UUID   `json:"agent_id"`
+	AlsoFrom         *[]uuid.UUID `json:"also_from"`
+	CheckInterval    *int         `json:"check_interval" binding:"omitempty,min=1,max=86400"`
+	Timeout          *int         `json:"timeout" binding:"omitempty,min=1,max=300"`
+	Retries          *int         `json:"retries" binding:"omitempty,min=0,max=10"`
+	FailureThreshold *int         `json:"failure_threshold" binding:"omitempty,min=1,max=100"`
+	IsPublic         *bool        `json:"is_public"`
+	GroupName        *string      `json:"group_name" binding:"omitempty,max=255"`
 }
 
 // ChangeServicesResponse tells how many services were changed or deleted
@@ -341,6 +346,17 @@ type ServiceDetail struct {
 	Incidents []models.Incident `json:"incidents"`    // newest first
 	Changes   []models.Change   `json:"changes"`      // newest first
 	Domain    *models.Domain    `json:"domain"`       // null for one that nobody has to renew
+	Places    []PlaceDetail     `json:"places"`       // empty when only one agent checks it
+}
+
+// PlaceDetail is what one of several agents sees of a service
+type PlaceDetail struct {
+	AgentID uuid.UUID `json:"agent_id"`
+	Name    string    `json:"name"`
+	BuiltIn bool      `json:"built_in"`
+	// Check is null while the agent is offline or has nothing to say
+	Check        *CheckDetail `json:"check"`
+	FailingSince *time.Time   `json:"failing_since"`
 }
 
 // CheckDetail is one check with the reason it failed

@@ -107,7 +107,7 @@ func main() {
 func resetData(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
 		for _, table := range []string{"alert_logs", "notification_channels", "incident_updates", "incidents", "changes",
-			"maintenance_windows", "uptime_aggregations", "check_summaries", "check_results", "services", "agents", "agent_groups",
+			"maintenance_windows", "uptime_aggregations", "check_summaries", "check_results", "service_places", "services", "agents", "agent_groups",
 			"visitor_mails", "subscribers"} {
 			if err := tx.Exec("DELETE FROM " + table).Error; err != nil {
 				return err
@@ -122,6 +122,7 @@ type demoService struct {
 	Name     string
 	Group    string
 	Agent    string // key into demo.agents; "self" is the master itself
+	FailsIn  string // another agent that checks it, and can't reach it right now
 	Type     string // http, tcp or heartbeat
 	URL      string
 	Public   bool
@@ -169,7 +170,7 @@ var demoServices = []demoService{
 		BadDays: map[int]float64{28: 99.44}},
 	{Name: "Notifications", Group: "Platform", Agent: "us", Type: "http", URL: "http://notifications.platform.svc.cluster.local:8080/health",
 		Public: true, Source: "discovered", Key: "svc/platform/notifications", Status: "up", Latency: 72, Interval: 60},
-	{Name: "Public API", Group: "Platform", Agent: "us", Type: "http", URL: "https://api.demo-shop.example/v1/health",
+	{Name: "Public API", Group: "Platform", Agent: "us", FailsIn: "eu", Type: "http", URL: "https://api.demo-shop.example/v1/health",
 		Public: true, Source: "manual", Status: "up", Latency: 133, Interval: 30, CertDays: 71,
 		Text: `"status":"ok"`, Headers: models.StringMap{"Authorization": "Bearer demo"},
 		BadDays: map[int]float64{70: 99.10, 12: 99.72}},
@@ -280,7 +281,7 @@ func (d *demo) seedAgents() error {
 			Token:         randomTokenHash(),
 			Status:        status,
 			LastHeartbeat: &heartbeat,
-			Metadata:      models.JSON{"version": "v1.0.0", "cluster": a.Cluster},
+			Metadata:      models.JSON{"version": "v1.1.0", "cluster": a.Cluster, "ping": true},
 			CreatedAt:     d.now.AddDate(0, -4, 2),
 		}
 		if err := d.db.Create(&agent).Error; err != nil {
@@ -333,6 +334,9 @@ func (d *demo) seedServices() error {
 			since := d.now.Add(-slowFor)
 			svc.SlowSince, svc.SlowWarnedAt = &since, &d.now
 		}
+		if s.FailsIn != "" {
+			svc.AlsoFrom = models.UUIDArray{d.agents[s.FailsIn]}
+		}
 		if s.CertDays > 0 {
 			expires := d.now.AddDate(0, 0, s.CertDays).Add(5 * time.Hour)
 			svc.CertExpiresAt = &expires
@@ -351,9 +355,26 @@ func (d *demo) seedServices() error {
 		if err := d.db.Create(&svc).Error; err != nil {
 			return fmt.Errorf("service %s: %w", s.Name, err)
 		}
+		if err := d.seedPlaces(s, svc); err != nil {
+			return fmt.Errorf("places of %s: %w", s.Name, err)
+		}
 		d.services[s.Name] = id
 	}
 	return nil
+}
+
+// seedPlaces writes what each agent sees of a service that two of them check.
+// People were told already that one can't reach it, so no alert goes out.
+func (d *demo) seedPlaces(s demoService, svc models.Service) error {
+	if s.FailsIn == "" {
+		return nil
+	}
+	since, told := d.now.Add(-26*time.Minute), d.now.Add(-21*time.Minute)
+	return d.db.Create(&[]models.ServicePlace{
+		{ServiceID: svc.ID, AgentID: *svc.AgentID, IsUp: true, StatusCode: 200, ResponseTime: s.Latency, CheckedAt: d.now, SeenAt: d.now},
+		{ServiceID: svc.ID, AgentID: svc.AlsoFrom[0], ErrorMessage: "dial tcp 203.0.113.20:443: i/o timeout", CheckedAt: d.now, SeenAt: d.now,
+			Failures: 52, FailingSince: &since, WarnedAt: &told},
+	}).Error
 }
 
 // seedHistory writes 89 days of daily uptime aggregations, hourly
@@ -497,12 +518,13 @@ func (d *demo) seedIncidents() error {
 		duration time.Duration // 0 = still open
 		status   string
 		updates  []update
-		outage   int // the same for services that failed together
+		outage   int    // the same for services that failed together
+		takenBy  string // who looks after it
 	}{
 		{
 			service: "Product Search", title: "Slow search results",
 			desc:     "Search requests are taking several seconds for some customers.",
-			severity: "minor", manual: true, started: 47 * time.Minute, status: "identified",
+			severity: "minor", manual: true, started: 47 * time.Minute, status: "identified", takenBy: "Sam Rivera",
 			updates: []update{
 				{47 * time.Minute, "investigating", "We are looking into slow search responses."},
 				{22 * time.Minute, "identified", "A search index rebuild is using most of the cluster's capacity. Results are correct but slower. We are throttling the rebuild."},
@@ -556,6 +578,10 @@ func (d *demo) seedIncidents() error {
 			ID: uuid.New(), ServiceID: &serviceID, Title: inc.title, Description: desc,
 			Status: inc.status, Severity: inc.severity, Cause: inc.cause, StartedAt: started, IsManual: inc.manual,
 			CreatedAt: started,
+		}
+		if inc.takenBy != "" {
+			taken := started.Add(3 * time.Minute)
+			row.TakenBy, row.TakenAt = inc.takenBy, &taken
 		}
 		if inc.duration > 0 {
 			resolved := started.Add(inc.duration)
@@ -740,6 +766,9 @@ func runLive(ctx context.Context, db *gorm.DB) error {
 			if err := db.Create(&results).Error; err != nil {
 				log.Printf("⚠️  Writing check results failed: %v", err)
 			}
+		}
+		if err := db.Model(&models.ServicePlace{}).Where("1 = 1").Updates(map[string]interface{}{"checked_at": now, "seen_at": now}).Error; err != nil {
+			log.Printf("⚠️  Updating the places failed: %v", err)
 		}
 		if err := db.Model(&models.Agent{}).Where("status = ?", services.AgentStatusActive).
 			Update("last_heartbeat", now).Error; err != nil {

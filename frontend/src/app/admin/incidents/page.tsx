@@ -3,6 +3,7 @@
 import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getAdminIncidents, getAdminServices, createIncident, updateIncident, deleteIncident, apiErrorMessage, INCIDENTS_SHOWN } from '@/lib/api';
 import { byOutage, changeBefore } from '@/lib/outages';
+import TakeIncident from '@/components/TakeIncident';
 import { useCanChange } from '@/lib/useMe';
 import type { Incident, Service } from '@/types';
 import { useState } from 'react';
@@ -78,7 +79,7 @@ export default function IncidentsPage() {
         resolved: 'status-up',
     };
 
-    const card = (incident: Incident) => (
+    const card = (incident: Incident, together = false) => (
         <div key={incident.id} className="glass-card p-4 sm:p-6">
             <div className="flex flex-col-reverse sm:flex-row items-start justify-between gap-3 mb-3">
                 <div>
@@ -113,6 +114,9 @@ export default function IncidentsPage() {
                 Started: {new Date(incident.started_at).toLocaleString()}
                 {incident.resolved_at && ` — Resolved: ${new Date(incident.resolved_at).toLocaleString()}`}
             </div>
+
+            {/* For services that failed together, this is above all of them */}
+            {!together && incident.status !== 'resolved' && <div className="mb-3"><TakeIncident incident={incident} /></div>}
 
             {/* Timeline */}
             {incident.updates && incident.updates.length > 0 && (
@@ -197,6 +201,8 @@ export default function IncidentsPage() {
             )}
         </div>
     );
+
+    const open = (together: Incident[]) => together.find((i) => i.status !== 'resolved');
 
     return (
         <div className="space-y-6 animate-fade-in">
@@ -293,7 +299,8 @@ export default function IncidentsPage() {
                                         : `${together.filter((i) => i.status !== 'resolved').length} still down`}
                                 </span>
                             </div>
-                            {together.map(card)}
+                            {open(together) && <div className="px-1"><TakeIncident incident={open(together)!} /></div>}
+                            {together.map((i) => card(i, true))}
                         </section>
                     ))}
                     {hasNextPage && (

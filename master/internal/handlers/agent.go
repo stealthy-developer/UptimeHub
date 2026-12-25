@@ -202,15 +202,22 @@ func (h *AgentHandler) Status(c *gin.Context) {
 func (h *AgentHandler) Config(c *gin.Context) {
 	agentID := c.MustGet("agent_id").(uuid.UUID)
 
-	var svcs []models.Service
-	h.db.Where("agent_id = ?", agentID).Find(&svcs)
+	svcs, err := services.ServicesOf(h.db, agentID)
+	if err != nil {
+		// An empty list would make the agent stop checking
+		log.Printf("Error loading the services of agent %s: %v", agentID, err)
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to load the services"})
+		return
+	}
 
 	// Agents tell what they can check from 0.11 on. An older one would take a
 	// name for a web address, and report it as down.
 	knows := strings.Split(c.DefaultQuery("types", "http,tcp"), ",")
 	serviceConfigs := make([]dto.ServiceConfig, 0, len(svcs))
+	var held []uuid.UUID
 	for _, svc := range svcs {
-		if svc.Type == checker.DNS && !slices.Contains(knows, svc.Type) {
+		if (svc.Type == checker.DNS || svc.Type == checker.Ping) && !slices.Contains(knows, svc.Type) {
+			held = append(held, svc.ID)
 			continue
 		}
 		serviceConfigs = append(serviceConfigs, dto.ServiceConfig{
@@ -226,6 +233,12 @@ func (h *AgentHandler) Config(c *gin.Context) {
 			Headers:          svc.Headers,
 			Record:           svc.DNSRecord,
 		})
+	}
+
+	// Such as after going back to an older agent: without checks, a service
+	// must not look as if it was up
+	if err := h.monitor.Unclear(agentID, held); err != nil {
+		log.Printf("⚠️  Marking what agent %s can't check failed: %v", agentID, err)
 	}
 
 	c.JSON(http.StatusOK, dto.AgentConfigResponse{

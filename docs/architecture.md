@@ -129,6 +129,23 @@ Maintenance that repeats is one row that always holds the present or the next ti
 time is over, it is copied to a row of its own (`repeat_of`), so that it stays out of the
 uptime, and the first row moves on by the clock of its `time_zone`.
 
+## Several places
+
+A service has one agent of its own (`agent_id`) and can have [more](places.md) (`also_from`). All of them check it and
+report as usual. The master then does this with each check:
+
+1. It keeps it as the newest one of that place, in `service_places`.
+2. It counts the places whose newest check is not too old and whose agent is active. The service is down for them when more than half
+   failed.
+3. One place speaks for the service: its own agent while that agrees with most places, otherwise the first one that does. Only
+   the checks of that place go into `check_results`, and only when they say the same as most places.
+
+Everything after that is the same as with one place: `failure_threshold`, incidents, uptime, response times and the size of the
+database. A service with one place skips all of this.
+
+A place that fails while the service is up is no outage. After 5 minutes there is one warning for all services that can't be
+reached from there (`warned_at`), and one when they can be again.
+
 ## Outages
 
 Services of one agent that go down within 10 minutes of each other are one
@@ -147,6 +164,9 @@ What still has to be told is stored with the incident (`alerted_at`,
 `recovery_alerted_at`), so an alert that is due isn't lost when the master
 restarts. [Webhooks](webhooks.md) get one message for every incident, because programs read
 them; `outage_id` tells which belong together.
+
+Somebody can say that they are on it. `taken_by` and `taken_at` are then set on every open incident of the outage, and
+services that fail later in it get them too. Visitors never see that.
 
 ### What changed before an outage
 
@@ -223,6 +243,7 @@ Scripts send an API key instead, or a token from the same login, in the
 | `uptime_aggregations` | Hourly and daily uptime % (share of the checked time a service was up) and average response time | Forever |
 | `incidents`, `incident_updates` | Automatic and manual incidents with their timeline, and why the check failed (admins only) | Forever |
 | `domains` | When the domain names of services run out | As long as a service uses them |
+| `service_places` | The newest check from each place, for services with several | As long as the place checks it |
 | `changes` | New versions, restarts, certificates and addresses of services | `CHECK_RETENTION_DAYS` (90) |
 | `alert_logs` | Which alert went to which channel, and whether it arrived | `CHECK_RETENTION_DAYS` (90) |
 | `services`, `agents`, `agent_groups` | What is monitored, and by whom | Until deleted |
@@ -348,6 +369,9 @@ storage service more than that of the device it is read on.
 | Lost internet connection | [`checks/internet`](../checks/internet), [`connection.go`](../master/internal/services/connection.go) |
 | Slow services, repeating maintenance | [`slow.go`](../master/internal/services/slow.go), [`repeat.go`](../master/internal/services/repeat.go) |
 | Domain names | [`domains`](../master/internal/domains), [`domains.go`](../master/internal/services/domains.go) |
+| Several places | [`places.go`](../master/internal/services/places.go), [`place_warnings.go`](../master/internal/services/place_warnings.go) |
+| Pings | [`checks/checker/ping.go`](../checks/checker/ping.go) |
+| Who is on it | [`master/internal/services/taken.go`](../master/internal/services/taken.go) |
 | Built-in checks | [`master/internal/services/builtin.go`](../master/internal/services/builtin.go) |
 | Summing up old checks | [`master/internal/services/summary.go`](../master/internal/services/summary.go) |
 | Serving the web pages | [`master/internal/web`](../master/internal/web) |

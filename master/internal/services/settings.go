@@ -38,6 +38,8 @@ func ValidateAddress(serviceType, address string) error {
 		return nil
 	case checker.DNS:
 		return checker.ValidateDNS(address, "A", "")
+	case checker.Ping:
+		return checker.ValidatePing(address)
 	case "tcp":
 		host, port, err := net.SplitHostPort(address)
 		if err != nil {
@@ -69,6 +71,11 @@ func ValidateAddress(serviceType, address string) error {
 // MaxSlowMs is the highest limit for a slow answer: the longest timeout
 const MaxSlowMs = 300_000
 
+// HasResponseTime reports whether a service of this type can be slow
+func HasResponseTime(serviceType string) bool {
+	return serviceType == "http" || serviceType == "" || serviceType == "tcp" || serviceType == checker.Ping
+}
+
 // ValidateChecks tells whether the checks of a service can have its settings:
 // what the answer must look like, and from when on it is slow
 func ValidateChecks(svc models.Service) error {
@@ -86,8 +93,8 @@ func ValidateChecks(svc models.Service) error {
 	if !web && svc.Type != checker.DNS && (svc.ExpectText != "" || svc.StatusCodes != "" || len(svc.Headers) > 0) {
 		return errors.New("a text, status codes and headers are for web addresses")
 	}
-	if !web && svc.Type != "tcp" && svc.SlowMs != 0 {
-		return errors.New("only web addresses and TCP ports have a response time")
+	if !HasResponseTime(svc.Type) && svc.SlowMs != 0 {
+		return errors.New("only web addresses, TCP ports and pings have a response time")
 	}
 	if svc.SlowMs < 0 || svc.SlowMs > MaxSlowMs {
 		return errors.New("slow can be up to 5 minutes")
@@ -146,6 +153,9 @@ func ChangeService(db *gorm.DB, service models.Service, updates map[string]inter
 		}
 		if !moved {
 			return nil
+		}
+		if err := tx.Where("service_id = ?", service.ID).Delete(&models.ServicePlace{}).Error; err != nil {
+			return err
 		}
 		return RecordChange(tx, service.ID, ChangeSettings, "Checked at another address", now)
 	})

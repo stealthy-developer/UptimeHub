@@ -69,6 +69,16 @@ func (s *Service) NotifyOnce(alert *models.Incident) {
 	}
 }
 
+// NotifyTeam is NotifyOnce for a message between people: who looks after an
+// outage. Webhooks don't get it, because it is no news about the outage.
+func (s *Service) NotifyTeam(message *models.Incident) {
+	for _, channel := range s.enabledChannels() {
+		if channel.Type != "webhook" {
+			go s.sendToChannel(channel, message)
+		}
+	}
+}
+
 // NotifyNow is NotifyOnce for an alert that is wrong a few minutes later: it is
 // sent once, and not again when that fails
 func (s *Service) NotifyNow(alert *models.Incident) {

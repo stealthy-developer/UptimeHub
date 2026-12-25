@@ -38,6 +38,8 @@ func TestFailureReason(t *testing.T) {
 		{"host name is not the reason", 0, `request failed: Get "http://geofence-timeout.shop/": something new`, "Check failed"},
 		{"container", 0, "Container stopped (exit code 137)", "Container stopped (exit code 137)"},
 		{"docker away", 0, `Docker did not answer: docker is not reachable: Get "http://docker/containers/x/json": dial unix /var/run/docker.sock: connect: permission denied`, "Docker did not answer"},
+		{"no ping came back", 0, "ping timed out: no answer from " + host + " in 10s", "Timed out"},
+		{"pings not allowed", 0, checker.PingNotAllowed + ": socket: permission denied", "No pings can be sent from here"},
 		{"no text", 0, "", "Check failed"},
 	}
 	for _, tt := range tests {

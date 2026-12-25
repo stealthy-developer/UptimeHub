@@ -148,6 +148,17 @@ async function main() {
     await page.getByRole('img', { name: /Response time over the last 24 hours/ }).waitFor({ timeout: 30_000 });
     await shot(page, 'admin-service.png', { fullPage: true });
 
+    // A service that works from one place and not from another, and who is on it
+    await page.goto(`${BASE_URL}/admin/services`);
+    await settle(page, 'Grafana');
+    await page.getByRole('link', { name: 'Public API' }).click();
+    const places = page.locator('section', { hasText: 'Checked from 2 places' });
+    await places.waitFor({ timeout: 30_000 });
+    await settle(page, 'Checked from 2 places');
+    await shot(places, 'admin-places.png');
+    await page.goto(`${BASE_URL}/admin/incidents`);
+    await settle(page, 'Sam Rivera is on it');
+
     // Containers that nobody is watching: only where the master has a DOCKER_HOST
     const unwatched = page.getByRole('region', { name: /Nobody is watching/ });
     await page.goto(`${BASE_URL}/admin/services`);
