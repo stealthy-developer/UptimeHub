@@ -9,6 +9,7 @@ export interface Site {
     copy_url: string; // of the copy that outlives the server; empty without one
     emails: boolean; // visitors can get news by email
     response_times: boolean; // visitors see how fast the services answer
+    language: string; // for everybody, see languages.ts; empty: each visitor's own
     in_file: boolean; // set up in CONFIG_FILE
 }
 

@@ -323,37 +323,54 @@ type Place struct {
 // PlacesOf returns the places of a service, its own agent first; none when
 // there is only one
 func PlacesOf(db *gorm.DB, svc models.Service, now time.Time) ([]Place, error) {
-	if len(svc.AlsoFrom) == 0 {
+	all, err := PlacesOfEach(db, []models.Service{svc}, now)
+	return all[svc.ID], err
+}
+
+// PlacesOfEach is PlacesOf for several services at once
+func PlacesOfEach(db *gorm.DB, svcs []models.Service, now time.Time) (map[uuid.UUID][]Place, error) {
+	var ids, agentIDs []uuid.UUID
+	for _, svc := range svcs {
+		if len(svc.AlsoFrom) > 0 {
+			ids, agentIDs = append(ids, svc.ID), append(agentIDs, placesOf(svc)...)
+		}
+	}
+	if len(ids) == 0 {
 		return nil, nil
 	}
-	known, err := loadPlaces(db, []uuid.UUID{svc.ID})
+	known, err := loadPlaces(db, ids)
 	if err != nil {
 		return nil, err
 	}
-	agents, err := agentsByID(db, placesOf(svc))
+	agents, err := agentsByID(db, agentIDs)
 	if err != nil {
 		return nil, err
 	}
-	var out []Place
-	for _, id := range placesOf(svc) {
-		agent, ok := agents[id]
-		if !ok {
+	out := make(map[uuid.UUID][]Place, len(ids))
+	for _, svc := range svcs {
+		if len(svc.AlsoFrom) == 0 {
 			continue
 		}
-		place := Place{Agent: agent}
-		if row := known[svc.ID][id]; row != nil && agent.Status == AgentStatusActive && now.Sub(row.SeenAt) <= placePatience(svc) {
-			place.SeenAt, place.FailingSince = row.SeenAt, row.FailingSince
-			place.Check = &models.CheckResult{ServiceID: svc.ID, AgentID: id, IsUp: row.IsUp, StatusCode: row.StatusCode,
-				ResponseTime: row.ResponseTime, ErrorMessage: row.ErrorMessage, CheckedAt: row.CheckedAt}
+		for _, id := range placesOf(svc) {
+			agent, ok := agents[id]
+			if !ok {
+				continue
+			}
+			place := Place{Agent: agent}
+			if row := known[svc.ID][id]; row != nil && agent.Status == AgentStatusActive && now.Sub(row.SeenAt) <= placePatience(svc) {
+				place.SeenAt, place.FailingSince = row.SeenAt, row.FailingSince
+				place.Check = &models.CheckResult{ServiceID: svc.ID, AgentID: id, IsUp: row.IsUp, StatusCode: row.StatusCode,
+					ResponseTime: row.ResponseTime, ErrorMessage: row.ErrorMessage, CheckedAt: row.CheckedAt}
+			}
+			out[svc.ID] = append(out[svc.ID], place)
 		}
-		out = append(out, place)
 	}
 	return out, nil
 }
 
 func agentsByID(db *gorm.DB, ids []uuid.UUID) (map[uuid.UUID]models.Agent, error) {
 	var agents []models.Agent
-	if err := db.Where("id IN ?", ids).Find(&agents).Error; err != nil {
+	if err := db.Preload("AgentGroup").Where("id IN ?", ids).Find(&agents).Error; err != nil {
 		return nil, err
 	}
 	out := make(map[uuid.UUID]models.Agent, len(agents))

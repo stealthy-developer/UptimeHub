@@ -103,12 +103,13 @@ func (h *SiteHandler) Update(c *gin.Context) {
 		{"description", req.Description, &site.Description},
 		{"homepage", req.Homepage, &site.Homepage},
 		{"color", req.Color, &site.Color},
+		{"language", req.Language, &site.Language},
 	} {
 		if text.sent != nil {
 			*text.field, columns = strings.TrimSpace(*text.sent), append(columns, text.column)
 		}
 	}
-	site.Color = strings.ToLower(site.Color)
+	site.Color, site.Language = strings.ToLower(site.Color), strings.ToLower(site.Language)
 	if req.ResponseTimes != nil {
 		site.ResponseTimes, columns = *req.ResponseTimes, append(columns, "response_times")
 	}

@@ -25,6 +25,11 @@ JOIN LATERAL (
 
 SELECT '# TYPE uptimehub_service_up gauge';
 SELECT format('uptimehub_service_up{%s} 1 %s', labels, ts) FROM history ORDER BY labels, ts;
+SELECT '# TYPE uptimehub_service_place_up gauge';
+SELECT format('uptimehub_service_place_up{service_id="%s",service_name="%s",service_group="%s",agent="%s",agent_group="%s"} %s %s',
+              s.id, s.name, s.group_name, a.name, g.name, (p.is_up OR grid.t < p.failing_since)::int, grid.ts)
+FROM service_places p JOIN services s ON s.id = p.service_id JOIN agents a ON a.id = p.agent_id JOIN agent_groups g ON g.id = a.agent_group_id
+CROSS JOIN grid ORDER BY s.name, a.name, grid.ts;
 SELECT '# TYPE uptimehub_service_response_time_seconds gauge';
 SELECT format('uptimehub_service_response_time_seconds{%s} %s %s', labels, response_time / 1000.0, ts) FROM history ORDER BY labels, ts;
 SELECT '# TYPE uptimehub_service_last_check_timestamp_seconds gauge';

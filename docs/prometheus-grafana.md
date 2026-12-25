@@ -80,7 +80,8 @@ requests that came through a proxy (they carry a header such as
 ## Metrics
 
 Every per-service metric has the labels `service_id`, `service_name`,
-`service_group`, `agent` and `agent_group`.
+`service_group`, `agent` and `agent_group`. For a service with [several places](places.md),
+`agent` is its first one, and in the two `..._place_...` metrics the place itself.
 
 | Metric | Meaning |
 |--------|---------|
@@ -91,6 +92,8 @@ Every per-service metric has the labels `service_id`, `service_name`,
 | `uptimehub_service_certificate_expiry_timestamp_seconds` | When the TLS certificate runs out. Only for https addresses |
 | `uptimehub_service_in_maintenance` | 1 during a maintenance window |
 | `uptimehub_service_uptime_ratio{window}` | Average daily uptime over `7d`, `30d` or `90d`, from 0 to 1, as on the status page |
+| `uptimehub_service_place_up` | For each [place](places.md) that checks the service: 1 when it reaches it, 0 when not. Missing while the place doesn't report. Only there for services with several places |
+| `uptimehub_service_place_response_time_seconds` | How long the latest check from there took |
 | `uptimehub_agent_up{agent, agent_group}` | 0 when an agent stopped reporting |
 | `uptimehub_agent_last_heartbeat_timestamp_seconds{agent, agent_group}` | When it last reported |
 | `uptimehub_status_copy_timestamp_seconds` | When the status page was last [copied](status-page-copy.md). Only there when it is |
@@ -112,6 +115,7 @@ and silences.
 | Alert | When |
 |-------|------|
 | `UptimeHubServiceDown` | A service is down and not in maintenance |
+| `UptimeHubPlaceFailing` | One of [several places](places.md) can't reach a service for 5 minutes, and it is up all the same |
 | `UptimeHubAgentOffline` | An agent stopped reporting for a minute after UptimeHub marked it offline |
 | `UptimeHubServiceNotChecked` | Nobody has checked a service for 15 minutes, for example because it has no agent |
 | `UptimeHubCertificateExpiring` | A TLS certificate runs out in less than 14 days |

@@ -107,6 +107,7 @@ func main() {
 	alerts.Start(ctx)
 	services.NewSlowWarnings(db, notifierSvc).Start(ctx)
 	services.NewPlaceWarnings(db, notifierSvc).Start(ctx)
+	services.NewReminders(db, notifierSvc, cfg.RemindAfter).Start(ctx)
 	services.NewRepeatMaintenance(db, cfg.CheckRetentionDays).Start(ctx)
 	builtinChecks := services.NewBuiltinChecks(db, monitorSvc, agentHealthSvc, dockerSvc)
 	jobs := services.NewJobs(db, monitorSvc, func() uuid.UUID { return services.BuiltinAgentID(db) })

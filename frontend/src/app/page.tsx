@@ -3,15 +3,16 @@
 import { useQuery } from '@tanstack/react-query';
 import { getStatus, getPublicIncidents, getMaintenance } from '@/lib/api';
 import type { ServiceStatus, Incident, MaintenanceWindow, UptimeDayStatus } from '@/types';
+import LanguageChoice from '@/components/LanguageChoice';
 import Logo from '@/components/Logo';
 import { overall, siteName } from '@/lib/site';
-import { useSite } from '@/lib/useSite';
-import { repeatText } from '@/lib/answers';
 import { formatMs, sparkline } from '@/lib/chart';
+import { around, autoText, fill, type Texts } from '@/lib/languages';
+import { usePublicPage } from '@/lib/usePublicPage';
 import { AlertTriangle, CheckCircle2, XCircle, Clock, Mail, Rss, Wrench } from 'lucide-react';
 
 export default function StatusPage() {
-    const site = useSite('Status');
+    const { site, t, language, locale, choose } = usePublicPage('status');
     const { data: services, isLoading: servicesLoading, isError, dataUpdatedAt } = useQuery<ServiceStatus[]>({
         queryKey: ['status'],
         queryFn: () => getStatus().then((r) => r.data),
@@ -41,6 +42,10 @@ export default function StatusPage() {
         {} as Record<string, ServiceStatus[]>
     );
 
+    const percent = new Intl.NumberFormat(language === 'en' ? 'en' : locale, { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const [beforeCopy, afterCopy] = around(t.copy, 'link');
+    const [beforeName, afterName] = around(t.poweredBy, 'name');
+
     // Overall status
     const overallStatus = services ? overall(services.map((s) => s.status), activeIncidents.length) : 'unknown';
 
@@ -55,15 +60,15 @@ export default function StatusPage() {
                     </div>
                     <div className="flex items-center gap-4 shrink-0">
                         {site?.emails && (
-                            <a href="/subscribe" aria-label="Get news by email" className="text-sm text-slate-200 border border-slate-700 hover:border-slate-500 rounded-lg px-3 py-1.5 inline-flex items-center gap-1.5 transition-colors">
-                                <Mail className="w-4 h-4" /> <span className="hidden sm:inline">Get news by email</span>
+                            <a href="/subscribe" aria-label={t.getNews} className="text-sm text-slate-200 border border-slate-700 hover:border-slate-500 rounded-lg px-3 py-1.5 inline-flex items-center gap-1.5 transition-colors">
+                                <Mail className="w-4 h-4" /> <span className="hidden sm:inline">{t.getNews}</span>
                             </a>
                         )}
                         <a
                             href="/admin/login"
                             className="text-sm text-slate-500 hover:text-slate-300 transition-colors"
                         >
-                            Admin
+                            {t.admin}
                         </a>
                     </div>
                 </div>
@@ -77,7 +82,7 @@ export default function StatusPage() {
                     {servicesLoading ? (
                         <div className="flex items-center justify-center gap-3">
                             <div className="w-5 h-5 border-2 border-brand-500 border-t-transparent rounded-full animate-spin" />
-                            <span className="text-slate-400">Loading status...</span>
+                            <span className="text-slate-400">{t.loading}</span>
                         </div>
                     ) : (
                         <>
@@ -93,16 +98,11 @@ export default function StatusPage() {
                                 )}
                             </div>
                             <h2 className="text-2xl font-bold">
-                                {overallStatus === 'operational' && 'All Systems Operational'}
-                                {overallStatus === 'outage' && 'Service Outage Detected'}
-                                {overallStatus === 'degraded' && 'Partial Service Degradation'}
-                                {overallStatus === 'incident' && 'There Is an Open Incident'}
-                                {overallStatus === 'unknown' && 'Status Unknown'}
-                                {overallStatus === 'empty' && 'No services here yet'}
+                                {t[overallStatus]}
                             </h2>
                             <p className="text-slate-400 mt-1 text-sm">
-                                {dataUpdatedAt > 0 && `Last updated: ${new Date(dataUpdatedAt).toLocaleTimeString()}`}
-                                {isError && ' (can’t reach the server right now)'}
+                                {dataUpdatedAt > 0 && fill(t.updated, { time: new Date(dataUpdatedAt).toLocaleTimeString(locale) })}
+                                {isError && ` ${t.unreachable}`}
                             </p>
                         </>
                     )}
@@ -113,18 +113,18 @@ export default function StatusPage() {
                     <section>
                         <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
                             <AlertTriangle className="w-5 h-5 text-amber-400" />
-                            Active Incidents
+                            {t.activeIncidents}
                         </h3>
                         <div className="space-y-3">
                             {activeIncidents.map((incident) => (
-                                <div key={incident.id} className="glass-card p-5 border-l-4 border-l-amber-500">
+                                <div key={incident.id} className="glass-card p-5 border-l-4 border-l-amber-500 rtl:border-l rtl:border-l-slate-700/50 rtl:border-r-4 rtl:border-r-amber-500">
                                     <div className="flex items-start justify-between">
                                         <div>
-                                            <h4 className="font-semibold text-white">{incident.title}</h4>
-                                            <p className="text-sm text-slate-400 mt-1">{incident.description}</p>
+                                            <h4 className="font-semibold text-white">{autoText(incident.title, t)}</h4>
+                                            <p className="text-sm text-slate-400 mt-1">{autoText(incident.description, t)}</p>
                                         </div>
                                         <span className={`status-badge status-${incident.severity === 'critical' ? 'down' : incident.severity === 'major' ? 'degraded' : 'partial'}`}>
-                                            {incident.severity}
+                                            {severityText(incident.severity, t)}
                                         </span>
                                     </div>
                                     {incident.updates && incident.updates.length > 0 && (
@@ -132,9 +132,9 @@ export default function StatusPage() {
                                             {incident.updates.map((update) => (
                                                 <div key={update.id} className="flex gap-3 text-sm">
                                                     <span className="text-slate-500 whitespace-nowrap font-mono text-xs mt-0.5">
-                                                        {new Date(update.created_at).toLocaleString()}
+                                                        {new Date(update.created_at).toLocaleString(locale)}
                                                     </span>
-                                                    <span className="text-slate-300">{update.message}</span>
+                                                    <span className="text-slate-300">{autoText(update.message, t)}</span>
                                                 </div>
                                             ))}
                                         </div>
@@ -150,16 +150,16 @@ export default function StatusPage() {
                     <section>
                         <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
                             <Wrench className="w-5 h-5 text-blue-400" />
-                            Scheduled Maintenance
+                            {t.maintenance}
                         </h3>
                         <div className="space-y-3">
                             {maintenance.map((m) => (
-                                <div key={m.id} className="glass-card p-5 border-l-4 border-l-blue-500">
+                                <div key={m.id} className="glass-card p-5 border-l-4 border-l-blue-500 rtl:border-l rtl:border-l-slate-700/50 rtl:border-r-4 rtl:border-r-blue-500">
                                     <h4 className="font-semibold text-white">{m.title}</h4>
                                     <p className="text-sm text-slate-400 mt-1">{m.description}</p>
                                     <p className="text-xs text-slate-500 mt-2 font-mono">
-                                        {new Date(m.scheduled_start).toLocaleString()} — {new Date(m.scheduled_end).toLocaleString()}
-                                        {m.repeats && `, ${repeatText(m.repeats)}`}
+                                        {new Date(m.scheduled_start).toLocaleString(locale)} — {new Date(m.scheduled_end).toLocaleString(locale)}
+                                        {m.repeats && `, ${t[m.repeats]}`}
                                     </p>
                                 </div>
                             ))}
@@ -171,7 +171,7 @@ export default function StatusPage() {
                 {groupedServices &&
                     Object.entries(groupedServices).map(([group, svcs]) => (
                         <section key={group} className="animate-slide-up">
-                            <h3 className="text-lg font-semibold text-white mb-4">{group}</h3>
+                            <h3 className="text-lg font-semibold text-white mb-4">{group === 'Services' ? t.services : group}</h3>
                             <div className="glass-card divide-y divide-slate-700/50">
                                 {svcs.map((svc) => (
                                     <div key={svc.id} className="p-5">
@@ -182,23 +182,23 @@ export default function StatusPage() {
                                             </div>
                                             <div className="flex items-center gap-4 shrink-0">
                                                 <div className="hidden sm:block">
-                                                    <UptimeBars history={svc.history} days={90} className="flex gap-px" bar="w-1 h-8" />
-                                                    <ResponseTimes times={svc.response_times} />
+                                                    <UptimeBars history={svc.history} days={90} className="flex gap-px" bar="w-1 h-8" t={t} />
+                                                    <ResponseTimes times={svc.response_times} t={t} />
                                                 </div>
-                                                <div className="text-right w-28 shrink-0">
+                                                <div className="text-right rtl:text-left w-28 shrink-0">
                                                     <span className={`status-badge status-${svc.status}`}>
-                                                        {svc.status}
+                                                        {statusText(svc.status, t)}
                                                     </span>
                                                     <p className="text-xs text-slate-500 mt-1 font-mono whitespace-nowrap">
-                                                        {svc.uptime_pct === null ? 'No data yet' : `${svc.uptime_pct.toFixed(2)}% uptime`}
+                                                        {svc.uptime_pct === null ? t.noData : fill(t.uptime, { percent: percent.format(svc.uptime_pct / 100) })}
                                                     </p>
                                                     {svc.response_ms !== undefined && (
-                                                        <p className="text-xs text-slate-500 mt-1 font-mono whitespace-nowrap" title="Average response time of the last 24 hours">{formatMs(svc.response_ms)}</p>
+                                                        <p className="text-xs text-slate-500 mt-1 font-mono whitespace-nowrap" title={t.responseTime}>{formatMs(svc.response_ms)}</p>
                                                     )}
                                                 </div>
                                             </div>
                                         </div>
-                                        <UptimeBars history={svc.history} days={30} className="flex sm:hidden gap-0.5 mt-3" bar="flex-1 max-w-3 h-6" />
+                                        <UptimeBars history={svc.history} days={30} className="flex sm:hidden gap-0.5 mt-3" bar="flex-1 max-w-3 h-6" t={t} />
                                     </div>
                                 ))}
                             </div>
@@ -210,22 +210,22 @@ export default function StatusPage() {
                     <section>
                         <h3 className="text-lg font-semibold text-white mb-4 flex items-center gap-2">
                             <Clock className="w-5 h-5 text-slate-400" />
-                            Past Incidents
+                            {t.pastIncidents}
                         </h3>
                         <div className="space-y-3">
                             {recentIncidents.map((incident) => (
                                 <div key={incident.id} className="glass-card p-5">
                                     <div className="flex items-start justify-between">
                                         <div>
-                                            <h4 className="font-medium text-white">{incident.title}</h4>
+                                            <h4 className="font-medium text-white">{autoText(incident.title, t)}</h4>
                                             <p className="text-xs text-slate-500 mt-1 font-mono">
-                                                {new Date(incident.started_at).toLocaleDateString()} —{' '}
+                                                {new Date(incident.started_at).toLocaleDateString(locale)} —{' '}
                                                 {incident.resolved_at
-                                                    ? new Date(incident.resolved_at).toLocaleDateString()
-                                                    : 'Ongoing'}
+                                                    ? new Date(incident.resolved_at).toLocaleDateString(locale)
+                                                    : t.ongoing}
                                             </p>
                                         </div>
-                                        <span className="status-badge status-up">Resolved</span>
+                                        <span className="status-badge status-up">{t.resolved}</span>
                                     </div>
                                 </div>
                             ))}
@@ -237,41 +237,49 @@ export default function StatusPage() {
                 <footer className="text-center py-8 border-t border-slate-800">
                     <p className="mb-3">
                         <a href={`${process.env.NEXT_PUBLIC_API_URL || ''}/feed.atom`} className="text-sm text-slate-400 hover:text-white inline-flex items-center gap-1.5">
-                            <Rss className="w-4 h-4" /> Follow incidents by feed
+                            <Rss className="w-4 h-4" /> {t.feed}
                         </a>
                     </p>
                     {site?.copy_url && (
                         <p className="mb-3 text-sm text-slate-400">
-                            If this page doesn’t open one day, <a href={site.copy_url} className="underline hover:text-white">this copy of it</a> still does.
+                            {beforeCopy}<a href={site.copy_url} className="underline hover:text-white">{t.copyLink}</a>{afterCopy}
                         </p>
                     )}
                     <p className="text-sm text-slate-500">
-                        Powered by <span className="text-brand-400 font-semibold">UptimeHub</span>
+                        {beforeName}<span className="text-brand-400 font-semibold">UptimeHub</span>{afterName}
                     </p>
+                    <div className="mt-4"><LanguageChoice language={language} label={t.language} choose={choose} /></div>
                 </footer>
             </main>
         </div>
     );
 }
 
+const statusText = (status: ServiceStatus['status'], t: Texts) =>
+    ({ up: t.serviceUp, degraded: t.serviceDegraded, down: t.serviceDown, unknown: t.serviceUnknown })[status] ?? status;
+
+const severityText = (severity: Incident['severity'], t: Texts) =>
+    ({ minor: t.severityMinor, major: t.severityMajor, critical: t.severityCritical })[severity] ?? severity;
+
 // ResponseTimes is a line of the last 24 hours
-function ResponseTimes({ times }: { times?: (number | null)[] }) {
+function ResponseTimes({ times, t }: { times?: (number | null)[]; t: Texts }) {
     const known = times?.filter((ms) => ms !== null) ?? [];
     if (!times || known.length < 2) return null;
     return (
-        <svg viewBox="-2 -2 453 24" className="w-full h-6 mt-2" role="img" aria-label={`Response times of the last 24 hours: ${formatMs(Math.min(...known))} to ${formatMs(Math.max(...known))}`}>
+        <svg viewBox="-2 -2 453 24" className="w-full h-6 mt-2" role="img" aria-label={fill(t.responseTimes, { from: formatMs(Math.min(...known)), to: formatMs(Math.max(...known)) })}>
             <path d={sparkline(times, 449, 20)} fill="none" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" className="stroke-slate-400" />
         </svg>
     );
 }
 
 // UptimeBars has a bar for each of the last days. A phone has room for a month.
-function UptimeBars({ history, days, className, bar }: { history?: UptimeDayStatus[]; days: number; className: string; bar: string }) {
+// Time goes from left to right in every language, as in the line above.
+function UptimeBars({ history, days, className, bar, t }: { history?: UptimeDayStatus[]; days: number; className: string; bar: string; t: Texts }) {
     if (!history || history.length === 0) return null;
     const shown = history.slice(-days);
     const good = shown.filter((day) => day.uptime_pct >= 99).length;
     return (
-        <div className={className} role="img" aria-label={`Uptime of the last ${shown.length} days: ${good} of them at 99% or more`}>
+        <div className={className} dir="ltr" role="img" aria-label={fill(t.uptimeDays, { days: shown.length, good })}>
             {shown.map((day) => (
                 <div
                     key={day.date}

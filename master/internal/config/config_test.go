@@ -210,6 +210,7 @@ func TestValuesThatMakeNoSense(t *testing.T) {
 	for key, values := range map[string]map[string]bool{
 		"CERT_WARN_DAYS":       {"": true, " 7 ": true, "0": true, "7d": false, "-1": false, "1.5": false},
 		"AGENT_OFFLINE_AFTER":  {"": true, "300": true, "5m": true, "5 minutes": false, "-5": false, "-5m": false},
+		"REMIND_AFTER":         {"": true, "0": true, "30m": true, "1800": true, "30": false, "soon": false},
 		"STATUS_COPY_INTERVAL": {"": true, "90s": true, "often": false},
 		"ALERT_GROUPING":       {"": true, "False": true, "1": true, "no": false},
 	} {

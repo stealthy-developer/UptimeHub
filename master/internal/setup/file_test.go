@@ -123,6 +123,7 @@ func TestMistakes(t *testing.T) {
 		{"unknown channel", "alerts:\n  - {name: A, type: fax, config: {}}\n", "the type must be"},
 		{"no webhook", "alerts:\n  - {name: A, type: slack, config: {}}\n", "needs webhook_url"},
 		{"a typo in a channel", "alerts:\n  - {name: A, type: slack, config: {webhook_url: \"https://a.example\", chanel: x}}\n", "chanel"},
+		{"a language it doesn't speak", "status_page: {language: tlh}\n", "the language must"},
 		{"bad color", "status_page: {color: blue}\n", "the color must"},
 	} {
 		plan, problems := Read([]byte(tt.file), true)

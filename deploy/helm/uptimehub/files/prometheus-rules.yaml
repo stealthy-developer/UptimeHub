@@ -16,6 +16,19 @@ groups:
           summary: "{{ $labels.service_name }} is down"
           description: "UptimeHub's agent {{ $labels.agent }} gets no good answer from {{ $labels.service_name }}. Its page in the UptimeHub admin says why."
 
+      - alert: UptimeHubPlaceFailing
+        # Only there for services that are checked from several places
+        expr: >-
+          uptimehub_service_place_up == 0
+          and on (service_id) uptimehub_service_up == 1
+          unless on (service_id) uptimehub_service_in_maintenance == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.service_name }} can't be reached from {{ $labels.agent }}"
+          description: "It works from other places, so this is no outage. Its page in the UptimeHub admin says what {{ $labels.agent }} gets instead."
+
       - alert: UptimeHubAgentOffline
         expr: uptimehub_agent_up == 0
         for: 1m

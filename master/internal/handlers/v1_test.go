@@ -27,9 +27,9 @@ func TestPutKeepsWhatIsLeftOut(t *testing.T) {
 	}
 
 	var site dto.SiteResponse
-	put("/api/admin/site", body{"title": "Acme", "color": "#FF6600", "response_times": true}, &site)
+	put("/api/admin/site", body{"title": "Acme", "color": "#FF6600", "response_times": true, "language": "DE"}, &site)
 	put("/api/admin/site", body{"description": "All about Acme"}, &site)
-	if site.Title != "Acme" || site.Color != "#ff6600" || !site.ResponseTimes || site.Description != "All about Acme" {
+	if site.Title != "Acme" || site.Color != "#ff6600" || !site.ResponseTimes || site.Language != "de" || site.Description != "All about Acme" {
 		t.Errorf("site: %+v", site)
 	}
 	put("/api/admin/site", body{"title": "", "response_times": false}, &site)

@@ -131,6 +131,10 @@ spec:
             - name: ALERT_GROUPING
               value: {{ .Values.master.alertGrouping | quote }}
             {{- end }}
+            {{- with .Values.master.remindAfter }}
+            - name: REMIND_AFTER
+              value: {{ . | quote }}
+            {{- end }}
             {{- if not (kindIs "invalid" .Values.master.certWarnDays) }}
             - name: CERT_WARN_DAYS
               value: {{ .Values.master.certWarnDays | quote }}

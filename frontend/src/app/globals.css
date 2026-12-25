@@ -30,6 +30,11 @@
     @apply inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold uppercase tracking-wider;
   }
 
+  /* Letters of Arabic and Urdu are joined */
+  [dir="rtl"] .status-badge {
+    letter-spacing: 0;
+  }
+
   .status-up {
     @apply bg-emerald-500/15 text-emerald-400 border border-emerald-500/20;
   }

@@ -38,7 +38,8 @@ type StatusPage struct {
 	Homepage    string `yaml:"homepage,omitempty"`
 	Color       string `yaml:"color,omitempty"`
 
-	ResponseTimes bool `yaml:"response_times,omitempty"` // show visitors how fast services answer
+	ResponseTimes bool   `yaml:"response_times,omitempty"` // show visitors how fast services answer
+	Language      string `yaml:"language,omitempty"`       // empty: the one of each visitor
 }
 
 // Service is one thing to watch. Exactly one of URL, TCP, DNS, Ping, Container and
@@ -143,6 +144,7 @@ func (c *checker) check(file File) *Plan {
 			Color:       strings.ToLower(strings.TrimSpace(p.Color)),
 
 			ResponseTimes: p.ResponseTimes,
+			Language:      strings.ToLower(strings.TrimSpace(p.Language)),
 		}
 		if err := services.ValidateSite(site); err != nil && !open(site.Homepage) {
 			c.problem("status_page", "%v", err)
