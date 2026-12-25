@@ -11,6 +11,8 @@ import { around, autoText, fill, type Texts } from '@/lib/languages';
 import { usePublicPage } from '@/lib/usePublicPage';
 import { AlertTriangle, CheckCircle2, XCircle, Clock, Mail, Rss, Wrench } from 'lucide-react';
 
+// Names, texts that people wrote and dates are in <bdi>: next to Arabic or Urdu,
+// browsers would otherwise put their parts in the wrong order.
 export default function StatusPage() {
     const { site, t, language, locale, choose } = usePublicPage('status');
     const { data: services, isLoading: servicesLoading, isError, dataUpdatedAt } = useQuery<ServiceStatus[]>({
@@ -43,6 +45,7 @@ export default function StatusPage() {
     );
 
     const percent = new Intl.NumberFormat(language === 'en' ? 'en' : locale, { style: 'percent', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const [beforeTime, afterTime] = around(t.updated, 'time');
     const [beforeCopy, afterCopy] = around(t.copy, 'link');
     const [beforeName, afterName] = around(t.poweredBy, 'name');
 
@@ -75,7 +78,7 @@ export default function StatusPage() {
             </header>
 
             <main className="max-w-4xl mx-auto px-6 py-10 space-y-10 animate-fade-in">
-                {site?.description && <p className="text-slate-300 text-center whitespace-pre-line">{site.description}</p>}
+                {site?.description && <p className="text-slate-300 text-center whitespace-pre-line"><bdi>{site.description}</bdi></p>}
 
                 {/* Overall Status Banner */}
                 <div className="glass-card p-8 text-center" style={site?.color ? { borderTop: `3px solid ${site.color}` } : undefined}>
@@ -101,7 +104,7 @@ export default function StatusPage() {
                                 {t[overallStatus]}
                             </h2>
                             <p className="text-slate-400 mt-1 text-sm">
-                                {dataUpdatedAt > 0 && fill(t.updated, { time: new Date(dataUpdatedAt).toLocaleTimeString(locale) })}
+                                {dataUpdatedAt > 0 && <>{beforeTime}<bdi>{new Date(dataUpdatedAt).toLocaleTimeString(locale)}</bdi>{afterTime}</>}
                                 {isError && ` ${t.unreachable}`}
                             </p>
                         </>
@@ -120,8 +123,8 @@ export default function StatusPage() {
                                 <div key={incident.id} className="glass-card p-5 border-l-4 border-l-amber-500 rtl:border-l rtl:border-l-slate-700/50 rtl:border-r-4 rtl:border-r-amber-500">
                                     <div className="flex items-start justify-between">
                                         <div>
-                                            <h4 className="font-semibold text-white">{autoText(incident.title, t)}</h4>
-                                            <p className="text-sm text-slate-400 mt-1">{autoText(incident.description, t)}</p>
+                                            <h4 className="font-semibold text-white"><bdi>{autoText(incident.title, t)}</bdi></h4>
+                                            <p className="text-sm text-slate-400 mt-1"><bdi>{autoText(incident.description, t)}</bdi></p>
                                         </div>
                                         <span className={`status-badge status-${incident.severity === 'critical' ? 'down' : incident.severity === 'major' ? 'degraded' : 'partial'}`}>
                                             {severityText(incident.severity, t)}
@@ -132,9 +135,9 @@ export default function StatusPage() {
                                             {incident.updates.map((update) => (
                                                 <div key={update.id} className="flex gap-3 text-sm">
                                                     <span className="text-slate-500 whitespace-nowrap font-mono text-xs mt-0.5">
-                                                        {new Date(update.created_at).toLocaleString(locale)}
+                                                        <bdi>{new Date(update.created_at).toLocaleString(locale)}</bdi>
                                                     </span>
-                                                    <span className="text-slate-300">{autoText(update.message, t)}</span>
+                                                    <span className="text-slate-300"><bdi>{autoText(update.message, t)}</bdi></span>
                                                 </div>
                                             ))}
                                         </div>
@@ -155,10 +158,10 @@ export default function StatusPage() {
                         <div className="space-y-3">
                             {maintenance.map((m) => (
                                 <div key={m.id} className="glass-card p-5 border-l-4 border-l-blue-500 rtl:border-l rtl:border-l-slate-700/50 rtl:border-r-4 rtl:border-r-blue-500">
-                                    <h4 className="font-semibold text-white">{m.title}</h4>
-                                    <p className="text-sm text-slate-400 mt-1">{m.description}</p>
+                                    <h4 className="font-semibold text-white"><bdi>{m.title}</bdi></h4>
+                                    <p className="text-sm text-slate-400 mt-1"><bdi>{m.description}</bdi></p>
                                     <p className="text-xs text-slate-500 mt-2 font-mono">
-                                        {new Date(m.scheduled_start).toLocaleString(locale)} — {new Date(m.scheduled_end).toLocaleString(locale)}
+                                        <bdi>{new Date(m.scheduled_start).toLocaleString(locale)}</bdi> — <bdi>{new Date(m.scheduled_end).toLocaleString(locale)}</bdi>
                                         {m.repeats && `, ${t[m.repeats]}`}
                                     </p>
                                 </div>
@@ -171,14 +174,14 @@ export default function StatusPage() {
                 {groupedServices &&
                     Object.entries(groupedServices).map(([group, svcs]) => (
                         <section key={group} className="animate-slide-up">
-                            <h3 className="text-lg font-semibold text-white mb-4">{group === 'Services' ? t.services : group}</h3>
+                            <h3 className="text-lg font-semibold text-white mb-4"><bdi>{group === 'Services' ? t.services : group}</bdi></h3>
                             <div className="glass-card divide-y divide-slate-700/50">
                                 {svcs.map((svc) => (
                                     <div key={svc.id} className="p-5">
                                         <div className="flex items-center justify-between gap-4">
                                             <div className="flex items-center gap-3 min-w-0">
                                                 <span className={`status-dot-${svc.status} shrink-0`} />
-                                                <span className="font-medium text-white break-words min-w-0">{svc.name}</span>
+                                                <span className="font-medium text-white break-words min-w-0"><bdi>{svc.name}</bdi></span>
                                             </div>
                                             <div className="flex items-center gap-4 shrink-0">
                                                 <div className="hidden sm:block">
@@ -193,7 +196,7 @@ export default function StatusPage() {
                                                         {svc.uptime_pct === null ? t.noData : fill(t.uptime, { percent: percent.format(svc.uptime_pct / 100) })}
                                                     </p>
                                                     {svc.response_ms !== undefined && (
-                                                        <p className="text-xs text-slate-500 mt-1 font-mono whitespace-nowrap" title={t.responseTime}>{formatMs(svc.response_ms)}</p>
+                                                        <p className="text-xs text-slate-500 mt-1 font-mono whitespace-nowrap" title={t.responseTime}><bdi>{formatMs(svc.response_ms)}</bdi></p>
                                                     )}
                                                 </div>
                                             </div>
@@ -217,11 +220,11 @@ export default function StatusPage() {
                                 <div key={incident.id} className="glass-card p-5">
                                     <div className="flex items-start justify-between">
                                         <div>
-                                            <h4 className="font-medium text-white">{autoText(incident.title, t)}</h4>
+                                            <h4 className="font-medium text-white"><bdi>{autoText(incident.title, t)}</bdi></h4>
                                             <p className="text-xs text-slate-500 mt-1 font-mono">
-                                                {new Date(incident.started_at).toLocaleDateString(locale)} —{' '}
+                                                <bdi>{new Date(incident.started_at).toLocaleDateString(locale)}</bdi> —{' '}
                                                 {incident.resolved_at
-                                                    ? new Date(incident.resolved_at).toLocaleDateString(locale)
+                                                    ? <bdi>{new Date(incident.resolved_at).toLocaleDateString(locale)}</bdi>
                                                     : t.ongoing}
                                             </p>
                                         </div>
