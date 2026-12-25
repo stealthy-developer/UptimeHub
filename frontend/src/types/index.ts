@@ -36,6 +36,9 @@ export interface Incident {
     service?: ServiceBasic;
     outage_id?: string | null; // the same for services that failed together; admin API only
     changes?: Change[]; // what happened to the service just before; admin API only
+    // Who looks after it, and since when; left out while nobody does; admin API only
+    taken_by?: string;
+    taken_at?: string;
 }
 
 // Something that happened to a service and may explain an outage
@@ -93,13 +96,15 @@ export interface Agent {
     created_at: string;
 }
 
-export type ServiceType = 'http' | 'tcp' | 'dns' | 'container' | 'heartbeat';
+export type ServiceType = 'http' | 'tcp' | 'dns' | 'ping' | 'container' | 'heartbeat';
 
 export type DNSRecord = 'A' | 'AAAA' | 'CNAME' | 'MX' | 'NS' | 'TXT';
 
 export interface Service {
     id: string;
     agent_id: string | null;
+    also_from: string[]; // more agents that check it
+    failing_from?: string[]; // names of the places that can't reach it; only in the list of all services
     name: string;
     type: ServiceType;
     source: 'manual' | 'discovered' | 'file';
@@ -234,6 +239,16 @@ export interface ServiceDetail {
     incidents: Incident[];
     changes: Change[]; // newest first
     domain: Domain | null; // null for one that nobody has to renew
+    places: PlaceDetail[]; // empty when only one agent checks it
+}
+
+// What one of several agents sees of a service
+export interface PlaceDetail {
+    agent_id: string;
+    name: string;
+    built_in: boolean;
+    check: CheckDetail | null; // null while it doesn't report
+    failing_since: string | null;
 }
 
 // A registered name, and when it runs out

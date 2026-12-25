@@ -41,7 +41,7 @@ type StatusPage struct {
 	ResponseTimes bool `yaml:"response_times,omitempty"` // show visitors how fast services answer
 }
 
-// Service is one thing to watch. Exactly one of URL, TCP, DNS, Container and
+// Service is one thing to watch. Exactly one of URL, TCP, DNS, Ping, Container and
 // Every says what it is. Times are such as 30s, 5m, 24h or 7d, or a number of
 // seconds.
 type Service struct {
@@ -52,12 +52,15 @@ type Service struct {
 	URL       string      `yaml:"url,omitempty"`
 	TCP       string      `yaml:"tcp,omitempty"`       // host:port
 	DNS       string      `yaml:"dns,omitempty"`       // a name whose record is looked up
+	Ping      string      `yaml:"ping,omitempty"`      // a host that must answer pings
 	Container string      `yaml:"container,omitempty"` // name of a Docker container
 	Every     interface{} `yaml:"every,omitempty"`     // a job that reports itself this often
 
 	Group  string `yaml:"group,omitempty"`
 	Public bool   `yaml:"public,omitempty"`
 	Agent  string `yaml:"agent,omitempty"` // name or ID; the server itself without one
+	// AlsoFrom are more agents that check it; Built-in is the server itself
+	AlsoFrom []string `yaml:"also_from,omitempty"`
 
 	Interval interface{} `yaml:"interval,omitempty"`
 	Timeout  interface{} `yaml:"timeout,omitempty"`
@@ -94,7 +97,8 @@ type Plan struct {
 
 type plannedService struct {
 	models.Service
-	agent string // name or ID, empty for the built-in one
+	agent    string // name or ID, empty for the built-in one
+	alsoFrom []string
 }
 
 // Read reads and checks a file. All mistakes come back at once. Without
@@ -162,7 +166,7 @@ func (c *checker) check(file File) *Plan {
 			c.problem(where, "another job has the same key")
 		}
 		keys[svc.PingKey] = true
-		plan.Services = append(plan.Services, plannedService{Service: svc, agent: strings.TrimSpace(s.Agent)})
+		plan.Services = append(plan.Services, plannedService{Service: svc, agent: strings.TrimSpace(s.Agent), alsoFrom: s.AlsoFrom})
 	}
 
 	names := map[string]bool{}
@@ -209,7 +213,7 @@ func (c *checker) service(where string, s Service) models.Service {
 	}
 
 	kinds := 0
-	for _, kind := range []struct{ name, value string }{{"http", s.URL}, {"tcp", s.TCP}, {checks.DNS, s.DNS}, {services.ContainerCheck, s.Container}} {
+	for _, kind := range []struct{ name, value string }{{"http", s.URL}, {"tcp", s.TCP}, {checks.DNS, s.DNS}, {checks.Ping, s.Ping}, {services.ContainerCheck, s.Container}} {
 		if kind.value == "" {
 			continue
 		}
@@ -244,11 +248,22 @@ func (c *checker) service(where string, s Service) models.Service {
 		c.problem(where, "grace and key are for jobs, which have every")
 	}
 	if kinds != 1 {
-		c.problem(where, "it needs exactly one of url, tcp, dns, container and every")
+		c.problem(where, "it needs exactly one of url, tcp, dns, ping, container and every")
 	}
 	c.expectations(where, s, &svc)
 	if s.Agent != "" && (svc.Type == services.ContainerCheck || svc.Type == services.Heartbeat) {
 		c.problem(where, "containers and jobs belong to the server itself, so leave out agent")
+	}
+	if len(s.AlsoFrom) > 0 && (svc.Type == services.ContainerCheck || svc.Type == services.Heartbeat) {
+		c.problem(where, "containers and jobs belong to the server itself, so leave out also_from")
+	}
+	if len(s.AlsoFrom) >= services.MaxPlaces {
+		c.problem(where, "a service can be checked from %d places", services.MaxPlaces)
+	}
+	for _, name := range s.AlsoFrom {
+		if strings.TrimSpace(name) == "" {
+			c.problem(where, "also_from has an empty name; the server itself is called %s", services.BuiltinAgentName)
+		}
 	}
 	return svc
 }

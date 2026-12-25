@@ -259,13 +259,19 @@ type ConfigResponse struct {
 	} `json:"global_config"`
 }
 
-// checkTypes are the types of service that this agent can check. The master
-// keeps the others back, which would only look down.
-const checkTypes = "http,tcp," + checker.DNS
+// checkTypes returns the types of service that this agent can check. The
+// master keeps the others back, which would only look down.
+func checkTypes() string {
+	types := "http,tcp," + checker.DNS
+	if checker.CanPing() {
+		types += "," + checker.Ping
+	}
+	return types
+}
 
 // FetchConfig retrieves the current config from the Master
 func (r *Reporter) FetchConfig(ctx context.Context) (*ConfigResponse, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.masterURL+"/api/agent/config?types="+checkTypes, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.masterURL+"/api/agent/config?types="+checkTypes(), nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create request: %w", err)
 	}

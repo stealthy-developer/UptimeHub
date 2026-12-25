@@ -13,7 +13,9 @@ import UnwatchedContainers from '@/components/UnwatchedContainers';
 import AnswerFields from '@/components/AnswerFields';
 import BulkEdit from '@/components/BulkEdit';
 import DNSFields from '@/components/DNSFields';
+import PlaceFields from '@/components/PlaceFields';
 import { headersFrom } from '@/lib/answers';
+import { listText } from '@/lib/places';
 import { isJob, lateText, spanText, toSpan, units } from '@/lib/jobs';
 import { Server, Plus, Trash2, Pencil, Eye, EyeOff, X } from 'lucide-react';
 
@@ -22,9 +24,13 @@ const addressFields: Record<ServiceType, { label: string; placeholder: string }>
     http: { label: 'URL', placeholder: 'https://api.example.com/health' },
     tcp: { label: 'Address (Host:Port)', placeholder: 'redis.default.svc:6379' },
     dns: { label: 'Domain name', placeholder: 'example.com' },
+    ping: { label: 'Host', placeholder: '192.168.1.1' },
     container: { label: 'Container name', placeholder: 'postgres' },
     heartbeat: { label: '', placeholder: '' }, // a job has no address: it calls UptimeHub
 };
+
+// Checks with a response time, which can be too long
+const timed = (type: ServiceType): type is 'http' | 'tcp' | 'ping' => type === 'http' || type === 'tcp' || type === 'ping';
 
 export default function ServicesPage() {
     const queryClient = useQueryClient();
@@ -143,7 +149,9 @@ export default function ServicesPage() {
             data.dns_record = formData.get('dns_record');
             data.expect_text = formData.get('expect_text');
         }
-        if (checkType === 'http' || checkType === 'tcp') data.slow_ms = Number(formData.get('slow_ms')) || 0;
+        // Without the agents, the form doesn't know the places
+        if (agents && checkType !== 'container') data.also_from = formData.getAll('also_from');
+        if (timed(checkType)) data.slow_ms = Number(formData.get('slow_ms')) || 0;
         // Discovered services get their type and address from the cluster
         if (!editing || editing.source !== 'discovered') {
             data.type = formData.get('type');
@@ -220,6 +228,7 @@ export default function ServicesPage() {
                                 <option value="http">HTTP / HTTPS</option>
                                 <option value="tcp">TCP Port</option>
                                 <option value="dns">DNS record</option>
+                                <option value="ping">Ping</option>
                                 {(containers?.connected || checkType === 'container') && <option value="container">Docker container</option>}
                                 {(!editing || job) && builtIn && <option value="heartbeat">Scheduled job (cron, backup)</option>}
                             </select>
@@ -306,7 +315,8 @@ export default function ServicesPage() {
                             />
                             <label htmlFor="is_public" className="text-sm text-slate-300">Show on public status page</label>
                         </div>
-                        {(checkType === 'http' || checkType === 'tcp') && <AnswerFields key={checkType} service={editing} type={checkType} agents={agents} />}
+                        {agents && !job && checkType !== 'container' && <PlaceFields service={editing} agents={agents} />}
+                        {timed(checkType) && <AnswerFields key={checkType} service={editing} type={checkType} agents={agents} />}
                         {checkType === 'dns' && <DNSFields service={editing} agents={agents} />}
                         {job && !editing && (
                             <p className="md:col-span-2 text-sm text-slate-400">
@@ -393,6 +403,11 @@ export default function ServicesPage() {
                                             )}
                                             {svc.source === 'file' && (
                                                 <span className="hidden sm:inline text-[10px] uppercase tracking-wide text-slate-500 border border-slate-700 rounded px-1.5 py-0.5" title="Set up in the file, so change it there">file</span>
+                                            )}
+                                            {svc.failing_from && (
+                                                <span className="text-[10px] uppercase tracking-wide text-amber-400 border border-amber-500/30 rounded px-1.5 py-0.5">
+                                                    not from {listText(svc.failing_from)}
+                                                </span>
                                             )}
                                             {!svc.agent_id && (
                                                 <span className="text-[10px] uppercase tracking-wide text-amber-400 border border-amber-500/30 rounded px-1.5 py-0.5" title="No agent checks this service. Edit it to pick one.">no agent</span>

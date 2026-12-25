@@ -26,7 +26,8 @@ type CheckResult struct {
 	CertExpiresAt *time.Time
 
 	// Unclear is set when nobody can tell whether the service is up, because
-	// the checking server has lost its own connection. See package internet.
+	// the checking server has lost its own connection, see package internet,
+	// or may not send pings
 	Unclear bool
 
 	// timedOut is set when the attempt failed because the timeout ran out
@@ -130,7 +131,7 @@ func (c *Checker) checkWithRetries(ctx context.Context, target Target) CheckResu
 	for attempt := 0; attempt < attempts; attempt++ {
 		lastResult = c.check(ctx, target)
 
-		if lastResult.IsUp || lastResult.timedOut {
+		if lastResult.IsUp || lastResult.timedOut || lastResult.Unclear {
 			break
 		}
 
@@ -157,6 +158,8 @@ func (c *Checker) check(ctx context.Context, target Target) CheckResult {
 		return c.checkTCP(ctx, target)
 	case DNS:
 		return c.checkDNS(ctx, target)
+	case Ping:
+		return c.checkPing(ctx, target)
 	}
 	return c.checkHTTP(ctx, target)
 }

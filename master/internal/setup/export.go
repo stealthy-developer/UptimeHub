@@ -90,15 +90,22 @@ func exportService(svc models.Service, agents agentList) Service {
 		s.TCP = literal(svc.URL)
 	case checks.DNS:
 		s.DNS, s.Record = literal(svc.URL), svc.DNSRecord
+	case checks.Ping:
+		s.Ping = literal(svc.URL)
 	default:
 		s.URL = literal(svc.URL)
 	}
 	if svc.AgentID != nil && svc.Type != services.ContainerCheck {
 		for _, a := range agents {
 			if a.ID == *svc.AgentID && !a.BuiltIn {
-				if s.Agent = a.Name; !agents.only(a.Name) {
-					s.Agent = a.ID.String()
-				}
+				s.Agent = agents.call(a)
+			}
+		}
+	}
+	for _, id := range svc.AlsoFrom {
+		for _, a := range agents {
+			if a.ID == id {
+				s.AlsoFrom = append(s.AlsoFrom, agents.call(a))
 			}
 		}
 	}
@@ -129,6 +136,14 @@ func exportService(svc models.Service, agents agentList) Service {
 		s.Failures = &svc.FailureThreshold
 	}
 	return s
+}
+
+// call returns the name of an agent, or its ID when others have that name too
+func (l agentList) call(a models.Agent) string {
+	if l.only(a.Name) {
+		return a.Name
+	}
+	return a.ID.String()
 }
 
 // only reports whether just one agent has this name

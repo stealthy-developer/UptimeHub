@@ -5,6 +5,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getAdminAgents, deleteAgent, getAgentGroups, createAgentGroup, deleteAgentGroup, apiErrorMessage } from '@/lib/api';
 import { clockText, isOlder } from '@/lib/session';
 import { useMe } from '@/lib/useMe';
+import { agentCommand } from '@/lib/places';
+import CopyField from '@/components/CopyField';
 import type { Agent, AgentGroup } from '@/types';
 import { Cpu, Clock, Globe, Plus, Trash2, Key, Copy, Check, Server } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
@@ -78,7 +80,7 @@ export default function AgentsPage() {
                         <Cpu className="w-7 h-7 text-sky-400" />
                         Agents
                     </h1>
-                    <p className="text-slate-400 mt-1">The agents that check your clusters, and the groups they enroll with</p>
+                    <p className="text-slate-400 mt-1">The agents that check your clusters or from other places, and the groups they enroll with</p>
                 </div>
                 
                 {/* Tabs */}
@@ -151,6 +153,12 @@ export default function AgentsPage() {
                                                 {isOlder(agent.metadata.version, me?.version ?? '') && <span className="text-amber-400">, older than this server. Upgrade it when you can.</span>}
                                             </p>
                                         )}
+                                        {agent.status === 'active' && agent.metadata?.ping === false && (
+                                            <p className="text-slate-400">
+                                                Can’t check with pings.{' '}
+                                                <a href="https://github.com/stealthy-developer/UptimeHub/blob/main/docs/checks.md#pings" target="_blank" rel="noreferrer" className="text-brand-400 hover:text-brand-300">Why</a>
+                                            </p>
+                                        )}
                                         {agent.status === 'active' && clockText(agent.metadata?.clock_off_seconds) && (
                                             <p className="text-amber-400">{clockText(agent.metadata?.clock_off_seconds)}</p>
                                         )}
@@ -181,7 +189,7 @@ export default function AgentsPage() {
                             <Server className="w-12 h-12 text-slate-500 mb-4" />
                             <h3 className="text-lg font-medium text-white mb-2">No agents yet</h3>
                             <p className="text-slate-400 max-w-sm">
-                                Create an enrollment token under Agent Groups, then install an agent in your cluster.
+                                Create an enrollment token under Agent Groups, then install an agent in your cluster or on another server.
                             </p>
                         </div>
                     )}
@@ -244,6 +252,13 @@ export default function AgentsPage() {
                                                 {copiedToken ? <Check className="w-5 h-5 text-emerald-400" /> : <Copy className="w-5 h-5" />}
                                             </button>
                                         </div>
+                                    </div>
+                                    <div className="space-y-2">
+                                        <p className="text-sm text-slate-400">
+                                            For a Kubernetes cluster, give the token to the Helm chart. To check public sites from another server, start an agent there, with a
+                                            name that says where it is:
+                                        </p>
+                                        <CopyField label="Command" value={agentCommand(window.location.origin, createdToken)} />
                                     </div>
                                     <button onClick={() => { setCreatedToken(null); setIsCreatingGroup(false); }} className="btn-secondary">
                                         Done

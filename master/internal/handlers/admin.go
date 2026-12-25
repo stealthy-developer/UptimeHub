@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -31,6 +32,9 @@ type AdminHandler struct {
 
 	// version of this server, shown in the admin pages
 	version string
+
+	// tellTeam sends a message to people, not to webhooks; it may be nil
+	tellTeam func(*models.Incident)
 
 	// noPasswords leaves single sign-on as the only way in
 	noPasswords bool
@@ -58,6 +62,9 @@ func NewAdminHandler(db *gorm.DB, jwtSecret string) *AdminHandler {
 
 // SetVersion sets the version that the admin pages show
 func (h *AdminHandler) SetVersion(version string) { h.version = version }
+
+// TellTeam sets what tells the team that somebody looks after an incident
+func (h *AdminHandler) TellTeam(tell func(*models.Incident)) { h.tellTeam = tell }
 
 // TurnPasswordsOff leaves single sign-on as the only way to sign in
 func (h *AdminHandler) TurnPasswordsOff() { h.noPasswords = true }
@@ -332,6 +339,9 @@ func (h *AdminHandler) ListServices(c *gin.Context) {
 	if !h.load(c, "services", h.db.Preload("Agent").Order("group_name, name").Find(&svcs)) {
 		return
 	}
+	if err := services.AttachPlaces(h.db, svcs, time.Now()); err != nil {
+		log.Printf("⚠️  Loading from where services fail didn't work: %v", err)
+	}
 	c.JSON(http.StatusOK, svcs)
 }
 
@@ -363,6 +373,11 @@ func (h *AdminHandler) CreateService(c *gin.Context) {
 		}
 		req.AgentID = &self.ID
 	}
+	places, err := services.CheckPlaces(h.db, req.Type, req.AgentID, req.AlsoFrom)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
+		return
+	}
 
 	service := models.Service{
 		Name:             req.Name,
@@ -381,6 +396,7 @@ func (h *AdminHandler) CreateService(c *gin.Context) {
 		Headers:          req.Headers,
 		SlowMs:           req.SlowMs,
 		DNSRecord:        req.DNSRecord,
+		AlsoFrom:         places,
 	}
 	if err := services.ValidateChecks(service); err != nil {
 		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid request", Message: err.Error()})
@@ -500,7 +516,34 @@ func (h *AdminHandler) serviceUpdates(service models.Service, req dto.UpdateServ
 	if err := changeChecks(service, req, updates); err != nil {
 		return nil, badRequest("Invalid request", err.Error())
 	}
+	if err := h.changePlaces(service, req, kind, agentID, updates); err != nil {
+		return nil, badRequest("Invalid request", err.Error())
+	}
 	return updates, nil
+}
+
+// changePlaces adds the other agents that check a service to updates. They
+// also change when one of them becomes its own agent.
+func (h *AdminHandler) changePlaces(service models.Service, req dto.UpdateServiceRequest, kind string, agentID *uuid.UUID, updates map[string]interface{}) error {
+	_, moves := updates["agent_id"]
+	if req.AlsoFrom == nil && !moves && kind == service.Type {
+		return nil
+	}
+	want := []uuid.UUID(service.AlsoFrom)
+	if kind == services.ContainerCheck {
+		want = nil // it had them as another type
+	}
+	if req.AlsoFrom != nil {
+		want = *req.AlsoFrom
+	}
+	places, err := services.CheckPlaces(h.db, kind, agentID, want)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(places, service.AlsoFrom) {
+		updates["also_from"] = places
+	}
+	return nil
 }
 
 // changeChecks adds what the answer must look like, and from when on it is
@@ -516,7 +559,7 @@ func changeChecks(service models.Service, req dto.UpdateServiceRequest, updates 
 	if want.Type != service.Type {
 		// These went with the old address
 		want.ExpectText, want.StatusCodes, want.Headers, want.DNSRecord = "", "", nil, ""
-		if want.Type != "tcp" && want.Type != "http" {
+		if !services.HasResponseTime(want.Type) {
 			want.SlowMs = 0
 		}
 	}

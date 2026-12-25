@@ -32,8 +32,8 @@ func NewMonitorService(db *gorm.DB, alerts *OutageAlerts) *MonitorService {
 }
 
 // ProcessCheckResults stores a batch of check results from an agent and
-// updates the affected services. Results for services that are not assigned
-// to the reporting agent are dropped, so one cluster's agent cannot fake
+// updates the affected services. Results for services that the reporting agent
+// doesn't check are dropped, so one cluster's agent cannot fake
 // outages (or recoveries) for services owned by another. It returns how many
 // results were accepted and how many were rejected.
 func (s *MonitorService) ProcessCheckResults(agentID uuid.UUID, results []models.CheckResult) (accepted, rejected int, err error) {
@@ -41,11 +41,18 @@ func (s *MonitorService) ProcessCheckResults(agentID uuid.UUID, results []models
 		return 0, 0, nil
 	}
 
-	var owned []uuid.UUID
-	if err := s.db.Model(&models.Service{}).
-		Where("agent_id = ? AND id IN ?", agentID, uniqueServiceIDs(results)).
-		Pluck("id", &owned).Error; err != nil {
+	var svcs []models.Service
+	if err := checkedBy(s.db, agentID).Where("id IN ?", uniqueServiceIDs(results)).
+		Select("id", "agent_id", "also_from", "check_interval", "timeout").Find(&svcs).Error; err != nil {
 		return 0, 0, fmt.Errorf("failed to look up agent services: %w", err)
+	}
+	owned := make([]uuid.UUID, 0, len(svcs))
+	shared := map[uuid.UUID]models.Service{} // that other agents check too
+	for _, svc := range svcs {
+		owned = append(owned, svc.ID)
+		if len(svc.AlsoFrom) > 0 {
+			shared[svc.ID] = svc
+		}
 	}
 
 	valid := filterOwnedResults(results, owned)
@@ -64,20 +71,66 @@ func (s *MonitorService) ProcessCheckResults(agentID uuid.UUID, results []models
 		s.warnAboutClock(agentID)
 	}
 
-	if err := s.db.Create(&valid).Error; err != nil {
+	counted, err := s.store(shared, agentID, valid)
+	if err != nil {
 		return 0, rejected, fmt.Errorf("failed to insert check results: %w", err)
 	}
 
 	// Update each affected service's status once
-	serviceIDs := uniqueServiceIDs(valid)
+	serviceIDs := uniqueServiceIDs(counted)
 	go func() {
-		s.trackCertificates(valid)
+		s.trackCertificates(ownCertificates(shared, agentID, valid))
 		for _, id := range serviceIDs {
 			s.updateServiceStatus(id)
 		}
 	}()
 
 	return len(valid), rejected, nil
+}
+
+// store saves new checks and returns those that say how their service is: all
+// of them, except for services that other agents check too
+func (s *MonitorService) store(shared map[uuid.UUID]models.Service, agentID uuid.UUID, checks []models.CheckResult) ([]models.CheckResult, error) {
+	if len(shared) == 0 {
+		return checks, s.db.Create(&checks).Error
+	}
+	// One agent after the other, because each has to see what the last one saw
+	s.updating.Lock()
+	defer s.updating.Unlock()
+	var counted, toWeigh []models.CheckResult
+	for _, check := range checks {
+		if _, ok := shared[check.ServiceID]; ok {
+			toWeigh = append(toWeigh, check)
+		} else {
+			counted = append(counted, check)
+		}
+	}
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		more, err := weigh(tx, shared, agentID, toWeigh, time.Now())
+		if err != nil {
+			return err
+		}
+		if counted = append(counted, more...); len(counted) == 0 {
+			return nil
+		}
+		return tx.Create(&counted).Error
+	})
+	return counted, err
+}
+
+// ownCertificates leaves out checks from further places. Servers around the
+// world often have certificates of their own, and would look like new ones.
+func ownCertificates(shared map[uuid.UUID]models.Service, agentID uuid.UUID, checks []models.CheckResult) []models.CheckResult {
+	if len(shared) == 0 {
+		return checks
+	}
+	var out []models.CheckResult
+	for _, check := range checks {
+		if svc, ok := shared[check.ServiceID]; !ok || (svc.AgentID != nil && *svc.AgentID == agentID) {
+			out = append(out, check)
+		}
+	}
+	return out
 }
 
 // uniqueServiceIDs returns the distinct service IDs in results, in order of
@@ -302,15 +355,25 @@ func isSlow(service models.Service, recentChecks []models.CheckResult, threshold
 }
 
 // Unclear marks services as unknown whose checks say nothing, because this
-// server has no internet connection. One that is down already stays down.
+// server has no internet connection or may not send pings. One that is down
+// already stays down, and one that other agents check too is as they see it.
 func (s *MonitorService) Unclear(agentID uuid.UUID, ids []uuid.UUID) error {
 	if len(ids) == 0 {
 		return nil
 	}
 	s.updating.Lock()
 	defer s.updating.Unlock()
+	// What this place saw before says nothing any more
+	if err := s.db.Model(&models.ServicePlace{}).Where("agent_id = ? AND service_id IN ?", agentID, ids).
+		UpdateColumn("seen_at", time.Unix(0, 0)).Error; err != nil {
+		return err
+	}
+	alone, err := onlyFrom(s.db, agentID, ids)
+	if err != nil {
+		return err
+	}
 	return s.db.Model(&models.Service{}).
-		Where("agent_id = ? AND id IN ? AND status IN ?", agentID, ids, []string{"up", "degraded"}).
+		Where("id IN ? AND status IN ?", alone, []string{"up", "degraded"}).
 		Update("status", "unknown").Error
 }
 
@@ -331,6 +394,13 @@ func (s *MonitorService) createAutoIncident(tx *gorm.DB, service *models.Service
 	if err != nil {
 		return false, err
 	}
+	if cause, err = causeFrom(tx, *service, cause, now); err != nil {
+		return false, err
+	}
+	taken, err := takenOutage(tx, outage)
+	if err != nil {
+		return false, err
+	}
 	incident := models.Incident{
 		ServiceID:   &service.ID,
 		OutageID:    &outage,
@@ -341,6 +411,8 @@ func (s *MonitorService) createAutoIncident(tx *gorm.DB, service *models.Service
 		Cause:       cause,
 		StartedAt:   now,
 		IsManual:    false,
+		TakenBy:     taken.TakenBy,
+		TakenAt:     taken.TakenAt,
 	}
 	if err := tx.Create(&incident).Error; err != nil {
 		return false, err

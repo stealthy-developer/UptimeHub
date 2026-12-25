@@ -120,7 +120,7 @@ func (g *Guard) Check(check func(context.Context, checker.Target) checker.CheckR
 			}
 			return result
 		}
-		if g.goneSince(ctx, began) && (dns || g.public(ctx, host)) {
+		if !result.Unclear && g.goneSince(ctx, began) && (dns || g.public(ctx, host)) {
 			result.Unclear = true
 			result.ErrorMessage = "no internet connection here: " + result.ErrorMessage
 		}
@@ -246,7 +246,7 @@ func hostOf(t checker.Target) string {
 			return ""
 		}
 		return host
-	case checker.DNS:
+	case checker.DNS, checker.Ping:
 		return t.URL
 	case "http", "":
 		u, err := url.Parse(t.URL)

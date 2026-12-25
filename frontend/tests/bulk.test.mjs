@@ -9,6 +9,8 @@ test('one setting for several services', () => {
     assert.deepEqual(bulkChange('is_public', 'hide'), { is_public: false });
     assert.deepEqual(bulkChange('check_interval', '60'), { check_interval: 60 });
     assert.deepEqual(bulkChange('agent_id', 'a-b'), { agent_id: 'a-b' });
+    assert.deepEqual(bulkChange('also_from', '', ['a', 'b']), { also_from: ['a', 'b'] });
+    assert.deepEqual(bulkChange('also_from', ''), { also_from: [] });
 });
 
 test('nothing is sent while something is missing or wrong', () => {

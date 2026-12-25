@@ -20,6 +20,7 @@ var allModels = []interface{}{
 	&models.UptimeAggregation{}, &models.Incident{}, &models.IncidentUpdate{},
 	&models.MaintenanceWindow{}, &models.AdminUser{}, &models.NotificationChannel{},
 	&models.AlertLog{}, &models.Change{}, &models.Subscriber{}, &models.VisitorMail{},
+	&models.ServicePlace{},
 }
 
 // freshDB creates an empty database for one test and returns a connection.

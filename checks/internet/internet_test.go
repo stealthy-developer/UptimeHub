@@ -243,3 +243,24 @@ func TestNames(t *testing.T) {
 		t.Errorf("with internet: %+v", r)
 	}
 }
+
+// A host that is pinged is out there like any other
+func TestPing(t *testing.T) {
+	w := newWorld(true)
+	w.online = false
+	check := func(result checker.CheckResult, host string) checker.CheckResult {
+		w.clock = w.clock.Add(10 * time.Second)
+		return w.Check(func(context.Context, checker.Target) checker.CheckResult { return result })(context.Background(), checker.Target{Type: checker.Ping, URL: host})
+	}
+	silent := checker.CheckResult{ErrorMessage: "ping timed out"}
+	if r := check(silent, "shop.example.com"); !r.Unclear {
+		t.Errorf("without internet: %+v", r)
+	}
+	if r := check(silent, "192.168.1.1"); r.Unclear {
+		t.Errorf("the router: %+v", r)
+	}
+	refused := checker.CheckResult{Unclear: true, ErrorMessage: checker.PingNotAllowed}
+	if r := check(refused, "shop.example.com"); r.ErrorMessage != checker.PingNotAllowed {
+		t.Errorf("not allowed to ping: %+v", r)
+	}
+}

@@ -17,7 +17,7 @@ import (
 // foreign keys point to
 var copiedTables = []string{
 	"agent_groups", "agents", "services", "check_results", "check_summaries", "uptime_aggregations",
-	"incidents", "incident_updates", "changes", "maintenance_windows",
+	"incidents", "incident_updates", "changes", "maintenance_windows", "service_places",
 	"notification_channels", "alert_logs", "admin_users", "api_keys",
 	"sites", "subscribers", "visitor_mails", "domains", "settings",
 }

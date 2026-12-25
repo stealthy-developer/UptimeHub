@@ -8,6 +8,8 @@ import (
 	"log"
 	"net/http"
 	"time"
+
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
 )
 
 // Heartbeat manages periodic heartbeats to the Master server
@@ -73,6 +75,7 @@ func (h *Heartbeat) send() {
 	payload := map[string]interface{}{
 		"metadata": map[string]interface{}{
 			"timestamp": time.Now().UTC().Format(time.RFC3339),
+			"ping":      checker.CanPing(), // whether it can check with pings
 		},
 	}
 

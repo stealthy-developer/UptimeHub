@@ -165,6 +165,48 @@ func (h *AdminHandler) UpdateIncident(c *gin.Context) {
 	}
 }
 
+// TakeIncident handles POST /api/admin/incidents/:id/taken: whoever asks looks
+// after the incident, and the team hears about it
+func (h *AdminHandler) TakeIncident(c *gin.Context) {
+	user, _ := c.MustGet("admin_user").(*models.AdminUser)
+	name := strings.TrimSpace(user.Name)
+	if name == "" {
+		name = user.Email
+	}
+	h.setTaken(c, name)
+}
+
+// ReleaseIncident handles DELETE /api/admin/incidents/:id/taken
+func (h *AdminHandler) ReleaseIncident(c *gin.Context) { h.setTaken(c, "") }
+
+func (h *AdminHandler) setTaken(c *gin.Context, name string) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, dto.ErrorResponse{Error: "Invalid incident ID"})
+		return
+	}
+	news, err := services.TakeIncident(h.db, id, name, time.Now())
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		c.JSON(http.StatusNotFound, dto.ErrorResponse{Error: "Incident not found"})
+		return
+	case errors.Is(err, services.ErrIncidentOver):
+		c.JSON(http.StatusConflict, dto.ErrorResponse{Error: "This incident is over", Message: "Nobody has to look after it any more."})
+		return
+	case err != nil:
+		c.JSON(http.StatusInternalServerError, dto.ErrorResponse{Error: "Failed to update incident"})
+		return
+	}
+	if news != nil && h.tellTeam != nil {
+		h.tellTeam(news)
+	}
+	var incident models.Incident
+	if !h.load(c, "the incident", h.db.Preload("Updates").First(&incident, "id = ?", id)) {
+		return
+	}
+	c.JSON(http.StatusOK, incident)
+}
+
 // incidentChanges returns the columns that a request changes
 func incidentChanges(incident models.Incident, req dto.UpdateIncidentRequest, now time.Time) map[string]interface{} {
 	changes := map[string]interface{}{}

@@ -51,6 +51,9 @@ func FailureReason(check models.CheckResult) string {
 	if strings.HasPrefix(check.ErrorMessage, checker.RecordOther) {
 		return "The DNS record says something else"
 	}
+	if strings.HasPrefix(check.ErrorMessage, checker.PingNotAllowed) {
+		return "No pings can be sent from here"
+	}
 	if strings.HasPrefix(check.ErrorMessage, checker.NotAccepted) {
 		return strings.TrimSpace(fmt.Sprintf("HTTP %d %s", check.StatusCode, http.StatusText(check.StatusCode))) + ", which is not accepted"
 	}

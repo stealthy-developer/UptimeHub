@@ -9,10 +9,12 @@ import { apiErrorMessage, getAdminService } from '@/lib/api';
 import { formatMs } from '@/lib/chart';
 import { certificateText, changeBefore, changeText, domainText } from '@/lib/outages';
 import { badgeMarkdown } from '@/lib/site';
+import { placeName, placesText } from '@/lib/places';
 import { crontabLine, isJob, lateText, spanText } from '@/lib/jobs';
 import type { CheckDetail, ServiceDetail } from '@/types';
 import CopyField from '@/components/CopyField';
 import ResponseTimeChart from '@/components/ResponseTimeChart';
+import TakeIncident from '@/components/TakeIncident';
 
 const ranges = [
     { hours: 3, label: '3 hours' },
@@ -27,6 +29,11 @@ const statusText: Record<string, string> = {
     degraded: 'Failing, but not yet often enough in a row to count as down.',
     down: 'Not answering.',
     unknown: 'Nobody is checking this service right now.',
+};
+
+const pingStatusText: Record<string, string> = {
+    ...statusText,
+    unknown: 'Nobody is checking this service right now, or its agent may not send pings.',
 };
 
 const jobStatusText: Record<string, string> = {
@@ -91,7 +98,7 @@ function ServiceView() {
     const failing = last !== null && !last.is_up;
     const job = isJob(service);
     const dns = service.type === 'dns';
-    const texts = job ? jobStatusText : dns ? dnsStatusText : statusText;
+    const texts = job ? jobStatusText : dns ? dnsStatusText : service.type === 'ping' ? pingStatusText : statusText;
     const slow = service.status === 'degraded' && Boolean(service.slow_since) && !failing;
     const expects = [
         service.expect_text && `must ${dns ? 'say' : 'have'} “${service.expect_text}”`,
@@ -100,6 +107,7 @@ function ServiceView() {
         service.slow_ms > 0 && `slow from ${formatMs(service.slow_ms)}`,
     ].filter(Boolean);
     const domain = data.domain?.expires_at ? domainText(data.domain.name, data.domain.expires_at) : null;
+    const seen = placesText(data.places);
     const certificate = service.cert_expires_at ? certificateText(service.cert_expires_at) : null;
 
     return (
@@ -121,7 +129,7 @@ function ServiceView() {
                 )}
                 {!job && <p className="text-sm text-slate-400 mt-1 break-all">
                     <span className="uppercase text-xs">{service.type}</span> {dns && `${service.dns_record} record of `}{service.url}
-                    {service.agent && <span className="break-normal"> · checked by {service.agent.built_in ? 'this server' : service.agent.name} every {service.check_interval} s</span>}
+                    {service.agent && <span className="break-normal"> · checked by {service.agent.built_in ? 'this server' : service.agent.name} {data.places.length > 1 && ` and ${data.places.length - 1} more`} every {service.check_interval} s</span>}
                 </p>}
                 {expects.length > 0 && <p className="text-sm text-slate-400 mt-1 break-words">The answer: {expects.join(' · ')}</p>}
                 {service.source === 'file' && <p className="text-sm text-slate-400 mt-1">Set up in the file, so change it there.</p>}
@@ -167,6 +175,27 @@ function ServiceView() {
                     <p className="text-sm text-slate-400 mt-3">No check has come in yet.</p>
                 )}
             </div>
+
+            {/* The places it is checked from */}
+            {seen && (
+                <section className="glass-card p-5" aria-label="Where it is checked from">
+                    <h2 className="text-lg font-semibold text-white">Checked from {data.places.length} places</h2>
+                    <p className={`text-sm mt-1 mb-3 ${seen.failing ? 'text-amber-400' : 'text-slate-400'}`}>{seen.text}</p>
+                    <ul className="divide-y divide-slate-700/40">
+                        {data.places.map((place) => (
+                            <li key={place.agent_id} className="py-2.5 flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                                <span className={`status-dot-${!place.check ? 'unknown' : place.check.is_up ? 'up' : 'down'} shrink-0`} />
+                                <span className="text-sm text-white">{placeName(place)}</span>
+                                <span className="text-sm text-slate-400 ml-auto" title={place.check?.error || undefined}>
+                                    {!place.check ? 'doesn’t report'
+                                        : place.check.is_up ? `answered in ${formatMs(place.check.response_time_ms)}`
+                                            : `${place.check.reason}${place.failing_since ? `, since ${formatTime(place.failing_since)}` : ''}`}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                </section>
+            )}
 
             {/* The address of a job */}
             {data.ping_path && <JobAddress address={window.location.origin + data.ping_path} />}
@@ -246,6 +275,7 @@ function ServiceView() {
                                     {i.changes?.map((c) => (
                                         <p key={c.id} className="text-xs text-amber-300 mt-0.5 break-words">{changeBefore(c, i.started_at)}</p>
                                     ))}
+                                    {i.status !== 'resolved' && <div className="mt-2"><TakeIncident incident={i} /></div>}
                                 </li>
                             ))}
                         </ul>

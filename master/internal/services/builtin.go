@@ -200,8 +200,8 @@ func (b *BuiltinChecks) heartbeat(agentID uuid.UUID) (bool, error) {
 
 // targets returns what to check. Jobs report themselves, see Jobs.
 func (b *BuiltinChecks) targets(agentID uuid.UUID) ([]checker.Target, error) {
-	var svcs []models.Service
-	if err := b.db.Where("agent_id = ? AND type <> ?", agentID, Heartbeat).Find(&svcs).Error; err != nil {
+	svcs, err := ServicesOf(b.db, agentID)
+	if err != nil {
 		return nil, err
 	}
 	targets := make([]checker.Target, 0, len(svcs))
@@ -267,7 +267,7 @@ func (b *BuiltinChecks) store(agentID uuid.UUID, results *scheduler.Buffer) {
 }
 
 // Disable marks the built-in checks as turned off (BUILTIN_CHECKS=false).
-// Their services show as "unknown", because nobody checks them now, and keep
+// Services that no agent checks show as "unknown", because nobody does now, and keep
 // their place for when the checks are turned on again.
 func (b *BuiltinChecks) Disable() error {
 	id := b.agentID()
@@ -278,6 +278,10 @@ func (b *BuiltinChecks) Disable() error {
 		if err := tx.Model(&models.Agent{}).Where("id = ?", id).Update("status", AgentStatusInactive).Error; err != nil {
 			return err
 		}
-		return tx.Model(&models.Service{}).Where("agent_id = ?", id).Update("status", "unknown").Error
+		alone, err := onlyFrom(tx, id, nil)
+		if err != nil {
+			return err
+		}
+		return tx.Model(&models.Service{}).Where("id IN ?", alone).Update("status", "unknown").Error
 	})
 }

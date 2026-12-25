@@ -32,6 +32,7 @@ type api struct {
 	t      *testing.T
 	db     *gorm.DB
 	router *gin.Engine
+	told   []string // messages to the team
 }
 
 func newAPI(t *testing.T, dbName string) *api {
@@ -118,9 +119,13 @@ func newAPI(t *testing.T, dbName string) *api {
 	a.POST("/incidents", adminH.CreateIncident)
 	a.PUT("/incidents/:id", adminH.UpdateIncident)
 	a.DELETE("/incidents/:id", adminH.DeleteIncident)
+	a.POST("/incidents/:id/taken", adminH.TakeIncident)
+	a.DELETE("/incidents/:id/taken", adminH.ReleaseIncident)
 	a.DELETE("/services/:id", adminH.DeleteService)
 
-	return &api{t: t, db: db, router: r}
+	out := &api{t: t, db: db, router: r}
+	adminH.TellTeam(func(message *models.Incident) { out.told = append(out.told, message.Title) })
+	return out
 }
 
 // do sends a JSON request and decodes a JSON object response into out (if not nil).

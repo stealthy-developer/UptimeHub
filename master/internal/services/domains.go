@@ -82,7 +82,7 @@ func DomainOf(svc models.Service) string {
 	switch svc.Type {
 	case "tcp":
 		host, _, _ = net.SplitHostPort(svc.URL)
-	case checker.DNS:
+	case checker.DNS, checker.Ping:
 		host = svc.URL
 	case "http", "":
 		if u, err := url.Parse(svc.URL); err == nil {

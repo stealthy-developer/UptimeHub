@@ -33,7 +33,7 @@ func (h *AdminHandler) ChangeServices(c *gin.Context) {
 		return
 	}
 	change := dto.UpdateServiceRequest{
-		AgentID: req.AgentID, CheckInterval: req.CheckInterval, Timeout: req.Timeout, Retries: req.Retries,
+		AgentID: req.AgentID, AlsoFrom: req.AlsoFrom, CheckInterval: req.CheckInterval, Timeout: req.Timeout, Retries: req.Retries,
 		FailureThreshold: req.FailureThreshold, IsPublic: req.IsPublic, GroupName: req.GroupName,
 	}
 	if empty := change == (dto.UpdateServiceRequest{}); empty != req.Delete {
@@ -103,10 +103,13 @@ func (h *AdminHandler) ChangeServices(c *gin.Context) {
 }
 
 // fitting leaves out what a service doesn't have. A scheduled job isn't
-// checked by anyone.
+// checked by anyone, and a container only by this server.
 func fitting(svc models.Service, change dto.UpdateServiceRequest) dto.UpdateServiceRequest {
 	if svc.Type == services.Heartbeat {
 		return dto.UpdateServiceRequest{IsPublic: change.IsPublic, GroupName: change.GroupName}
+	}
+	if svc.Type == services.ContainerCheck {
+		change.AlsoFrom = nil
 	}
 	return change
 }

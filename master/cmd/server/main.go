@@ -106,6 +106,7 @@ func main() {
 	}
 	alerts.Start(ctx)
 	services.NewSlowWarnings(db, notifierSvc).Start(ctx)
+	services.NewPlaceWarnings(db, notifierSvc).Start(ctx)
 	services.NewRepeatMaintenance(db, cfg.CheckRetentionDays).Start(ctx)
 	builtinChecks := services.NewBuiltinChecks(db, monitorSvc, agentHealthSvc, dockerSvc)
 	jobs := services.NewJobs(db, monitorSvc, func() uuid.UUID { return services.BuiltinAgentID(db) })
@@ -135,6 +136,7 @@ func main() {
 	siteHandler := handlers.NewSiteHandler(db, cfg.StatusCopy.URL)
 	ssoHandler := newSSOHandler(db, cfg)
 	adminHandler.SetVersion(version)
+	adminHandler.TellTeam(notifierSvc.NotifyTeam)
 	if cfg.NoPasswords {
 		adminHandler.TurnPasswordsOff()
 	}
@@ -303,6 +305,8 @@ func main() {
 		admin.POST("/incidents", adminHandler.CreateIncident)
 		admin.PUT("/incidents/:id", adminHandler.UpdateIncident)
 		admin.DELETE("/incidents/:id", adminHandler.DeleteIncident)
+		admin.POST("/incidents/:id/taken", adminHandler.TakeIncident)
+		admin.DELETE("/incidents/:id/taken", adminHandler.ReleaseIncident)
 
 		// Maintenance
 		admin.GET("/maintenance", adminHandler.ListMaintenance)

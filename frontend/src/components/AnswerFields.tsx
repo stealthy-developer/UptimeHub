@@ -9,7 +9,7 @@ let lastRow = 0;
 const newRow = (name = '') => ({ id: ++lastRow, name });
 
 /** The part of the service form about what an answer must look like. */
-export default function AnswerFields({ service, type, agents }: { service: Service | null; type: 'http' | 'tcp'; agents?: Agent[] }) {
+export default function AnswerFields({ service, type, agents }: { service: Service | null; type: 'http' | 'tcp' | 'ping'; agents?: Agent[] }) {
     const web = type === 'http';
     const stored = service?.header_names ?? [];
     const [rows, setRows] = useState(() => stored.map(newRow));

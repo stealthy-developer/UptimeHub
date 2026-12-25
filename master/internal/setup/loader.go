@@ -12,6 +12,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -255,6 +257,20 @@ func applyServices(tx *gorm.DB, planned []plannedService, builtin bool, now time
 		} else {
 			want.AgentID = &id
 		}
+		places := []uuid.UUID{}
+		for _, name := range p.alsoFrom {
+			id, warning := agents.find(strings.TrimSpace(name))
+			if warning != "" {
+				warnings = append(warnings, fmt.Sprintf("service %q, also_from: %s", want.Name, strings.TrimSuffix(warning, ", so nobody checks it")))
+				continue
+			}
+			places = append(places, id)
+		}
+		if want.AlsoFrom, err = services.CheckPlaces(tx, want.Type, want.AgentID, places); err != nil {
+			// Such as an agent that can't send pings: it may be able to later
+			warnings = append(warnings, fmt.Sprintf("service %q: %v", want.Name, err))
+			want.AlsoFrom = models.UUIDArray{}
+		}
 
 		have, known := byKey[want.DiscoveryKey]
 		if !known {
@@ -328,6 +344,7 @@ func differences(have, want models.Service) (map[string]interface{}, error) {
 	set("headers", !maps.Equal(have.Headers, want.Headers), want.Headers)
 	set("dns_record", have.DNSRecord != want.DNSRecord, want.DNSRecord)
 	set("slow_ms", have.SlowMs != want.SlowMs, want.SlowMs)
+	set("also_from", !slices.Equal(have.AlsoFrom, want.AlsoFrom), want.AlsoFrom)
 	set("job_every", have.JobEvery != want.JobEvery, want.JobEvery)
 	set("job_grace", have.JobGrace != want.JobGrace, want.JobGrace)
 

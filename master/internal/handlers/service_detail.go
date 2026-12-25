@@ -124,6 +124,7 @@ func (h *AdminHandler) serviceDetail(service models.Service, hours int, step tim
 		Failures:  []dto.CheckDetail{},
 		Incidents: []models.Incident{},
 		Changes:   []models.Change{},
+		Places:    []dto.PlaceDetail{},
 	}
 
 	var last []models.CheckResult
@@ -178,6 +179,18 @@ func (h *AdminHandler) serviceDetail(service models.Service, hours int, step tim
 	if err := h.db.Where("service_id = ?", service.ID).
 		Order("happened_at DESC").Limit(recentChanges).Find(&out.Changes).Error; err != nil {
 		return nil, err
+	}
+	places, err := services.PlacesOf(h.db, service, now)
+	if err != nil {
+		return nil, err
+	}
+	for _, place := range places {
+		detail := dto.PlaceDetail{AgentID: place.Agent.ID, Name: place.Agent.Name, BuiltIn: place.Agent.BuiltIn, FailingSince: place.FailingSince}
+		if place.Check != nil {
+			check := checkDetail(*place.Check)
+			detail.Check = &check
+		}
+		out.Places = append(out.Places, detail)
 	}
 	if name := services.DomainOf(service); name != "" {
 		var known []models.Domain
