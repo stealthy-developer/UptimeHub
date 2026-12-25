@@ -2,13 +2,18 @@ package services
 
 import (
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
+	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
 )
 
 // Two teams on one server: each hears about its own services, also when they
@@ -128,4 +133,49 @@ func TestChannelScope(t *testing.T) {
 	if ids, err := CheckOnlyServices(o.db, nil, []uuid.UUID{gone}); err != nil || ids == nil || len(ids) != 0 {
 		t.Errorf("none: %v, %v", ids, err)
 	}
+}
+
+// An agent that goes silent is news for the teams that have a service there,
+// and each one reads about its own
+func TestSilentAgentOfTeams(t *testing.T) {
+	o := newOutageTest(t, "uptimehub_services_silent", true)
+	agent, other := o.agent("eu"), o.agent("us")
+	svcs := append(o.services(agent, "shop", "cart", "wiki"), o.services(other, "mail")...)
+
+	var mu sync.Mutex
+	got := map[string]string{}
+	inbox := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		defer mu.Unlock()
+		got[r.URL.Path] += string(body)
+	}))
+	defer inbox.Close()
+	for name, only := range map[string]models.UUIDArray{"all": {}, "shop": {svcs[0].ID, svcs[1].ID}, "mail": {svcs[3].ID}} {
+		channel := models.NotificationChannel{Name: name, Type: "webhook", Enabled: true, Config: models.JSON{"url": inbox.URL + "/" + name}, OnlyServices: only}
+		if err := o.db.Create(&channel).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	heard := func(alerts int64, all, shop string) {
+		t.Helper()
+		eventually(t, "the alerts", func() bool {
+			var sent int64
+			o.db.Model(&models.AlertLog{}).Where("status = ?", "sent").Count(&sent)
+			return sent == alerts
+		})
+		mu.Lock()
+		defer mu.Unlock()
+		if !strings.Contains(got["/all"], all) || !strings.Contains(got["/shop"], shop) || got["/mail"] != "" {
+			t.Errorf("heard: %v", got)
+		}
+	}
+
+	health := NewAgentHealthService(o.db, notifier.NewService(o.db), 3*time.Minute)
+	later := time.Now().Add(10 * time.Minute)
+	o.db.Model(&models.Agent{}).Where("id = ?", other.ID).Update("last_heartbeat", later)
+	health.markSilentAgentsOffline(later)
+	heard(2, "Its 3 services are shown as unknown", "Its 2 services are shown as unknown")
+	health.AgentBackOnline(&agent)
+	heard(4, "Its 3 services will show", "Its 2 services will show")
 }
