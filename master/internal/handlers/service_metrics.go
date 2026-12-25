@@ -128,7 +128,7 @@ func placeGauges(rows []placeRow) []metrics.Gauge {
 		if r.Place.Agent.AgentGroup != nil {
 			group = r.Place.Agent.AgentGroup.Name
 		}
-		labels := []string{r.Service.ID.String(), r.Service.Name, r.GroupName, r.Place.Agent.Name, group}
+		labels := []string{r.ID.String(), r.Name, r.GroupName, r.Place.Agent.Name, group}
 		up.Samples = append(up.Samples, metrics.Sample{LabelValues: labels, Value: boolValue(r.Check.IsUp)})
 		response.Samples = append(response.Samples, metrics.Sample{LabelValues: labels, Value: float64(r.Check.ResponseTime) / 1000})
 	}

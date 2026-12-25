@@ -305,7 +305,8 @@ async function captureLanguages() {
     const html = visitor.locator('html');
     await visitor.goto(`${BASE_URL}/`);
     await settle(visitor, 'Einige Dienste sind eingeschränkt');
-    if (await html.getAttribute('lang') !== 'de' || !/— Status$/.test(await visitor.title())) throw new Error('The page does not say that it is in German');
+    const said = `${await html.getAttribute('lang')}, ${await visitor.title()}`;
+    if (said !== 'de, Northsea Shop — Status') throw new Error(`The page is in German, and says: ${said}`);
     await shot(visitor, 'status-page-de.png');
 
     // Another one, which the browser remembers
