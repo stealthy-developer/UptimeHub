@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { direction, english, isLanguage, localeFor, pickLanguage, type Language, type Texts } from '@/lib/languages';
 import { siteName } from '@/lib/site';
 import { useSiteData } from '@/lib/useSite';
+import { useTitle } from '@/lib/useTitle';
 
 const stored = 'uptimehub-language';
 
@@ -36,8 +37,7 @@ export function usePublicPage(tab: 'status' | 'news') {
     const language: Language = loaded ? asked : 'en';
     const t = loaded ?? english;
 
-    const title = site && `${siteName(site)} — ${t[tab]}`;
-    useEffect(() => { if (title) document.title = title; }, [title]);
+    useTitle(site && `${siteName(site)} — ${t[tab]}`);
     useEffect(() => {
         document.documentElement.lang = language === 'zh' ? 'zh-Hans' : language;
         document.documentElement.dir = direction(language);

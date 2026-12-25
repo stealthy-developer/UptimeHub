@@ -32,6 +32,10 @@ help](docs/languages.md#does-a-sentence-sound-wrong)); and reminders with real a
   `uptimehub_service_place_response_time_seconds`, a panel in the dashboard, and an alert rule.
 - In the file and the API: `language` of the status page. In the Helm chart: `master.remindAfter`.
 
+### Fixed
+
+- The browser tab keeps the name of your status page. It could go back to "UptimeHub" when the page loaded fast.
+
 ## [1.1.0] - 2026-12-25
 
 ### Upgrade notes
