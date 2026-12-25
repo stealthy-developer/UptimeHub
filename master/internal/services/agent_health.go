@@ -140,7 +140,7 @@ func (s *AgentHealthService) AgentBackOnline(agent *models.Agent) {
 func (s *AgentHealthService) services(agent models.Agent) []models.Service {
 	var svcs []models.Service
 	if err := checkedBy(s.db, agent.ID).Find(&svcs).Error; err != nil {
-		log.Printf("⚠️  Looking up the services of agent %s failed: %v", agent.Name, err)
+		log.Printf("⚠️  Looking up the services of agent %q failed: %v", agent.Name, err)
 	}
 	return svcs
 }
