@@ -214,8 +214,10 @@ func (h *AgentHandler) Config(c *gin.Context) {
 	// name for a web address, and report it as down.
 	knows := strings.Split(c.DefaultQuery("types", "http,tcp"), ",")
 	serviceConfigs := make([]dto.ServiceConfig, 0, len(svcs))
+	var held []uuid.UUID
 	for _, svc := range svcs {
 		if (svc.Type == checker.DNS || svc.Type == checker.Ping) && !slices.Contains(knows, svc.Type) {
+			held = append(held, svc.ID)
 			continue
 		}
 		serviceConfigs = append(serviceConfigs, dto.ServiceConfig{
@@ -231,6 +233,12 @@ func (h *AgentHandler) Config(c *gin.Context) {
 			Headers:          svc.Headers,
 			Record:           svc.DNSRecord,
 		})
+	}
+
+	// Such as after going back to an older agent: without checks, a service
+	// must not look as if it was up
+	if err := h.monitor.Unclear(agentID, held); err != nil {
+		log.Printf("⚠️  Marking what agent %s can't check failed: %v", agentID, err)
 	}
 
 	c.JSON(http.StatusOK, dto.AgentConfigResponse{

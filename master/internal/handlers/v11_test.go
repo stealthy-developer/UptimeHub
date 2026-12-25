@@ -73,8 +73,13 @@ func TestServiceFromSeveralPlaces(t *testing.T) {
 
 	// Agents that don't know pings aren't asked for any
 	var config dto.AgentConfigResponse
+	a.db.Model(&models.Service{}).Where("id = ?", shop.ID).Update("status", "up")
 	if a.do("GET", "/api/agent/config?types=http,tcp,dns", "us-token", nil, &config); len(config.Services) != 0 {
 		t.Errorf("without pings: %+v", config)
+	}
+	var unchecked models.Service
+	if a.db.First(&unchecked, "id = ?", shop.ID); unchecked.Status != "unknown" {
+		t.Errorf("a service that the agent can't check any more is %s", unchecked.Status)
 	}
 	if a.do("GET", "/api/agent/config?types=http,tcp,dns,ping", "us-token", nil, &config); len(config.Services) != 1 || config.Services[0].Type != "ping" {
 		t.Errorf("with pings: %+v", config)
