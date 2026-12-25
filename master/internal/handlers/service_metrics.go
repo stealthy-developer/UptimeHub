@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/stealthy-developer/UptimeHub/master/internal/database/dialect"
 	"github.com/stealthy-developer/UptimeHub/master/internal/metrics"
+	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
 )
 
@@ -80,8 +82,57 @@ func RegisterServiceMetrics(reg *metrics.Registry, db *gorm.DB) {
 			log.Printf("⚠️  Reading agent metrics failed: %v", err)
 			return nil
 		}
-		return append(serviceGauges(svcs), agentGauges(agents)...)
+		places, err := placeRows(db.WithContext(ctx), time.Now())
+		if err != nil {
+			log.Printf("⚠️  Reading the metrics of places failed: %v", err)
+			return nil
+		}
+		return slices.Concat(serviceGauges(svcs), placeGauges(places), agentGauges(agents))
 	})
+}
+
+// placeRow is a service as one of several places sees it
+type placeRow struct {
+	models.Service
+	services.Place
+}
+
+func placeRows(db *gorm.DB, now time.Time) ([]placeRow, error) {
+	var svcs []models.Service
+	if err := db.Where("also_from <> '{}'").Find(&svcs).Error; err != nil {
+		return nil, err
+	}
+	places, err := services.PlacesOfEach(db, svcs, now)
+	if err != nil {
+		return nil, err
+	}
+	var rows []placeRow
+	for _, svc := range svcs {
+		for _, place := range places[svc.ID] {
+			rows = append(rows, placeRow{svc, place})
+		}
+	}
+	return rows, nil
+}
+
+func placeGauges(rows []placeRow) []metrics.Gauge {
+	up := metrics.Gauge{Name: "uptimehub_service_place_up", Labels: serviceLabels,
+		Help: "1 if this agent can reach the service, 0 if it can't. Only for services that are checked from several places, and missing while the agent doesn't report."}
+	response := metrics.Gauge{Name: "uptimehub_service_place_response_time_seconds", Labels: serviceLabels,
+		Help: "How long the latest check of this agent took. Only for services that are checked from several places."}
+	for _, r := range rows {
+		if r.Check == nil {
+			continue
+		}
+		group := ""
+		if r.Place.Agent.AgentGroup != nil {
+			group = r.Place.Agent.AgentGroup.Name
+		}
+		labels := []string{r.ID.String(), r.Name, r.GroupName, r.Place.Agent.Name, group}
+		up.Samples = append(up.Samples, metrics.Sample{LabelValues: labels, Value: boolValue(r.Check.IsUp)})
+		response.Samples = append(response.Samples, metrics.Sample{LabelValues: labels, Value: float64(r.Check.ResponseTime) / 1000})
+	}
+	return []metrics.Gauge{up, response}
 }
 
 func serviceGauges(rows []serviceMetricsRow) []metrics.Gauge {

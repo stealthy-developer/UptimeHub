@@ -42,8 +42,12 @@ jobs:
             --set metrics.grafanaDashboard.enabled=true > /tmp/monitoring.yaml
           grep -A1 'name: METRICS_SERVICES' /tmp/monitoring.yaml | grep -q '"true"'
           # The files arrive whole and valid
-          yq -e 'select(.kind == "PrometheusRule") | .spec.groups[0].rules | length == 8' /tmp/monitoring.yaml
+          yq -e 'select(.kind == "PrometheusRule") | .spec.groups[0].rules | length == 9' /tmp/monitoring.yaml
           yq -e 'select(.kind == "ConfigMap") | .data["uptimehub.json"] | from_json | .uid == "uptimehub"' /tmp/monitoring.yaml
+      - name: Reminders are off until somebody asks for them
+        run: |
+          if helm template t deploy/helm/uptimehub | grep -q REMIND_AFTER; then echo "::error::REMIND_AFTER is set by itself"; exit 1; fi
+          test "$(helm template t deploy/helm/uptimehub --set master.remindAfter=30m | yq 'select(.kind == "Deployment") | .spec.template.spec.containers[0].env[] | select(.name == "REMIND_AFTER") | .value')" = 30m
       - name: The master and the agent may send pings
         run: |
           helm template t deploy/helm/uptimehub --set agent.enabled=true --set agent.enrollmentToken=x > /tmp/pings.yaml

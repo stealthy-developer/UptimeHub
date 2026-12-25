@@ -71,9 +71,9 @@
           "type": "prometheus",
           "uid": "${datasource}"
         },
-        "definition": "label_values(uptimehub_service_status, agent)",
+        "definition": "label_values(uptimehub_agent_up, agent)",
         "query": {
-          "query": "label_values(uptimehub_service_status, agent)",
+          "query": "label_values(uptimehub_agent_up, agent)",
           "refId": "agent"
         },
         "refresh": 2,
@@ -866,6 +866,89 @@
                 },
                 "1": {
                   "text": "Reporting",
+                  "color": "green",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          },
+          "custom": {
+            "fillOpacity": 80,
+            "lineWidth": 0
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "mergeValues": true,
+        "showValue": "never",
+        "rowHeight": 0.8,
+        "alignValue": "left",
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "state-timeline",
+      "title": "From each place",
+      "description": "Services that are checked from several places, and which place could reach them. One place alone that can't is no outage.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "min by (service_name, agent) (uptimehub_service_place_up{service_group=~\"$group\",agent=~\"$agent\"})",
+          "legendFormat": "{{service_name}} from {{agent}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "Can't reach it",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "Reaches it",
                   "color": "green",
                   "index": 1
                 }

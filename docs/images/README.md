@@ -21,6 +21,7 @@ To refresh them:
 | `status-page.png` | README hero image |
 | `status-page-full.png` | The whole status page |
 | `status-page-branded.png` | The status page with its own name, logo and color |
+| `status-page-de.png`, `status-page-ur.png` | The status page in German and in Urdu |
 | `status-copy.png`, `status-copy-old.png` | The copy of the status page, new and out of date (needs `COPY_URL`) |
 | `subscribe.png`, `admin-subscribers.png` | Signing up for news by email, and who has (needs `MAIL_URL`) |
 | `admin-answer.png`, `admin-bulk.png` | Parts of the services page: what a good answer looks like, and several services at once |

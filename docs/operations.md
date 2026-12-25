@@ -196,6 +196,12 @@ An alert that five people get is often looked at by all five, or by nobody becau
 the page **Incidents**, where alerts lead to, has the button **I'm on it**. Everybody then hears who it is, over the
 same channels, and the incident shows it. It holds for all services of the outage, also for those that fail later.
 
+**A reminder when nobody does:** with `REMIND_AFTER=30m` (Helm: `master.remindAfter`), the team hears again when 30 minutes after the
+alert a service is still down and nobody has pressed the button. After as long again there is another one, three in all. What is due at the same
+moment is one message. There are no reminders during maintenance, and none once somebody has changed the incident's status to
+"Identified" or "Monitoring". The button stops them, and giving the outage back starts them over. It is off
+unless you set it, because it only helps a team that uses the button.
+
 Somebody else can take over, and **Not any more** gives it back. Webhooks don't get these messages, and visitors of the status page don't see
 them. For a sentence to visitors, post an update to the incident.
 

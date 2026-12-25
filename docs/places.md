@@ -54,6 +54,9 @@ where it fails: "Connection refused, from 2 of 3 places. It works from virginia"
 show who can't. After 5 minutes you get one warning, and one more when it is over. If a place can't
 reach several services, they share the warning.
 
+**In Prometheus and Grafana,** `uptimehub_service_place_up` says for each place whether it reaches the service, and the
+[dashboard and the alert rules](prometheus-grafana.md) use it.
+
 **A place that stops reporting** doesn't count until it is back. If no place reports, the service is "unknown".
 
 ## Good to know

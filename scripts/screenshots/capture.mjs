@@ -233,6 +233,7 @@ async function main() {
     if ((await page.request.get(`${BASE_URL}/api/admin/me`)).status() !== 401) throw new Error('Still signed in after signing out');
     await context.addCookies(signedIn.cookies);
 
+    await captureLanguages();
     if (MAIL_URL) await captureNews();
     if (COPY_URL) await captureCopy();
     await capturePhone(signedIn);
@@ -240,7 +241,7 @@ async function main() {
     if (GRAFANA_URL) {
         // Fixed times: the history ends when the workflow made it
         const now = Date.now();
-        await page.setViewportSize({ width: 1600, height: 1440 });
+        await page.setViewportSize({ width: 1600, height: 1960 });
         await page.goto(`${GRAFANA_URL}/d/uptimehub?kiosk&from=${now - 24 * 3600_000}&to=${now - 60_000}`);
         await page.getByText('Orders Database').first().waitFor({ timeout: 60_000 });
         await page.waitForLoadState('networkidle');
@@ -287,6 +288,61 @@ async function captureAnswers() {
     await until('The change was not stored', (s) => s.slow_ms === 2000 && s.header_names.join() === 'Authorization' && s.expect_text === 'Add to basket');
     const removed = await page.request.delete(`${BASE_URL}/api/admin/services/${added.id}`, { headers: { 'X-UptimeHub-Page': '1' } });
     if (!removed.ok()) throw new Error(`The service can't be removed: ${removed.status()}`);
+}
+
+// The status page in the languages of its visitors
+async function captureLanguages() {
+    const desktop = page;
+    const speak = async (language) => {
+        const answer = await desktop.request.put(`${BASE_URL}/api/admin/site`, { headers: { 'X-UptimeHub-Page': '1' }, data: { language } });
+        if (!answer.ok()) throw new Error(`The language can't be ${language}: ${answer.status()}`);
+    };
+    const context = await browser.newContext({
+        viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, colorScheme: 'dark', locale: 'de-AT', timezoneId: 'Europe/Vienna', reducedMotion: 'reduce',
+    });
+    const visitor = page = await context.newPage(); // the one main() leaves a picture of when this fails
+    watchPolicy(visitor);
+    const html = visitor.locator('html');
+    await visitor.goto(`${BASE_URL}/`);
+    await settle(visitor, 'Einige Dienste sind eingeschränkt');
+    const said = `${await html.getAttribute('lang')}, ${await visitor.title()}`;
+    if (said !== 'de, Northsea Shop — Status') throw new Error(`The page is in German, and says: ${said}`);
+    await shot(visitor, 'status-page-de.png');
+
+    // Another one, which the browser remembers
+    const choice = visitor.locator('footer select');
+    await choice.selectOption('ur');
+    await settle(visitor, 'کچھ سروسز میں مسئلہ ہے');
+    await visitor.reload();
+    await settle(visitor, 'کچھ سروسز میں مسئلہ ہے');
+    if (await html.getAttribute('dir') !== 'rtl') throw new Error('Urdu is not from right to left');
+    await shot(visitor, 'status-page-ur.png');
+
+    // Each of them fits on a phone, and into the little room next to a service
+    await visitor.setViewportSize({ width: 390, height: 844 });
+    for (const code of await choice.locator('option').evaluateAll((all) => all.map((o) => o.value))) {
+        await choice.selectOption(code);
+        await visitor.waitForFunction((want) => document.documentElement.lang.startsWith(want), code, { timeout: 30_000 });
+        const tooWide = await visitor.evaluate(() => [
+            ...(document.documentElement.scrollWidth > window.innerWidth ? ['the page'] : []),
+            ...[...document.querySelectorAll('.w-28 > *')].filter((e) => e.getBoundingClientRect().width > 114 || e.scrollWidth > 118).map((e) => e.textContent),
+        ]);
+        if (tooWide.length) throw new Error(`Too wide in ${code}: ${[...new Set(tooWide)].join(', ')}`);
+    }
+    if (MAIL_URL) {
+        await visitor.goto(`${BASE_URL}/subscribe`);
+        await visitor.locator('main select').selectOption('fr');
+        await settle(visitor, 'Adresse e-mail');
+    }
+
+    // The admin chooses one for everybody
+    await speak('es');
+    await visitor.goto(`${BASE_URL}/`);
+    await settle(visitor, 'Algunos servicios funcionan con problemas');
+    if (await choice.count()) throw new Error('Visitors can choose a language although everybody gets the same');
+    await speak('');
+    await context.close();
+    page = desktop;
 }
 
 // Two services get another group at once, and their old ones back

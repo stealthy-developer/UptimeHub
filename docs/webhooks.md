@@ -37,7 +37,7 @@ UptimeHub has no channel for. Add it under **Admin → Alerts** or [in the file]
 
 Fields without a value are left out, except `resolved_at`. New ones can come with any version.
 
-That somebody [is on it](operations.md#who-looks-after-an-outage) is news for people, and isn't sent to webhooks.
+That somebody [is on it](operations.md#who-looks-after-an-outage), or that nobody is, is news for people, and isn't sent to webhooks.
 
 **Your answer:** any status from 200 to 299 means that the message arrived. Otherwise UptimeHub sends it again after
 10 seconds, 1 minute and 5 minutes. The last alerts and what became of them are under **Admin → Alerts**.

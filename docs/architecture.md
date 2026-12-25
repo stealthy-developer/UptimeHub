@@ -166,7 +166,8 @@ restarts. [Webhooks](webhooks.md) get one message for every incident, because pr
 them; `outage_id` tells which belong together.
 
 Somebody can say that they are on it. `taken_by` and `taken_at` are then set on every open incident of the outage, and
-services that fail later in it get them too. Visitors never see that.
+services that fail later in it get them too. Visitors never see that. With `REMIND_AFTER`, the master looks every 30 seconds for
+outages without `taken_by`, and notes with their incidents when it reminded people and how often (`reminded_at`, `reminders`).
 
 ### What changed before an outage
 
@@ -371,7 +372,8 @@ storage service more than that of the device it is read on.
 | Domain names | [`domains`](../master/internal/domains), [`domains.go`](../master/internal/services/domains.go) |
 | Several places | [`places.go`](../master/internal/services/places.go), [`place_warnings.go`](../master/internal/services/place_warnings.go) |
 | Pings | [`checks/checker/ping.go`](../checks/checker/ping.go) |
-| Who is on it | [`master/internal/services/taken.go`](../master/internal/services/taken.go) |
+| Who is on it, and reminders | [`taken.go`](../master/internal/services/taken.go), [`reminders.go`](../master/internal/services/reminders.go) |
+| Languages of the status page | [`languages.ts`](../frontend/src/lib/languages.ts), [`translations.ts`](../frontend/src/lib/translations.ts) |
 | Built-in checks | [`master/internal/services/builtin.go`](../master/internal/services/builtin.go) |
 | Summing up old checks | [`master/internal/services/summary.go`](../master/internal/services/summary.go) |
 | Serving the web pages | [`master/internal/web`](../master/internal/web) |

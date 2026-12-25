@@ -646,6 +646,7 @@ paths:
                 homepage: { type: string, format: uri }
                 color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
                 response_times: { type: boolean, description: Show visitors how fast the services answer }
+                language: { type: string, enum: ["", en, de, es, fr, pt, ar, ur, ja, zh], description: "The language of the page for everybody; empty shows it in the one of each visitor's browser" }
       responses:
         "200":
           description: Saved
@@ -1756,6 +1757,7 @@ components:
         homepage: { type: string }
         color: { type: string, example: "#2563eb" }
         response_times: { type: boolean, description: Visitors see how fast the services answer }
+        language: { type: string, example: de, description: "The language of the page for everybody; empty: the one of each visitor's browser" }
         logo_url: { type: string, description: Empty without a logo }
         copy_url: { type: string, description: The copy of the status page that outlives this server; empty without one }
         emails: { type: boolean, description: Visitors can get news by email }

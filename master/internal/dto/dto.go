@@ -249,7 +249,8 @@ type UpdateSiteRequest struct {
 	Homepage    *string `json:"homepage"`
 	Color       *string `json:"color"`
 
-	ResponseTimes *bool `json:"response_times"`
+	ResponseTimes *bool   `json:"response_times"`
+	Language      *string `json:"language"`
 }
 
 type CreateServiceRequest struct {

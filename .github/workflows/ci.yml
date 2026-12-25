@@ -195,7 +195,7 @@ jobs:
         run: python3 scripts/check-grafana-dashboard.py http://localhost:9090
       - name: Grafana has the dashboard and reaches Prometheus
         run: |
-          curl -fsS http://localhost:3001/api/dashboards/uid/uptimehub | jq -e '.dashboard.panels | length == 10'
+          curl -fsS http://localhost:3001/api/dashboards/uid/uptimehub | jq -e '.dashboard.panels | length == 11'
           uid=$(curl -fsS -u admin:admin http://localhost:3001/api/datasources/name/Prometheus | jq -r .uid)
           curl -fsS -u admin:admin "http://localhost:3001/api/datasources/uid/$uid/health" | jq -e '.status == "OK"'
       - name: Show logs
@@ -208,8 +208,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The first release, and the last one
-        version: ["0.1.1", "1.0.0"]
+        # The first release, the first of 1.x, and the last one
+        version: ["0.1.1", "1.0.0", "1.1.0"]
     steps:
       - uses: actions/checkout@v7
       - name: Upgrade an install with 90 days of checks, and go back

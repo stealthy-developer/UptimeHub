@@ -12,6 +12,7 @@ status_page:
   homepage: https://www.example.com
   color: "#14b8a6"
   response_times: true
+  language: de
 
 services:
   - name: Website

@@ -70,6 +70,10 @@ type Config struct {
 	// together, instead of one for each
 	AlertGrouping bool
 
+	// RemindAfter is how long nobody may look after an outage before the team is
+	// reminded; 0 never does
+	RemindAfter time.Duration
+
 	// CertWarnDays is how many days before a TLS certificate runs out the
 	// first warning goes out; 0 sends none
 	CertWarnDays int
@@ -162,6 +166,7 @@ func Load() *Config {
 		DockerHost:         strings.TrimSpace(env.text("DOCKER_HOST", "")),
 		AgentOfflineAfter:  env.seconds("AGENT_OFFLINE_AFTER", 180),
 		AlertGrouping:      env.yes("ALERT_GROUPING", true),
+		RemindAfter:        env.seconds("REMIND_AFTER", 0),
 		CertWarnDays:       env.number("CERT_WARN_DAYS", 14),
 		DomainWarnDays:     env.number("DOMAIN_WARN_DAYS", 30),
 		TrustedProxies:     trustedProxies(env.text("TRUSTED_PROXIES", "")),
@@ -290,6 +295,9 @@ func (c *Config) Validate() error {
 		if _, port, err := net.SplitHostPort(address); err != nil || port == "" {
 			return fmt.Errorf("INTERNET_CHECK must be false or addresses with a port, such as 1.1.1.1:443, not %q", address)
 		}
+	}
+	if c.RemindAfter > 0 && c.RemindAfter < time.Minute {
+		return fmt.Errorf("REMIND_AFTER must be 1m or more, such as 30m, not %s: a number alone is in seconds", c.RemindAfter)
 	}
 	if err := c.StatusCopy.Validate(); err != nil {
 		return err

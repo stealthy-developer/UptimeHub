@@ -233,6 +233,10 @@ type Incident struct {
 	// the team gets to see it.
 	TakenBy string     `gorm:"type:text;not null" json:"taken_by,omitempty"`
 	TakenAt *time.Time `json:"taken_at,omitempty"`
+	// RemindedAt is when people last heard that nobody does, and Reminders how
+	// often, see services.Reminders
+	RemindedAt *time.Time `json:"-"`
+	Reminders  int        `gorm:"not null" json:"-"`
 
 	// Changes are what happened to the service just before, newest first
 	Changes []Change `gorm:"-" json:"changes,omitempty"`
@@ -347,10 +351,13 @@ type Site struct {
 	Homepage    string `gorm:"type:text;not null;default:''" json:"homepage"`
 	Color       string `gorm:"size:20;not null;default:''" json:"color"` // such as #2563eb
 	// ResponseTimes shows visitors how fast the public services answer
-	ResponseTimes bool      `gorm:"not null" json:"response_times"`
-	Logo          []byte    `gorm:"type:bytea" json:"-"`
-	LogoType      string    `gorm:"size:50;not null;default:''" json:"-"` // its MIME type
-	UpdatedAt     time.Time `json:"-"`
+	ResponseTimes bool `gorm:"not null" json:"response_times"`
+	// Language is one of services.Languages for everybody; empty shows visitors
+	// the page in the language of their browser
+	Language  string    `gorm:"type:text;not null" json:"language"`
+	Logo      []byte    `gorm:"type:bytea" json:"-"`
+	LogoType  string    `gorm:"size:50;not null;default:''" json:"-"` // its MIME type
+	UpdatedAt time.Time `json:"-"`
 }
 
 // Domain is a registered name that services are reached at, see

@@ -6,6 +6,8 @@ import (
 	"net"
 	"net/url"
 	"regexp"
+	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -106,6 +108,10 @@ func ValidateChecks(svc models.Service) error {
 	return checker.ValidateExpectations(svc.ExpectText, svc.StatusCodes, svc.Headers)
 }
 
+// Languages are those that the status page speaks, see
+// frontend/src/lib/languages.ts
+var Languages = []string{"en", "de", "es", "fr", "pt", "ar", "ur", "ja", "zh"}
+
 // ValidateSite tells whether the status page can look like this
 func ValidateSite(site models.Site) error {
 	if utf8.RuneCountInString(site.Title) > 80 {
@@ -116,6 +122,9 @@ func ValidateSite(site models.Site) error {
 	}
 	if site.Color != "" && !siteColor.MatchString(site.Color) {
 		return errors.New("the color must look like #2563eb")
+	}
+	if site.Language != "" && !slices.Contains(Languages, site.Language) {
+		return fmt.Errorf("the language must be one of %s, or empty for the one of each visitor", strings.Join(Languages, ", "))
 	}
 	if site.Homepage != "" {
 		u, err := url.Parse(site.Homepage)

@@ -65,6 +65,7 @@ should follow what you deploy.
 - **A copy that stays up when your server is down:** the status page in cloud storage or a folder, renewed every minute, that says how old it is ([how](docs/status-page-copy.md))
 - **News by email for visitors:** people leave their address on the status page and hear about incidents and maintenance; confirmed by them, stopped with one click ([how](docs/visitor-emails.md))
 - **Response times for visitors,** if you like: how fast each service answered in the last 24 hours
+- **In the visitor's language:** Arabic, Chinese, English, French, German, Japanese, Portuguese, Spanish or Urdu ([how](docs/languages.md))
 - **Badges and a feed:** show the status in a README, and let people follow incidents in a feed reader
 - **Built-in checks:** the server checks websites, APIs and TCP ports itself, no agent needed
 - **Scheduled jobs:** an alert when a backup or another cron job fails, or doesn't run at all ([how](docs/scheduled-jobs.md))
@@ -79,7 +80,7 @@ should follow what you deploy.
 - **Fire drill:** play an outage and see which alerts arrive, and how fast
 - **The reason it's down:** "Connection refused", "HTTP 503" or "TLS certificate expired" in the alert and the incident, with the full error, recent failures and response times on each service's page
 - **Alerts:** email, Slack, Discord, Telegram, Microsoft Teams, ntfy (push on your phone) and [webhooks](docs/webhooks.md), with a test button for each channel
-- **Prometheus and Grafana:** metrics for every service, a ready-made dashboard and alert rules, so Alertmanager can reach PagerDuty, Opsgenie and the rest ([how](docs/prometheus-grafana.md))
+- **Prometheus and Grafana:** metrics for every service and each place that checks it, a ready-made dashboard and alert rules, so Alertmanager can reach PagerDuty, Opsgenie and the rest ([how](docs/prometheus-grafana.md))
 - **Dead agent detection:** an agent that stops reporting is marked offline, its services show "unknown", and you get an alert
 - **Maintenance windows:** no incidents, alerts or downtime while planned work is going on, once or every day, week or month
 - **Broken pages that answer "200 OK":** a check can look for a text on the page, accept only some status codes and send headers such as a login ([how](docs/checks.md#what-a-good-answer-looks-like))
@@ -88,7 +89,7 @@ should follow what you deploy.
 - **Domain warnings:** 30 days, 7 days and 1 day before a domain name runs out ([how](docs/checks.md#domain-names))
 - **DNS checks:** an alert when a record is gone or says something else ([how](docs/checks.md#dns-records))
 - **Checks from several places:** down only when more than half of them can't reach it, and a warning that names the one that can't ([how](docs/places.md))
-- **"I'm on it":** one click tells the team who looks after an outage
+- **"I'm on it":** one click tells the team who looks after an outage, and [a reminder](docs/operations.md#who-looks-after-an-outage), if you like, when nobody does
 - **Pings** for what has neither a page nor an open port ([how](docs/checks.md#pings))
 - **HTTP and TCP checks** with per-service interval, timeout, retries and failure threshold
 - **Many services at once:** pick them in the list, and change their group, interval or agent in one go ([how](docs/checks.md#several-services-at-once))
@@ -104,6 +105,10 @@ should follow what you deploy.
 Give the status page your own name, logo and color:
 
 <img src="docs/images/status-page-branded.png" alt="The status page with the name, logo and color of a made-up shop" width="800">
+
+Visitors read it in [their language](docs/languages.md):
+
+<img src="docs/images/status-page-de.png" alt="The same status page in German" width="800">
 
 And keep a copy of it somewhere else, which people can still read when your server
 is down ([how](docs/status-page-copy.md)):
@@ -383,6 +388,7 @@ values and the file, [stay the same in 1.x](docs/stability.md).
 | `PUBLIC_URL` | empty | Where people open UptimeHub, such as `https://status.example.com`; alerts and emails link to it |
 | `TRUSTED_PROXIES` | private networks | [Proxies](docs/operations.md#behind-a-proxy) whose `X-Forwarded-For` is believed; `none` for nobody |
 | `ALERT_GROUPING` | `true` | One alert for services of an agent that fail together; `false` sends one for each |
+| `REMIND_AFTER` | empty | [Reminds the team](docs/operations.md#who-looks-after-an-outage) when nobody is on an outage this long after the alert, such as `30m` |
 | `CERT_WARN_DAYS` | `14` | Days before a TLS certificate runs out to warn for the first time; `0` turns the warnings off |
 | `DOMAIN_WARN_DAYS` | `30` | The same for [domain names](docs/checks.md#domain-names); `0` asks no registry |
 | `INTERNET_CHECK` | public name servers | Who is asked [whether this server has internet](docs/checks.md#when-your-own-internet-is-down) when a check fails; `false` turns it off |
@@ -415,9 +421,9 @@ itself. The whole HTTP API is described in [docs/openapi.yaml](docs/openapi.yaml
 Ideas for what comes next. Comments and help are welcome, see
 [Contributing](#contributing).
 
-- [ ] Pages in more languages
-- [ ] A reminder when nobody is on an outage after a while
-- [ ] The status of a place in Prometheus and Grafana
+- [ ] Alert channels that only hear about some services
+- [ ] Emails to visitors, and the copy of the status page, in their language
+- [ ] The admin in more languages
 
 ## Contributing
 

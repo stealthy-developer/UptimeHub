@@ -8,6 +8,7 @@ import Logo from '@/components/Logo';
 import StatusCopy from '@/components/StatusCopy';
 import Subscribers from '@/components/Subscribers';
 import { apiErrorMessage, deleteLogo, updateSite, uploadLogo } from '@/lib/api';
+import { languages } from '@/lib/languages';
 import { badgeMarkdown, siteName, type Site } from '@/lib/site';
 import { useSite } from '@/lib/useSite';
 
@@ -39,7 +40,7 @@ export default function StatusPageSettings() {
     const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
         e.preventDefault();
         const f = new FormData(e.currentTarget);
-        save.mutate({ title: f.get('title'), description: f.get('description'), homepage: f.get('homepage'), color, response_times: f.get('response_times') === 'on' });
+        save.mutate({ title: f.get('title'), description: f.get('description'), homepage: f.get('homepage'), color, response_times: f.get('response_times') === 'on', language: f.get('language') });
     };
 
     return (
@@ -90,7 +91,7 @@ export default function StatusPageSettings() {
 
                 {/* Loaded first: the fields only take their first value */}
                 {site?.in_file && (
-                    <p className="text-sm text-slate-400">The name, text, website, color and response times come from the file, so change them there. The logo stays here.</p>
+                    <p className="text-sm text-slate-400">The name, text, website, color, language and response times come from the file, so change them there. The logo stays here.</p>
                 )}
                 {site && !site.in_file && (
                     <form onSubmit={handleSubmit} className="space-y-4">
@@ -113,6 +114,14 @@ export default function StatusPageSettings() {
                             </label>
                             {color && <button type="button" onClick={() => setColor('')} className="text-sm text-slate-400 hover:text-white">Use UptimeHub’s own</button>}
                         </div>
+                        <label className="block text-sm font-medium text-slate-300">
+                            Language of the page
+                            <select name="language" className="input-field mt-1" defaultValue={site.language}>
+                                <option value="">Each visitor’s own</option>
+                                {Object.entries(languages).map(([code, name]) => <option key={code} value={code}>{name}</option>)}
+                            </select>
+                            <span className="block text-xs font-normal text-slate-400 mt-1">Names and what you write stay as they are.</span>
+                        </label>
                         <label className="flex items-center gap-3 text-sm text-slate-300">
                             <input name="response_times" type="checkbox" defaultChecked={site.response_times} className="w-4 h-4 rounded border-slate-600 text-brand-500 focus:ring-brand-500" />
                             Show how fast the services answer

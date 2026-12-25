@@ -174,7 +174,7 @@ func TestExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, row := range []interface{}{
-		&models.Site{ID: models.SiteID, Title: "Acme ${x}", Color: "#2563eb", ResponseTimes: true},
+		&models.Site{ID: models.SiteID, Title: "Acme ${x}", Color: "#2563eb", ResponseTimes: true, Language: "de"},
 		&models.Service{Name: "Shop", Type: "http", URL: "https://shop.example.com/?a=1#b", GroupName: "Storefront", IsPublic: true, AgentID: &self.ID, CheckInterval: 60, Timeout: 10, Retries: 3, FailureThreshold: 3,
 			ExpectText: "Pay ${now}", StatusCodes: "200, 401", SlowMs: 1500, Headers: models.StringMap{"X-Shop-Key": "shop-s3cret"}},
 		&models.Service{Name: "Database", Type: "tcp", URL: "db:5432", AgentID: &prod.ID, CheckInterval: 30, Timeout: 5, Retries: 1, FailureThreshold: 3},
@@ -227,7 +227,7 @@ func TestExport(t *testing.T) {
 	}
 	var site models.Site
 	f.db.First(&site)
-	if site.Title != "Acme ${x}" || !site.ResponseTimes {
+	if site.Title != "Acme ${x}" || !site.ResponseTimes || site.Language != "de" {
 		t.Errorf("site: %+v", site)
 	}
 	var channels []models.NotificationChannel

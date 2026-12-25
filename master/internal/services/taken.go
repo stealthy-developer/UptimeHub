@@ -42,7 +42,8 @@ func TakeIncident(db *gorm.DB, id uuid.UUID, name string, now time.Time) (*model
 		}
 		updates := map[string]interface{}{"taken_by": name, "taken_at": now}
 		if name == "" {
-			updates["taken_at"] = nil
+			// Everybody hears it now, so reminders start over from here
+			updates["taken_at"], updates["reminded_at"], updates["reminders"] = nil, now, 0
 		}
 		if err := query().Updates(updates).Error; err != nil {
 			return err

@@ -31,7 +31,7 @@ func Export(db *gorm.DB) ([]byte, error) {
 	if err := db.Limit(1).Find(&site, "id = ?", models.SiteID).Error; err != nil {
 		return nil, err
 	}
-	if look := (StatusPage{Title: literal(site.Title), Description: literal(site.Description), Homepage: literal(site.Homepage), Color: site.Color, ResponseTimes: site.ResponseTimes}); look != (StatusPage{}) {
+	if look := (StatusPage{Title: literal(site.Title), Description: literal(site.Description), Homepage: literal(site.Homepage), Color: site.Color, ResponseTimes: site.ResponseTimes, Language: site.Language}); look != (StatusPage{}) {
 		file.StatusPage = &look
 	}
 

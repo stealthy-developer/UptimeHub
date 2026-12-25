@@ -7,6 +7,35 @@ All notable changes to UptimeHub are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
+### Upgrade notes
+
+- Nothing has to be changed. The database gets a few columns.
+- **The status page now speaks nine languages,** and shows visitors the first one of their browser that it knows. To keep it in English for
+  everybody, choose English under **Admin → Status page**.
+- **With the alert rules for Prometheus:** there is a new one, `UptimeHubPlaceFailing`, for services that are checked from several places.
+- **Going back to 1.1.0** works. A language in [the file](docs/config-file.md) has to be taken out first.
+
+**Not tried yet:** the translations haven't been read by anybody who grew up with the languages ([you can
+help](docs/languages.md#does-a-sentence-sound-wrong)); and reminders with real accounts of the chat apps. If something doesn't work for you, please
+[tell us](https://github.com/stealthy-developer/UptimeHub/issues).
+
+### Added
+
+- **The status page in the visitor's language** ([how](docs/languages.md)): Arabic, Chinese, English, French, German, Japanese, Portuguese,
+  Spanish and Urdu, also for the page to sign up for news by email. Visitors can choose another one, and you can set one for everybody.
+  The emails, the copy of the page and the admin stay in English.
+- **A reminder when nobody is on an outage** ([how](docs/operations.md#who-looks-after-an-outage)): with `REMIND_AFTER=30m`, the team hears again when
+  nobody has pressed "I'm on it" 30 minutes after the alert, three times at most. It is off unless you set it.
+- **Each place in Prometheus and Grafana** ([how](docs/prometheus-grafana.md#metrics)): `uptimehub_service_place_up` and
+  `uptimehub_service_place_response_time_seconds`, a panel in the dashboard, and an alert rule.
+- In the file and the API: `language` of the status page. In the Helm chart: `master.remindAfter`.
+
+### Fixed
+
+- The browser tab keeps the name of your status page. It could go back to "UptimeHub" when the page loaded fast.
+
 ## [1.1.0] - 2026-12-25
 
 ### Upgrade notes
@@ -628,7 +657,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.11.0...v1.0.0
 [0.11.0]: https://github.com/stealthy-developer/UptimeHub/compare/v0.10.0...v0.11.0

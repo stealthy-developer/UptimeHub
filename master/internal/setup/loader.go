@@ -203,12 +203,12 @@ func applySite(tx *gorm.DB, want models.Site) error {
 		return err
 	}
 	if have.ID == want.ID && have.Title == want.Title && have.Description == want.Description && have.Homepage == want.Homepage && have.Color == want.Color &&
-		have.ResponseTimes == want.ResponseTimes {
+		have.ResponseTimes == want.ResponseTimes && have.Language == want.Language {
 		return nil
 	}
 	return tx.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "id"}},
-		DoUpdates: clause.AssignmentColumns([]string{"title", "description", "homepage", "color", "response_times", "updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"title", "description", "homepage", "color", "response_times", "language", "updated_at"}),
 	}).Create(&want).Error
 }
 

@@ -130,7 +130,7 @@ echo "── Set up from a file"
 rm -rf /tmp/uh-config && mkdir /tmp/uh-config && chmod 755 /tmp/uh-config
 config() { cat > /tmp/uh-config/new && chmod a+r /tmp/uh-config/new && mv /tmp/uh-config/new /tmp/uh-config/uptimehub.yaml; }
 config << 'YAML'
-status_page: { title: Acme }
+status_page: { title: Acme, language: de }
 services:
   - { name: Itself, url: "http://localhost:8080/livez", interval: 5s, public: true }
   - { name: Backup, every: 24h, key: "${BACKUP_KEY}" }
@@ -146,7 +146,7 @@ wait_for "$base" || fail "it did not become ready with a file"
 token=$(sign_in "$base" correct-horse-1)
 service_is Itself up || fail "the service in the file is not checked"
 [ "$(report /ping/a-key-that-is-long-enough)" = 200 ] || fail "the job in the file has another key"
-[ "$(curl -fsS "$base/api/site" | jq -r .title)" = Acme ] || fail "the status page doesn't look as the file says"
+[ "$(curl -fsS "$base/api/site" | jq -r '.title + " " + .language')" = "Acme de" ] || fail "the status page doesn't look as the file says"
 [ "$(api "$base/api/admin/alerts/channels" | jq -r '.[] | .name + " " + .source')" = "Hook file" ] || fail "the alert channel is missing"
 id=$(api "$base/api/admin/services" | jq -r '.[] | select(.name == "Itself") | .id')
 [ "$(report "/api/admin/services/$id" -X DELETE -H "Authorization: Bearer $token")" = 409 ] || fail "what is in the file can be deleted"
@@ -312,7 +312,7 @@ docker network create uh-one-room > /dev/null
 docker network create uh-one-world > /dev/null
 docker run -d --name uh-one-shop --network uh-one-world traefik/whoami > /dev/null
 shop_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "uh-one-world").IPAddress}}' uh-one-shop)
-docker run -d --name uh-one --network uh-one-room -e ADMIN_PASSWORD=correct-horse-1 -p 18082:8080 "$image" > /dev/null
+docker run -d --name uh-one --network uh-one-room -e ADMIN_PASSWORD=correct-horse-1 -e REMIND_AFTER=1m -e METRICS_SERVICES=true -p 18082:8080 "$image" > /dev/null
 docker network connect uh-one-world uh-one
 base=http://localhost:18082
 wait_for "$base" || fail "it did not become ready with two networks"
@@ -352,17 +352,22 @@ sleep 8 # some more failures
 places_say Shop '.service.status == "up" and .places[0].failing_since != null' || fail "one place alone makes the shop go down"
 api "$base/api/admin/services" | jq -e '.[] | select(.name == "Shop") | .failing_from == ["this server"]' > /dev/null || fail "the list doesn't say from where the shop can't be reached"
 api "$base/api/admin/incidents" | jq -e 'all(.[]; .title | startswith("Shop") | not)' > /dev/null || fail "there is an incident for one place"
+seen_from() { curl -fsS "$base/metrics" | sed -nE "s/^uptimehub_service_place_up\{.*service_name=\"Shop\".*agent=\"$1\".*\} ([01])$/\1/p"; }
+[ "$(seen_from Built-in)$(seen_from frankfurt)$(seen_from virginia)" = 011 ] || fail "the metrics don't say who reaches the shop: $(curl -fsS "$base/metrics" | grep _place_up)"
 docker stop uh-one-shop > /dev/null
 service_is Shop down || fail "the shop is not down"
 service_is Pinged down || fail "the ping is not down"
 # The last place may not have looked yet when the incident opens
 [[ "$(cause_of Shop)" =~ "from "(all|"2 of")" 3 places"$ ]] || fail "the incident doesn't say from where: $(cause_of Shop)"
 
-echo "── I'm on it"
+echo "── A reminder, and I'm on it"
+for i in $(seq 1 3); do told "Nobody is on it yet" && break; [ "$i" -lt 3 ] || fail "nobody is reminded of the outage"; done
+sent=$(api "$base/api/admin/alerts/log" | jq -c '[.[] | select(.title | contains("Nobody is on it")) | .channel]')
+[ "$sent" = '["Phone"]' ] || fail "the wrong channels are reminded, or too often: $sent"
 incident=$(api "$base/api/admin/incidents" | jq -r '[.[] | select(.title | startswith("Shop "))][0].id')
 api "$base/api/admin/incidents/$incident/taken" -X POST | jq -e '.taken_by != "" and .taken_at != null' > /dev/null || fail "nobody is on it"
-told "is on it" || fail "the team doesn't hear who is on it"
-sent=$(api "$base/api/admin/alerts/log" | jq -c '[.[] | select(.title | contains("is on it")) | .channel]')
+told "is on it: " || fail "the team doesn't hear who is on it"
+sent=$(api "$base/api/admin/alerts/log" | jq -c '[.[] | select(.title | contains("is on it: ")) | .channel]')
 [ "$sent" = '["Phone"]' ] || fail "the wrong channels hear who is on it: $sent"
 if curl -fsS "$base/api/incidents" | grep -q taken; then fail "visitors see who is on it"; fi
 docker start uh-one-shop > /dev/null

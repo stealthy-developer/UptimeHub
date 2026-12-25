@@ -36,6 +36,38 @@ tests:
         alertname: UptimeHubDown
         exp_alerts: []
 
+  - name: One of three places can't reach a service, and later nobody can
+    interval: 1m
+    input_series:
+      - series: 'uptimehub_service_up{service_id="1",service_name="Shop",agent="eu",agent_group="places"}'
+        values: '1x20 0x20'
+      - series: 'uptimehub_service_place_up{service_id="1",service_name="Shop",agent="eu",agent_group="places"}'
+        values: '1x20 0x20'
+      - series: 'uptimehub_service_place_up{service_id="1",service_name="Shop",agent="us",agent_group="places"}'
+        values: '1x4 0x36'
+      # Another service, during planned work
+      - series: 'uptimehub_service_up{service_id="2",service_name="Blog",agent="eu",agent_group="places"}'
+        values: '1x40'
+      - series: 'uptimehub_service_place_up{service_id="2",service_name="Blog",agent="us",agent_group="places"}'
+        values: '0x40'
+      - series: 'uptimehub_service_in_maintenance{service_id="2",service_name="Blog",agent="eu",agent_group="places"}'
+        values: '1x40'
+    alert_rule_test:
+      - eval_time: 8m
+        alertname: UptimeHubPlaceFailing
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: UptimeHubPlaceFailing
+        exp_alerts:
+          - exp_labels: { severity: warning, service_id: "1", service_name: Shop, agent: us, agent_group: places }
+            exp_annotations:
+              summary: "Shop can't be reached from us"
+              description: "It works from other places, so this is no outage. Its page in the UptimeHub admin says what us gets instead."
+      # The outage has an alert of its own
+      - eval_time: 30m
+        alertname: UptimeHubPlaceFailing
+        exp_alerts: []
+
   - name: One alert for an offline agent, not one per service
     interval: 1m
     input_series:
