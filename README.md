@@ -52,7 +52,7 @@ How it compares with two popular open-source tools:
 | Many clusters, one status page | Yes, one agent per cluster | No | [Experimental](https://github.com/TwiN/gatus#remote-instances-experimental), one Gatus per cluster |
 | Public status page and incidents | Yes | Yes | Yes |
 | Check types | HTTP, TCP, ping, DNS, Docker containers, scheduled jobs | Many | Many |
-| One service checked from several places | Yes, down when most of them agree | No | No |
+| Checks from several places | Yes, on your own servers, and down when most of them agree | One monitor per place, through [Globalping](https://blog.globalping.io/global-monitoring-uptime-kuma-and-globalping/) | One Gatus per place, [experimental](https://github.com/TwiN/gatus#remote-instances-experimental) |
 | Alert channels | 7: email, Slack, Discord, Telegram, Teams, ntfy, webhooks | Many | Many |
 
 If you need many check types today, Uptime Kuma and Gatus are great choices.
