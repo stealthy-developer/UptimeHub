@@ -281,7 +281,7 @@ func (d *demo) seedAgents() error {
 			Token:         randomTokenHash(),
 			Status:        status,
 			LastHeartbeat: &heartbeat,
-			Metadata:      models.JSON{"version": "v1.2.0", "cluster": a.Cluster, "ping": true},
+			Metadata:      models.JSON{"version": "v1.3.0", "cluster": a.Cluster, "ping": true},
 			CreatedAt:     d.now.AddDate(0, -4, 2),
 		}
 		if err := d.db.Create(&agent).Error; err != nil {
@@ -672,6 +672,9 @@ func (d *demo) seedChannels() error {
 				"password": "demo-password", "from": "alerts@example.com", "to": []string{"oncall@example.com"}}},
 		{ID: uuid.New(), Name: "Incident bot", Type: "webhook", Enabled: true,
 			Config: models.JSON{"url": "https://bots.example.com/uptimehub"}},
+		{ID: uuid.New(), Name: "Shop team", Type: "teams", Enabled: true,
+			Config:     models.JSON{"webhook_url": "https://teams.example.com/workflows/demo"},
+			OnlyGroups: models.StringList{"Storefront"}, OnlyServices: models.UUIDArray{d.services["Payments Webhooks"]}},
 	}
 	for i := range channels {
 		if err := d.db.Create(&channels[i]).Error; err != nil {
@@ -708,9 +711,10 @@ func (d *demo) seedChannels() error {
 // seedSubscribers adds visitors who get news by email. They have had all of it,
 // and example.com takes no mail anyway.
 func (d *demo) seedSubscribers() error {
+	languages := []string{"en", "de", "fr"}
 	for i, email := range []string{"dana@example.com", "it-desk@example.com", "robin@example.com"} {
 		at := d.now.AddDate(0, 0, -9*(i+1))
-		row := models.Subscriber{ID: uuid.New(), Email: email, Token: randomToken(), ConfirmedAt: &at, AskedAt: at, MailedAt: &d.now, CreatedAt: at}
+		row := models.Subscriber{ID: uuid.New(), Email: email, Language: languages[i], Token: randomToken(), ConfirmedAt: &at, AskedAt: at, MailedAt: &d.now, CreatedAt: at}
 		if err := d.db.Create(&row).Error; err != nil {
 			return fmt.Errorf("subscriber %s: %w", email, err)
 		}

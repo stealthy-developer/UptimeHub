@@ -135,7 +135,7 @@ services:
   - { name: Itself, url: "http://localhost:8080/livez", interval: 5s, public: true }
   - { name: Backup, every: 24h, key: "${BACKUP_KEY}" }
 alerts:
-  - { name: Hook, type: webhook, config: { url: "${HOOK_URL}" } }
+  - { name: Hook, type: webhook, config: { url: "${HOOK_URL}" }, only_services: [Backup] }
 YAML
 docker run --rm -i "$image" check-config - < /tmp/uh-config/uptimehub.yaml || fail "check-config finds mistakes in a good file"
 echo 'services: [{ name: Shop, ulr: "https://shop.example.com" }]' | docker run --rm -i "$image" check-config - 2> /tmp/uh-answer && fail "check-config takes a bad file"
@@ -148,6 +148,8 @@ service_is Itself up || fail "the service in the file is not checked"
 [ "$(report /ping/a-key-that-is-long-enough)" = 200 ] || fail "the job in the file has another key"
 [ "$(curl -fsS "$base/api/site" | jq -r '.title + " " + .language')" = "Acme de" ] || fail "the status page doesn't look as the file says"
 [ "$(api "$base/api/admin/alerts/channels" | jq -r '.[] | .name + " " + .source')" = "Hook file" ] || fail "the alert channel is missing"
+backup=$(api "$base/api/admin/services" | jq -r '.[] | select(.name == "Backup") | .id')
+[ "$(api "$base/api/admin/alerts/channels" | jq -r '.[0].only_services | join(" ")')" = "$backup" ] || fail "the alert channel hears about something else than the file says"
 id=$(api "$base/api/admin/services" | jq -r '.[] | select(.name == "Itself") | .id')
 [ "$(report "/api/admin/services/$id" -X DELETE -H "Authorization: Bearer $token")" = 409 ] || fail "what is in the file can be deleted"
 api "$base/api/admin/config-file/export" | docker run --rm -i "$image" check-config - || fail "the exported file has mistakes"
@@ -334,6 +336,12 @@ add Shop http "http://$shop_ip/" "{\"also_from\": [\"$frankfurt\", \"$virginia\"
 add Pinged ping "$shop_ip" "{\"also_from\": [\"$frankfurt\"]}"
 api "$base/api/admin/alerts/channels" -o /dev/null -d "{\"name\":\"Phone\",\"type\":\"ntfy\",\"enabled\":true,\"config\":{\"server\":\"http://uh-one-inbox\",\"topic\":\"ops\"}}"
 api "$base/api/admin/alerts/channels" -o /dev/null -d '{"name":"Program","type":"webhook","enabled":true,"config":{"url":"http://uh-one-inbox/"}}'
+# Two teams: one hears about the shop only, and one about a group where nothing goes down
+add Itself http http://localhost:8080/livez '{"group_name": "Office"}'
+shop=$(api "$base/api/admin/services" | jq -r '.[] | select(.name == "Shop") | .id')
+team() { api "$base/api/admin/alerts/channels" -o /dev/null -d "{\"name\":\"$1\",\"type\":\"ntfy\",\"enabled\":true,\"config\":{\"server\":\"http://uh-one-inbox\",\"topic\":\"team\"},$2}"; }
+team "Shop team" "\"only_services\":[\"$shop\"]"
+team "Office team" '"only_groups":["Office"]'
 docker run -d --name uh-one-inbox --network uh-one-room traefik/whoami > /dev/null
 code=$(curl -s -o /tmp/uh-answer -w '%{http_code}' -H "Authorization: Bearer $token" -H 'Content-Type: application/json' "$base/api/admin/services" \
   -d "{\"name\":\"Quiet\",\"type\":\"ping\",\"url\":\"$shop_ip\",\"agent_id\":\"$(agent_id quiet)\"}")
@@ -362,17 +370,20 @@ service_is Pinged down || fail "the ping is not down"
 
 echo "── A reminder, and I'm on it"
 for i in $(seq 1 3); do told "Nobody is on it yet" && break; [ "$i" -lt 3 ] || fail "nobody is reminded of the outage"; done
-sent=$(api "$base/api/admin/alerts/log" | jq -c '[.[] | select(.title | contains("Nobody is on it")) | .channel]')
-[ "$sent" = '["Phone"]' ] || fail "the wrong channels are reminded, or too often: $sent"
+sent=$(api "$base/api/admin/alerts/log" | jq -c '[.[] | select(.title | contains("Nobody is on it")) | .channel] | sort')
+[ "$sent" = '["Phone","Shop team"]' ] || fail "the wrong channels are reminded, or too often: $sent"
 incident=$(api "$base/api/admin/incidents" | jq -r '[.[] | select(.title | startswith("Shop "))][0].id')
 api "$base/api/admin/incidents/$incident/taken" -X POST | jq -e '.taken_by != "" and .taken_at != null' > /dev/null || fail "nobody is on it"
 told "is on it: " || fail "the team doesn't hear who is on it"
-sent=$(api "$base/api/admin/alerts/log" | jq -c '[.[] | select(.title | contains("is on it: ")) | .channel]')
-[ "$sent" = '["Phone"]' ] || fail "the wrong channels hear who is on it: $sent"
+sent=$(api "$base/api/admin/alerts/log" | jq -c '[.[] | select(.title | contains("is on it: ")) | .channel] | sort')
+[ "$sent" = '["Phone","Shop team"]' ] || fail "the wrong channels hear who is on it: $sent"
 if curl -fsS "$base/api/incidents" | grep -q taken; then fail "visitors see who is on it"; fi
 docker start uh-one-shop > /dev/null
 service_is Shop up || fail "the shop is not up again"
 [ "$(report "/api/admin/incidents/$incident/taken" -X POST -H "Authorization: Bearer $token")" = 409 ] || fail "somebody can look after what is over"
+sent=$(api "$base/api/admin/alerts/log" | jq -c '[.[] | {channel, title}]')
+jq -e 'any(.[]; .channel == "Phone" and (.title | test("Pinged|2 services"))) and any(.[]; .channel == "Shop team" and (.title | contains("Shop")))' <<< "$sent" > /dev/null || fail "a team hears nothing: $sent"
+jq -e 'all(.[]; .channel != "Office team" and (.channel != "Shop team" or (.title | test("Pinged|services") | not)))' <<< "$sent" > /dev/null || fail "a team hears about the services of others: $sent"
 docker rm -f uh-one uh-one-shop uh-one-inbox uh-one-frankfurt uh-one-virginia uh-one-quiet > /dev/null
 docker network rm uh-one-room uh-one-world > /dev/null
 
@@ -393,8 +404,8 @@ letter() { # words in the subject: waits for the email to the visitor
   done
   return 1
 }
-visitor "" '{"email":"Visitor@example.com"}' || fail "nobody can sign up"
-letter "Confirm that you want news" || fail "the email with the link did not arrive"
+visitor "" '{"email":"Visitor@example.com","language":"de"}' || fail "nobody can sign up"
+letter "Bitte bestätigen" || fail "the email with the link did not arrive"
 link=$(curl -fsS "$inbox/api/v1/message/$id" | jq -r .Text | grep -oE 'confirm=[0-9a-f]{64}' | cut -d= -f2)
 visitor /confirm "{\"token\":\"$link\"}" || fail "the link does not work"
 for service in Shop:true Payroll:false; do
@@ -403,7 +414,7 @@ for service in Shop:true Payroll:false; do
 done
 letter Shop 240 || fail "the visitor hears nothing about the incident"
 curl -fsS "$inbox/api/v1/message/$id" | jq -r .Text > /tmp/uh-answer
-grep -q "Shop was detected as down" /tmp/uh-answer || fail "the email doesn't say what happened: $(cat /tmp/uh-answer)"
+grep -q "Shop ist ausgefallen" /tmp/uh-answer || fail "the email doesn't say what happened, in German: $(cat /tmp/uh-answer)"
 if curl -fsS "$inbox/api/v1/messages" | grep -q Payroll || grep -q "Payroll\|18089" /tmp/uh-answer; then fail "the email tells too much"; fi
 leave=$(curl -fsS "$inbox/api/v1/message/$id/headers" | jq -r '."List-Unsubscribe"[0]' | tr -d '<>')
 curl -fsS -o /dev/null "$leave" -d 'List-Unsubscribe=One-Click' || fail "the unsubscribe button of mail programs does not work"
@@ -449,7 +460,7 @@ docker rm -f uh-one > /dev/null
 page=$(curl -fsS -D /tmp/copy-headers "$storage/status/index.html") || fail "the copy is gone with the server" uh-one-storage
 grep -qi '^content-type: text/html' /tmp/copy-headers || fail "browsers would download the copy" uh-one-storage
 grep -qi '^cache-control: public, max-age=30' /tmp/copy-headers || fail "caches may keep the copy for long" uh-one-storage
-grep -q "All Systems Operational" <<< "$page" && grep -q ">Shop<" <<< "$page" || fail "the copy doesn't show the public service" uh-one-storage
+grep -q "data-t=operational>" <<< "$page" && grep -q ">Shop<" <<< "$page" || fail "the copy doesn't show the public service" uh-one-storage
 if grep -q "Payroll\|localhost" <<< "$page"; then fail "the copy tells too much" uh-one-storage; fi
 echo "the copy has $(wc -c <<< "$page") bytes"
 with_copy not-the-secret

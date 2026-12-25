@@ -60,7 +60,8 @@ This is separate from the email channel under **Admin → Alerts**, which is for
 - Your own words. What you write under **Admin → Incidents** and **Maintenance** goes out
   as you wrote it.
 
-The emails are plain text, with times in UTC.
+The emails are plain text, with times in UTC, and in [the language](languages.md) that the page had when the visitor signed up. If you
+chose one language for everybody, they are in that one. Your own words stay as you wrote them.
 
 ## Addresses
 

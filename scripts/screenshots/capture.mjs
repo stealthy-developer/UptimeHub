@@ -177,6 +177,8 @@ async function main() {
     await settle(page, 'Push messages on your phone');
     await shot(page, 'admin-new-channel.png');
 
+    await captureScope();
+
     // The fire drill, before it starts
     await page.goto(`${BASE_URL}/admin/settings/alerts`);
     await settle(page, 'Start fire drill');
@@ -333,6 +335,17 @@ async function captureLanguages() {
         await visitor.goto(`${BASE_URL}/subscribe`);
         await visitor.locator('main select').selectOption('fr');
         await settle(visitor, 'Adresse e-mail');
+        // The email is in the language of the page
+        await visitor.locator('input[name="email"]').fill('visiteur@example.com');
+        await visitor.getByRole('button', { name: 'M’envoyer le lien de confirmation' }).click();
+        await settle(visitor, 'Consultez votre boîte de réception');
+        for (let i = 0; ; i++) {
+            const { messages } = await (await visitor.request.get(`${MAIL_URL}/api/v1/messages`)).json();
+            const mail = messages.find((m) => m.To[0].Address === 'visiteur@example.com');
+            if (mail?.Subject.startsWith('Confirmez que vous voulez')) break;
+            if (mail || i === 30) throw new Error(`The email in French: ${mail?.Subject}`);
+            await visitor.waitForTimeout(500);
+        }
     }
 
     // The admin chooses one for everybody
@@ -343,6 +356,61 @@ async function captureLanguages() {
     await speak('');
     await context.close();
     page = desktop;
+}
+
+// A channel for one team: what the form asks, and what the admin says when
+// nobody would hear about a service
+async function captureScope() {
+    const channels = async () => (await page.request.get(`${BASE_URL}/api/admin/alerts/channels`)).json();
+    const change = async (channel, data) => {
+        const answer = await page.request.put(`${BASE_URL}/api/admin/alerts/channels/${channel.id}`, { headers: { 'X-UptimeHub-Page': '1' }, data });
+        if (!answer.ok()) throw new Error(`The channel can't be changed: ${answer.status()}`);
+    };
+    await page.goto(`${BASE_URL}/admin/settings/alerts`);
+    await settle(page, 'Only hears about the group Storefront, and Payments Webhooks');
+    await page.getByRole('button', { name: 'New Channel' }).click();
+    await page.getByRole('button', { name: 'Discord' }).click();
+    await page.locator('input[name="name"]').fill('Platform team');
+    await page.locator('input[name="webhook_url"]').fill('https://discord.example.com/api/webhooks/demo');
+    await page.getByLabel('Only some services').check();
+    await page.getByRole('button', { name: 'Save Channel' }).click();
+    await page.getByText('Pick a group or a service').waitFor(); // and not everything, in silence
+    await page.getByLabel('Platform', { exact: true }).check();
+    await page.getByLabel('Orders Database').check();
+    await settle(page, 'What it hears about');
+    await shot(page.locator('fieldset', { hasText: 'What it hears about' }), 'admin-scope.png');
+    await page.getByRole('button', { name: 'Save Channel' }).click();
+    await page.getByText('Only hears about the group Platform, and Orders Database').waitFor();
+    const all = await channels();
+    const added = all.find((c) => c.name === 'Platform team');
+    if (added.only_groups.join() !== 'Platform' || added.only_services.length !== 1) throw new Error(`Stored: ${JSON.stringify(added)}`);
+
+    // Changing something else keeps the choice
+    const card = page.locator('.glass-card', { has: page.getByRole('heading', { name: 'Platform team' }) });
+    await card.getByTitle('Edit').click();
+    await page.locator('input[name="name"]').fill('Platform');
+    await page.getByRole('button', { name: 'Save Channel' }).click();
+    await page.getByRole('heading', { name: 'Platform', exact: true }).waitFor();
+    const renamed = (await channels()).find((c) => c.id === added.id);
+    if (renamed.only_groups.join() !== 'Platform' || renamed.only_services.length !== 1) throw new Error(`After a change: ${JSON.stringify(renamed)}`);
+
+    // Without a channel for everything, some services are left over
+    const everything = all.filter((c) => !c.only_groups.length && !c.only_services.length);
+    for (const channel of everything) await change(channel, { enabled: false });
+    for (const place of ['/admin', '/admin/services', '/admin/settings/alerts']) {
+        await page.goto(`${BASE_URL}${place}`);
+        await settle(page, 'No alert channel hears about');
+    }
+    await page.goto(`${BASE_URL}/admin/services`);
+    await settle(page, 'Grafana');
+    await shot(page.getByRole('status').filter({ hasText: 'No alert channel hears about' }), 'admin-unheard.png');
+    await page.getByRole('link', { name: 'Grafana' }).click();
+    await settle(page, 'No alert channel hears about it');
+    for (const channel of everything) await change(channel, { enabled: true });
+    const removed = await page.request.delete(`${BASE_URL}/api/admin/alerts/channels/${added.id}`, { headers: { 'X-UptimeHub-Page': '1' } });
+    if (!removed.ok()) throw new Error(`The channel can't be removed: ${removed.status()}`);
+    await page.reload();
+    await settle(page, 'Alerts go to ');
 }
 
 // Two services get another group at once, and their old ones back
@@ -427,6 +495,7 @@ async function captureNews() {
         if (mail) text = (await (await page.request.get(`${MAIL_URL}/api/v1/message/${mail.ID}`)).json()).Text;
         else await page.waitForTimeout(500);
     }
+    if (!text.includes('press the button to confirm it')) throw new Error(`The email isn't in English: ${text}`);
     const link = /https?:\S+\/subscribe\?confirm=\w+/.exec(text)?.[0];
     if (!link) throw new Error(`No link to confirm in the email: ${text}`);
     await page.goto(link);
@@ -478,7 +547,7 @@ async function captureCopy() {
     await copy.goto(COPY_URL);
     await copy.getByRole('heading', { name: 'Northsea Shop' }).waitFor();
     await copy.getByText('less than 2 minutes ago').waitFor();
-    if (await copy.getByText('If that is more than').isVisible()) throw new Error('The copy leaves it to people to judge its age');
+    if (await copy.getByText('If that was a while ago').isVisible()) throw new Error('The copy leaves it to people to judge its age');
     await copy.getByText('Partial Service Degradation').waitFor();
     if (await copy.locator('time', { hasText: 'UTC' }).count()) throw new Error('The copy shows UTC');
     await isOld(copy, false, 'when it is new');
@@ -516,7 +585,9 @@ async function captureCopy() {
     await copy.route(COPY_URL, outage);
     await copy.goto(COPY_URL);
     await isOld(copy, true, 'after 20 minutes');
-    await copy.getByText('Current status unknown').waitFor();
+    await copy.getByRole('heading', { name: 'Status Unknown' }).waitFor();
+    await copy.getByText('This page is out of date.').waitFor();
+    await copy.getByText('(20 minutes ago)').waitFor();
     if (await copy.getByText('Partial Service Degradation').isVisible()) throw new Error('An old copy still says how things are');
     await shot(copy, 'status-copy-old.png');
     await context.close();
@@ -524,13 +595,67 @@ async function captureCopy() {
     // On a phone, and without scripts
     ({ context, copy } = await open({ viewport: { width: 390, height: 844 }, isMobile: true, javaScriptEnabled: false }));
     await copy.goto(COPY_URL);
-    await copy.getByText('If that is more than 5 minutes ago').waitFor();
+    await copy.getByText('If that was a while ago').waitFor();
+    await copy.getByText('Partial Service Degradation').waitFor();
     await context.close();
     ({ context, copy } = await open({ viewport: { width: 390, height: 844 }, isMobile: true }));
     await copy.goto(COPY_URL);
     const extra = await copy.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     if (extra > 0) throw new Error(`The copy is ${extra}px wider than a phone`);
     await context.close();
+
+    // In the language of the reader's browser, also after it was renewed, and
+    // when it is old
+    ({ context, copy } = await open({ locale: 'de-AT' }));
+    await copy.clock.install();
+    await copy.goto(COPY_URL);
+    await copy.getByRole('heading', { name: 'Einige Dienste sind eingeschränkt' }).waitFor();
+    await copy.getByText('vor weniger als 2 Minuten').waitFor();
+    if (await copy.title() !== 'Northsea Shop — Status' || await copy.locator('html').getAttribute('lang') !== 'de') throw new Error('The copy isn’t in German');
+    const renewed = copy.waitForResponse(COPY_URL);
+    await copy.clock.runFor(61_000);
+    await renewed;
+    await copy.waitForTimeout(500);
+    await copy.getByRole('heading', { name: 'Einige Dienste sind eingeschränkt' }).waitFor();
+    if (await copy.getByText('Past Incidents').count()) throw new Error('The copy is in English again after it was renewed');
+    await context.close();
+    ({ context, copy } = await open({ locale: 'ur-PK' }));
+    await copy.route(COPY_URL, outage);
+    await copy.goto(COPY_URL);
+    await isOld(copy, true, 'in Urdu');
+    await copy.getByText('یہ صفحہ پرانا ہو چکا ہے۔').waitFor();
+    if (await copy.locator('html').getAttribute('dir') !== 'rtl') throw new Error('The copy in Urdu is not from right to left');
+    await shot(copy, 'status-copy-ur.png');
+    await context.close();
+    for (const locale of ['en-GB', 'de', 'es', 'fr', 'pt-BR', 'ar', 'ur', 'ja', 'zh-CN']) {
+        ({ context, copy } = await open({ locale, viewport: { width: 390, height: 844 }, isMobile: true }));
+        await copy.goto(COPY_URL);
+        await copy.locator('#page.sure').waitFor();
+        const wrong = await copy.evaluate(() => [
+            ...(document.documentElement.scrollWidth > window.innerWidth ? ['too wide'] : []),
+            ...(document.documentElement.lang === navigator.language.split('-')[0] || document.documentElement.lang === 'zh-Hans' ? [] : [`lang is ${document.documentElement.lang}`]),
+            ...[...document.querySelectorAll('[data-t]')].filter((e) => !e.textContent.trim() || /[{}]|undefined/.test(e.textContent)).map((e) => `${e.dataset.t}: "${e.textContent}"`),
+            ...[...document.querySelectorAll('[data-label]')].filter((e) => /[{}]|null/.test(e.getAttribute('aria-label'))).map((e) => e.getAttribute('aria-label')),
+        ]);
+        if (wrong.length) throw new Error(`The copy in ${locale}: ${[...new Set(wrong)].join(', ')}`);
+        await context.close();
+    }
+
+    // One for everybody, also where scripts don't run
+    const speak = async (language) => {
+        const answer = await page.request.put(`${BASE_URL}/api/admin/site`, { headers: { 'X-UptimeHub-Page': '1' }, data: { language } });
+        const again = await page.request.post(`${BASE_URL}/api/admin/status-copy`, { headers: { 'X-UptimeHub-Page': '1' } });
+        if (!answer.ok() || !again.ok()) throw new Error(`The copy can't be in ${language}: ${answer.status()}, ${again.status()}`);
+    };
+    await speak('es');
+    for (const javaScriptEnabled of [true, false]) {
+        ({ context, copy } = await open({ javaScriptEnabled }));
+        await copy.goto(COPY_URL);
+        await copy.getByRole('heading', { name: 'Algunos servicios funcionan con problemas' }).waitFor();
+        if (await copy.getByText('Partial Service Degradation').count()) throw new Error('The copy is in English although everybody gets Spanish');
+        await context.close();
+    }
+    await speak('');
 }
 
 // The admin pages on a phone. Fails when a page is wider than the screen,

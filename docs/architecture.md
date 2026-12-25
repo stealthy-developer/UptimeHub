@@ -373,7 +373,9 @@ storage service more than that of the device it is read on.
 | Several places | [`places.go`](../master/internal/services/places.go), [`place_warnings.go`](../master/internal/services/place_warnings.go) |
 | Pings | [`checks/checker/ping.go`](../checks/checker/ping.go) |
 | Who is on it, and reminders | [`taken.go`](../master/internal/services/taken.go), [`reminders.go`](../master/internal/services/reminders.go) |
+| What a channel hears about | [`models.go`](../master/internal/models/models.go) (`Hears`), [`notifier.go`](../master/internal/notifier/notifier.go), [`scope.ts`](../frontend/src/lib/scope.ts) |
 | Languages of the status page | [`languages.ts`](../frontend/src/lib/languages.ts), [`translations.ts`](../frontend/src/lib/translations.ts) |
+| Languages of the emails and the copy | [`master/internal/languages`](../master/internal/languages) |
 | Built-in checks | [`master/internal/services/builtin.go`](../master/internal/services/builtin.go) |
 | Summing up old checks | [`master/internal/services/summary.go`](../master/internal/services/summary.go) |
 | Serving the web pages | [`master/internal/web`](../master/internal/web) |

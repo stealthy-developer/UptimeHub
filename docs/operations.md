@@ -190,6 +190,22 @@ status.example.com {
   on the same site (`status.example.com` and `api.example.com` are), and in
   `CORS_ORIGINS`.
 
+## A channel for each team
+
+An alert channel hears about everything. When two teams share one UptimeHub, choose **Only some services** in the channel under **Admin → Alerts**,
+and pick groups, single services or both. Services that join a group later are included.
+
+- **In an outage of several services,** each team only reads about its own ones. The same goes for reminders, warnings and "I'm on it".
+- **News about UptimeHub itself,** such as a copy of the status page that fails, goes to the channels that hear about everything.
+  When there is none, it goes to all of them.
+- **When an agent goes offline,** the channels hear it that have a service there.
+- **When nobody would hear about a service,** the admin says so on its first page, and the page of each service says where its alerts go.
+  It is simplest to keep one channel for everything.
+
+A channel can also be limited [in the file](config-file.md#alerts).
+
+![The part of the channel form where you choose what it hears about](images/admin-scope.png)
+
 ## Who looks after an outage
 
 An alert that five people get is often looked at by all five, or by nobody because each thinks that somebody else does. So
