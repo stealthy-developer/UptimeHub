@@ -7,6 +7,7 @@ import (
 	"time"
 
 	yaml "github.com/goccy/go-yaml"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
 
 	checks "github.com/stealthy-developer/UptimeHub/checks/checker"
@@ -59,13 +60,18 @@ func Export(db *gorm.DB) ([]byte, error) {
 	if err := db.Order("name, created_at").Find(&channels).Error; err != nil {
 		return nil, err
 	}
+	// Channels can be limited to services that agents found too
+	var all []models.Service
+	if err := db.Select("id", "name").Find(&all).Error; err != nil {
+		return nil, err
+	}
 	named := map[string]bool{}
 	for _, channel := range channels {
 		if named[channel.Name] {
 			continue // the file takes the first; the other stays in the admin
 		}
 		named[channel.Name] = true
-		file.Alerts = append(file.Alerts, exportChannel(channel))
+		file.Alerts = append(file.Alerts, exportChannel(channel, all))
 	}
 
 	data, err := yaml.MarshalWithOptions(file, yaml.IndentSequence(true))
@@ -160,8 +166,12 @@ func variableFor(names ...string) string {
 	return "${" + strings.Trim(notInVariable.ReplaceAllString(name, "_"), "_") + "}"
 }
 
-func exportChannel(channel models.NotificationChannel) Alert {
-	a := Alert{Name: channel.Name, Type: channel.Type, Config: map[string]interface{}{}}
+// exportChannel writes a channel. all are the services that there are.
+func exportChannel(channel models.NotificationChannel, all []models.Service) Alert {
+	a := Alert{Name: channel.Name, Type: channel.Type, Config: map[string]interface{}{}, OnlyGroups: channel.OnlyGroups}
+	for _, id := range channel.OnlyServices {
+		a.OnlyServices = append(a.OnlyServices, callService(id, all))
+	}
 	if !channel.Enabled {
 		a.Enabled = &channel.Enabled
 	}
@@ -189,6 +199,26 @@ func exportChannel(channel models.NotificationChannel) Alert {
 		}
 	}
 	return a
+}
+
+// callService returns the name of a service, or its ID when others have that
+// name too, and when it is gone
+func callService(id uuid.UUID, all []models.Service) string {
+	name, same := "", 0
+	for _, svc := range all {
+		if svc.ID == id {
+			name = svc.Name
+		}
+	}
+	for _, svc := range all {
+		if svc.Name == name {
+			same++
+		}
+	}
+	if name == "" || same > 1 {
+		return id.String()
+	}
+	return name
 }
 
 // literal keeps ${...} in a text from being taken for a variable

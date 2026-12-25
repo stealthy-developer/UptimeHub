@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/stealthy-developer/UptimeHub/master/internal/domains"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
@@ -111,7 +113,11 @@ func TestDomainAlert(t *testing.T) {
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	at := func(name string, days int, usedBy ...string) dueDomain {
 		expires := now.AddDate(0, 0, days).Add(time.Hour)
-		return dueDomain{models.Domain{Name: name, ExpiresAt: &expires}, usedBy}
+		var users []models.Service
+		for _, user := range usedBy {
+			users = append(users, models.Service{ID: uuid.New(), Name: user})
+		}
+		return dueDomain{models.Domain{Name: name, ExpiresAt: &expires}, users}
 	}
 	one := domainAlert([]dueDomain{at("example.com", 30, "Blog", "Shop")}, now)
 	if one.Severity != "minor" || !strings.Contains(one.Description, "Registered until: Jan 23, 2027\nUsed by: Blog, Shop") {

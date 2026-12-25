@@ -84,16 +84,26 @@ type Alert struct {
 	Type    string                 `yaml:"type"`
 	Enabled *bool                  `yaml:"enabled,omitempty"`
 	Config  map[string]interface{} `yaml:"config"`
+
+	// What it hears about: services in these groups, and these services by
+	// their name or ID. Everything without any.
+	OnlyGroups   []string `yaml:"only_groups,omitempty"`
+	OnlyServices []string `yaml:"only_services,omitempty"`
 }
 
 // Plan is a file that has been checked, ready to be applied
 type Plan struct {
 	Site     *models.Site
 	Services []plannedService
-	Channels []models.NotificationChannel
+	Channels []plannedChannel
 	// Missing are environment variables that the file asks for and that are
 	// not set
 	Missing []string
+}
+
+type plannedChannel struct {
+	models.NotificationChannel
+	services []string // names or IDs of the only ones it hears about
 }
 
 type plannedService struct {
@@ -301,7 +311,7 @@ func (c *checker) expectations(where string, s Service, svc *models.Service) {
 	}
 }
 
-func (c *checker) alert(where string, a Alert) models.NotificationChannel {
+func (c *checker) alert(where string, a Alert) plannedChannel {
 	channel := models.NotificationChannel{
 		Name: strings.TrimSpace(a.Name), Type: strings.ToLower(strings.TrimSpace(a.Type)),
 		Enabled: a.Enabled == nil || *a.Enabled, Source: models.SourceFile, Config: models.JSON{},
@@ -315,7 +325,18 @@ func (c *checker) alert(where string, a Alert) models.NotificationChannel {
 	if err := notifier.CheckConfig(channel.Type, channel.Config); err != nil {
 		c.problem(where, "%v", err)
 	}
-	return channel
+	var err error
+	if channel.OnlyGroups, err = services.CheckGroups(a.OnlyGroups); err != nil {
+		c.problem(where, "only_groups: %v", err)
+	}
+	only := make([]string, 0, len(a.OnlyServices))
+	for _, name := range a.OnlyServices {
+		if name = strings.TrimSpace(name); name == "" {
+			c.problem(where, "only_services has an empty name")
+		}
+		only = append(only, name)
+	}
+	return plannedChannel{NotificationChannel: channel, services: only}
 }
 
 // ─── Values ─────────────────────────────────────────────────────────

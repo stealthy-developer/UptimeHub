@@ -10,7 +10,9 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
-func (s *sent) NotifyTeam(message *models.Incident) { s.Notify(message, nil) }
+func (s *sent) NotifyTeam(svcs []models.Service, write func([]models.Service) *models.Incident) {
+	s.NotifyAbout(svcs, write)
+}
 
 func TestReminders(t *testing.T) {
 	o := newOutageTest(t, "uptimehub_services_reminders", true)

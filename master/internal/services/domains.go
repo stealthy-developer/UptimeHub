@@ -94,18 +94,18 @@ func DomainOf(svc models.Service) string {
 
 type dueDomain struct {
 	models.Domain
-	usedBy []string // names of services
+	usedBy []models.Service
 }
 
 func (w *DomainWarnings) look(ctx context.Context, now time.Time) error {
 	var svcs []models.Service
-	if err := w.db.Select("name", "type", "url").Where("agent_id IS NOT NULL").Order("name").Find(&svcs).Error; err != nil {
+	if err := w.db.Select("id", "name", "group_name", "type", "url").Where("agent_id IS NOT NULL").Order("name").Find(&svcs).Error; err != nil {
 		return err
 	}
-	usedBy := map[string][]string{}
+	usedBy := map[string][]models.Service{}
 	for _, svc := range svcs {
 		if name := DomainOf(svc); name != "" {
-			usedBy[name] = append(usedBy[name], svc.Name)
+			usedBy[name] = append(usedBy[name], svc)
 		}
 	}
 
@@ -160,9 +160,31 @@ func (w *DomainWarnings) look(ctx context.Context, now time.Time) error {
 	}
 	if len(due) > 0 {
 		log.Printf("🌐 %d domain names run out soon", len(due))
-		w.alerts.NotifyOnce(domainAlert(due, now))
+		var all []models.Service
+		for _, d := range due {
+			all = append(all, d.usedBy...)
+		}
+		w.alerts.NotifyAbout(all, func(svcs []models.Service) *models.Incident { return domainAlert(domainsOf(svcs, due), now) })
 	}
 	return nil
+}
+
+// domainsOf returns the domains that these services use, without the others
+// that use them too
+func domainsOf(svcs []models.Service, due []dueDomain) []dueDomain {
+	var out []dueDomain
+	for _, d := range due {
+		var users []models.Service
+		for _, user := range d.usedBy {
+			if slices.ContainsFunc(svcs, func(svc models.Service) bool { return svc.ID == user.ID }) {
+				users = append(users, user)
+			}
+		}
+		if len(users) > 0 {
+			out = append(out, dueDomain{d.Domain, users})
+		}
+	}
+	return out
 }
 
 // learn puts what the registry said into a row, and reports whether people
@@ -239,7 +261,11 @@ func runsOut(expires, now time.Time) string {
 	return "runs out " + daysLeft(expires, now)
 }
 
-func listed(names []string) string {
+func listed(svcs []models.Service) string {
+	names := make([]string, 0, len(svcs))
+	for _, svc := range svcs {
+		names = append(names, svc.Name)
+	}
 	if len(names) > maxListed {
 		return strings.Join(names[:maxListed], ", ") + fmt.Sprintf(" and %d more", len(names)-maxListed)
 	}

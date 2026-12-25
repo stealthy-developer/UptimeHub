@@ -363,13 +363,14 @@ func TestTakeIncident(t *testing.T) {
 	}
 	take := func(name string) string {
 		t.Helper()
-		alert, err := TakeIncident(p.db, incident(svcs[0]).ID, name, time.Now())
+		news, err := TakeIncident(p.db, incident(svcs[0]).ID, name, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if alert == nil {
+		if news == nil {
 			return ""
 		}
+		alert := news.Write(news.Services)
 		return alert.Title + " [" + alert.Status + "]"
 	}
 	p.want(take("Ali"), "Ali is on it: 2 services are down [identified]")

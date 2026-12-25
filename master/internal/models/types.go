@@ -59,6 +59,37 @@ func (m *StringMap) Scan(value interface{}) error {
 	return json.Unmarshal(bytes, m)
 }
 
+// StringList is a JSONB column (text in SQLite) that holds a list of texts
+type StringList []string
+
+func (l StringList) Value() (driver.Value, error) {
+	if l == nil {
+		return "[]", nil
+	}
+	b, err := json.Marshal([]string(l))
+	return string(b), err
+}
+
+func (l *StringList) Scan(value interface{}) error {
+	*l = StringList{}
+	if value == nil {
+		return nil
+	}
+	bytes, err := scanBytes(value)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(bytes, (*[]string)(l))
+}
+
+// MarshalJSON writes an empty list as [] and not as null
+func (l StringList) MarshalJSON() ([]byte, error) {
+	if l == nil {
+		return []byte("[]"), nil
+	}
+	return json.Marshal([]string(l))
+}
+
 // UUIDArray is a custom type for UUID[] columns in PostgreSQL. SQLite stores
 // the same notation, {"id","id"}, as text.
 type UUIDArray []uuid.UUID

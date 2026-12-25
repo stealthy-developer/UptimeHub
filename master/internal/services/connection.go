@@ -26,7 +26,7 @@ const (
 // connectionAlerts is a notifier.Service
 type connectionAlerts interface {
 	alertSender
-	NotifyNow(alert *models.Incident)
+	NotifyNow(svcs []models.Service, write func([]models.Service) *models.Incident)
 }
 
 // Connection keeps track of this server's own internet connection. While it is
@@ -79,7 +79,8 @@ func (c *Connection) look(agentID uuid.UUID, now time.Time) {
 		case !state.Lost() && !c.lost.IsZero():
 			log.Printf("📶 The internet connection is back after %s", notifier.HumanDuration(now.Sub(c.lost)))
 			if c.told {
-				c.alerts.NotifyOnce(connectionBack(c.lost, now))
+				lost := c.lost
+				c.alerts.NotifyAbout(c.services(agentID), func([]models.Service) *models.Incident { return connectionBack(lost, now) })
 			}
 			c.told = false
 		}
@@ -90,8 +91,18 @@ func (c *Connection) look(agentID uuid.UUID, now time.Time) {
 		// It can only reach channels in the same network. The others hear
 		// about it when the connection is back; trying again until then would
 		// deliver this one after that.
-		c.alerts.NotifyNow(connectionLost(state.LostSince))
+		c.alerts.NotifyNow(c.services(agentID), func([]models.Service) *models.Incident { return connectionLost(state.LostSince) })
 	}
+}
+
+// services returns what the server checks. Whoever hears about one of these
+// has to know that nobody watches it right now.
+func (c *Connection) services(agentID uuid.UUID) []models.Service {
+	svcs, err := ServicesOf(c.db, agentID)
+	if err != nil {
+		log.Printf("⚠️  Reading what this server checks failed: %v", err)
+	}
+	return svcs
 }
 
 func (c *Connection) store(agentID uuid.UUID, state internet.State) error {

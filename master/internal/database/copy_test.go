@@ -61,6 +61,8 @@ func filled(t *testing.T, db *gorm.DB, model interface{}, ids map[string]uuid.UU
 			value = models.JSON{"key": awkward, "list": []interface{}{"a", 1.5}, "none": nil}
 		case reflect.TypeOf(models.StringMap{}):
 			value = models.StringMap{"X-Key": awkward}
+		case reflect.TypeOf(models.StringList{}):
+			value = models.StringList{awkward, "Shop, food"}
 		case reflect.TypeOf(models.UUIDArray{}):
 			value = models.UUIDArray{uuid.New(), uuid.New()}
 		case reflect.TypeOf([]byte{}):

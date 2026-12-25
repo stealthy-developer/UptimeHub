@@ -79,7 +79,7 @@ func (h *SubscriberHandler) Subscribe(c *gin.Context) {
 	h.byIP.Fail(c.ClientIP())
 	h.all.Fail("all")
 
-	if err := h.visitors.Subscribe(email, time.Now()); errors.Is(err, visitors.ErrBusy) {
+	if err := h.visitors.Subscribe(email, req.Language, time.Now()); errors.Is(err, visitors.ErrBusy) {
 		c.JSON(http.StatusServiceUnavailable, dto.ErrorResponse{Error: "Too many people are signing up right now", Message: "Please try again later."})
 		return
 	} else if err != nil {

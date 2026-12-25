@@ -190,7 +190,9 @@ func apply(db *gorm.DB, plan *Plan, builtin bool, now time.Time) (warnings []str
 			return err
 		}
 		if len(plan.Channels) > 0 {
-			return applyChannels(tx, plan.Channels)
+			more, err := applyChannels(tx, plan.Channels)
+			warnings = append(warnings, more...)
+			return err
 		}
 		return releaseChannels(tx)
 	})
@@ -408,10 +410,45 @@ func (l agentList) find(name string) (id uuid.UUID, warning string) {
 	return id, ""
 }
 
-func applyChannels(tx *gorm.DB, planned []models.NotificationChannel) error {
+// onlyServices finds the services that a channel is limited to, by what the
+// file calls them. Several can have the same name in the admin: it then hears
+// about all of them. One that isn't there is a warning. When none is, the
+// channel keeps an ID that no service has, because an empty list would let it
+// hear about everything.
+func onlyServices(tx *gorm.DB, channel string, names []string) (ids models.UUIDArray, warnings []string, err error) {
+	ids = models.UUIDArray{}
+	if len(names) == 0 {
+		return ids, nil, nil
+	}
+	var svcs []models.Service
+	if err := tx.Select("id", "name", "discovery_key").Order("name, id").Find(&svcs).Error; err != nil {
+		return nil, nil, err
+	}
+	for _, name := range names {
+		found := false
+		for _, svc := range svcs {
+			if svc.Name != name && svc.ID.String() != name && svc.DiscoveryKey != keyPrefix+name {
+				continue
+			}
+			found = true
+			if !slices.Contains(ids, svc.ID) {
+				ids = append(ids, svc.ID)
+			}
+		}
+		if !found {
+			warnings = append(warnings, fmt.Sprintf("alert %q, only_services: there is no service %q", channel, name))
+		}
+	}
+	if len(ids) == 0 {
+		ids = append(ids, uuid.Nil)
+	}
+	return ids, warnings, nil
+}
+
+func applyChannels(tx *gorm.DB, planned []plannedChannel) (warnings []string, err error) {
 	var all []models.NotificationChannel
 	if err := tx.Order("created_at").Find(&all).Error; err != nil {
-		return err
+		return nil, err
 	}
 	find := func(source, name string) *models.NotificationChannel {
 		for i := range all {
@@ -422,7 +459,13 @@ func applyChannels(tx *gorm.DB, planned []models.NotificationChannel) error {
 		return nil
 	}
 	keep := map[uuid.UUID]bool{}
-	for _, want := range planned {
+	for _, p := range planned {
+		want := p.NotificationChannel
+		only, missing, err := onlyServices(tx, want.Name, p.services)
+		if err != nil {
+			return nil, err
+		}
+		want.OnlyServices, warnings = only, append(warnings, missing...)
 		have := find(models.SourceFile, want.Name)
 		if have == nil {
 			have = find(models.SourceManual, want.Name)
@@ -430,29 +473,31 @@ func applyChannels(tx *gorm.DB, planned []models.NotificationChannel) error {
 		if have == nil {
 			want.ID = uuid.New()
 			if err := tx.Create(&want).Error; err != nil {
-				return err
+				return nil, err
 			}
 			continue
 		}
 		keep[have.ID] = true
-		if have.Source == want.Source && have.Type == want.Type && have.Enabled == want.Enabled && sameConfig(have.Config, want.Config) {
+		if have.Source == want.Source && have.Type == want.Type && have.Enabled == want.Enabled && sameConfig(have.Config, want.Config) &&
+			slices.Equal(have.OnlyGroups, want.OnlyGroups) && slices.Equal(have.OnlyServices, want.OnlyServices) {
 			continue
 		}
 		if err := tx.Model(&models.NotificationChannel{}).Where("id = ?", have.ID).Updates(map[string]interface{}{
 			"source": want.Source, "type": want.Type, "enabled": want.Enabled, "config": want.Config,
+			"only_groups": want.OnlyGroups, "only_services": want.OnlyServices,
 		}).Error; err != nil {
-			return err
+			return nil, err
 		}
 	}
 	for _, channel := range all {
 		if channel.Source == models.SourceFile && !keep[channel.ID] {
 			log.Printf("📄 Alert channel %q is not in the file any more, so it is removed", channel.Name)
 			if err := tx.Delete(&models.NotificationChannel{}, "id = ?", channel.ID).Error; err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	return nil
+	return warnings, nil
 }
 
 // sameConfig compares configs the way they are stored, where 587 and 587.0

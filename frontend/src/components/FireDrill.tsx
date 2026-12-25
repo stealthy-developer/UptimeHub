@@ -7,11 +7,13 @@ import { apiErrorMessage, getAdminServices, runFireDrill } from '@/lib/api';
 import { channelKinds } from '@/lib/channels';
 import { formatMs } from '@/lib/chart';
 import { secondsRange } from '@/lib/outages';
-import type { DrillResponse, Service } from '@/types';
+import { listText } from '@/lib/places';
+import { hears } from '@/lib/scope';
+import type { DrillResponse, NotificationChannel, Service } from '@/types';
 
-// Plays an outage of one service: every enabled channel gets a real alert,
-// marked as a fire drill
-export default function FireDrill({ channels }: { channels: number }) {
+// Plays an outage of one service: every enabled channel that hears about it gets
+// a real alert, marked as a fire drill
+export default function FireDrill({ channels }: { channels: NotificationChannel[] }) {
     const [serviceId, setServiceId] = useState('');
     const { data: services } = useQuery<Service[]>({
         queryKey: ['admin-services'],
@@ -21,8 +23,9 @@ export default function FireDrill({ channels }: { channels: number }) {
         mutationFn: (id) => runFireDrill(id).then((r) => r.data),
     });
 
-    if (channels === 0 || !services || services.length === 0) return null;
+    if (channels.length === 0 || !services || services.length === 0) return null;
     const picked = serviceId || services[0].id;
+    const heardBy = channels.filter((c) => hears(c, services.find((s) => s.id === picked) ?? services[0]));
     const result = drill.data;
 
     return (
@@ -31,8 +34,10 @@ export default function FireDrill({ channels }: { channels: number }) {
                 <Flame className="w-5 h-5 text-amber-400" /> Fire drill
             </h2>
             <p className="text-sm text-slate-400 mt-1">
-                Plays an outage to see who hears about it, and how fast. {channels === 1 ? 'Your enabled channel gets' : `All ${channels} enabled channels get`} two
-                alerts marked as a fire drill. The status page doesn&apos;t change.
+                Plays an outage to see who hears about it, and how fast.{' '}
+                {heardBy.length === 0
+                    ? 'No enabled channel hears about this service, so nobody would get an alert.'
+                    : `${listText(heardBy.map((c) => c.name))} ${heardBy.length > 1 ? 'get' : 'gets'} two alerts marked as a fire drill. The status page doesn’t change.`}
             </p>
             <div className="flex flex-col sm:flex-row gap-3 mt-4">
                 <select
@@ -45,7 +50,7 @@ export default function FireDrill({ channels }: { channels: number }) {
                         <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
                 </select>
-                <button onClick={() => drill.mutate(picked)} disabled={drill.isPending} className="btn-primary whitespace-nowrap">
+                <button onClick={() => drill.mutate(picked)} disabled={drill.isPending || heardBy.length === 0} className="btn-primary whitespace-nowrap disabled:opacity-50">
                     {drill.isPending ? 'Sending alerts...' : 'Start fire drill'}
                 </button>
             </div>

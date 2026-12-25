@@ -50,7 +50,8 @@ export const getMaintenance = () => publicApi.get('/api/maintenance');
 export const getSite = () => publicApi.get('/api/site');
 
 // News by email. The header says that a page of ours asks.
-export const subscribe = (email: string) => sessionApi.post('/api/subscribers', { email });
+// language is the one of the page, which the emails will be in too
+export const subscribe = (person: { email: string; language: string }) => sessionApi.post('/api/subscribers', person);
 export const confirmSubscription = (token: string) => sessionApi.post('/api/subscribers/confirm', { token });
 export const unsubscribe = (token: string) => sessionApi.post('/api/subscribers/unsubscribe', { token });
 

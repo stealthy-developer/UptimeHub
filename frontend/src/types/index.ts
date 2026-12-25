@@ -193,6 +193,9 @@ export interface NotificationChannel {
     config: Record<string, any>;
     enabled: boolean;
     source: 'manual' | 'file';
+    // Groups, and IDs of services, that it hears about; everything with neither
+    only_groups: string[];
+    only_services: string[];
     created_at: string;
     updated_at: string;
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,74 +31,118 @@ func NewService(db *gorm.DB) *Service {
 // url. Call it before the first alert is sent.
 func (s *Service) SetPublicURL(url string) { s.publicURL = url }
 
-// Notify sends an alert to all enabled channels and records in the alert log
-// how that went. about are the incidents the alert tells people about: often
-// only the alert itself, or several that are one outage. Webhooks get each of
-// those in a message of its own, because programs read them. A nil alert is
-// news for programs only.
-func (s *Service) Notify(alert *models.Incident, about []*models.Incident) {
+// An alert is about services, and each channel only hears about its own. So
+// what sends one gives the services it is about, and a function that writes the
+// alert for some of them. It is called for every channel, with the ones that
+// the channel hears about.
+
+// Notify sends an alert to the enabled channels that hear about one of these
+// services, and records in the alert log how that went. write also returns the
+// incidents that the alert tells people about: often only the alert itself, or
+// several that are one outage. Webhooks get each of those in a message of its
+// own, because programs read them. A nil alert is news for programs only.
+func (s *Service) Notify(svcs []models.Service, write func([]models.Service) (*models.Incident, []*models.Incident)) {
 	channels := s.enabledChannels()
-	if len(channels) == 0 {
-		return
-	}
-
-	if alert != nil {
-		log.Printf("📢 Sending alerts for %q (%s) to %d channels", alert.Title, alert.Status, len(channels))
-	}
-
 	for _, channel := range channels {
-		if channel.Type != "webhook" {
-			if alert == nil {
-				continue
-			}
-			go s.sendToChannel(channel, alert)
+		heard, ok := Heard(channel, channels, svcs)
+		if !ok {
 			continue
 		}
-		go func(channel models.NotificationChannel) {
+		alert, about := write(heard)
+		if channel.Type != "webhook" {
+			if alert != nil {
+				log.Printf("📢 Alerting %s: %s (%s)", channel.Name, alert.Title, alert.Status)
+				go s.sendToChannel(channel, alert)
+			}
+			continue
+		}
+		go func() {
 			for _, incident := range about {
 				s.sendToChannel(channel, incident)
 			}
-		}(channel)
+		}()
 	}
+	logUnheard(channels, svcs)
 }
 
-// NotifyOnce sends an alert that no incident is stored for, such as a warning
-// about a certificate, to all enabled channels
-func (s *Service) NotifyOnce(alert *models.Incident) {
-	for _, channel := range s.enabledChannels() {
-		go s.sendToChannel(channel, alert)
-	}
+// NotifyAbout sends an alert that no incident is stored for, such as a warning
+// about a certificate, to the enabled channels that hear about one of these
+// services. Without any services, it is about UptimeHub itself.
+func (s *Service) NotifyAbout(svcs []models.Service, write func([]models.Service) *models.Incident) {
+	s.each(svcs, write, func(channel models.NotificationChannel, alert *models.Incident) { go s.sendToChannel(channel, alert) })
 }
 
-// NotifyTeam is NotifyOnce for a message between people: who looks after an
+// NotifyTeam is NotifyAbout for a message between people: who looks after an
 // outage. Webhooks don't get it, because it is no news about the outage.
-func (s *Service) NotifyTeam(message *models.Incident) {
-	for _, channel := range s.enabledChannels() {
+func (s *Service) NotifyTeam(svcs []models.Service, write func([]models.Service) *models.Incident) {
+	s.each(svcs, write, func(channel models.NotificationChannel, message *models.Incident) {
 		if channel.Type != "webhook" {
 			go s.sendToChannel(channel, message)
+		}
+	})
+}
+
+// NotifyNow is NotifyAbout for an alert that is wrong a few minutes later: it is
+// sent once, and not again when that fails
+func (s *Service) NotifyNow(svcs []models.Service, write func([]models.Service) *models.Incident) {
+	s.each(svcs, write, func(channel models.NotificationChannel, alert *models.Incident) { go s.send(channel, alert, nil) })
+}
+
+func (s *Service) each(svcs []models.Service, write func([]models.Service) *models.Incident, send func(models.NotificationChannel, *models.Incident)) {
+	channels := s.enabledChannels()
+	for _, channel := range channels {
+		if heard, ok := Heard(channel, channels, svcs); ok {
+			if alert := write(heard); alert != nil {
+				send(channel, alert)
+			}
 		}
 	}
 }
 
-// NotifyNow is NotifyOnce for an alert that is wrong a few minutes later: it is
-// sent once, and not again when that fails
-func (s *Service) NotifyNow(alert *models.Incident) {
-	for _, channel := range s.enabledChannels() {
-		go s.send(channel, alert, nil)
+// Heard returns those of the services that a channel hears about, and whether
+// the channel gets an alert about them at all. An alert about no service is
+// about UptimeHub itself. It goes to the channels that hear about everything,
+// and to all when there are none, so that somebody hears it.
+func Heard(channel models.NotificationChannel, all []models.NotificationChannel, svcs []models.Service) ([]models.Service, bool) {
+	if len(svcs) == 0 {
+		return nil, channel.HearsEverything() || !slices.ContainsFunc(all, models.NotificationChannel.HearsEverything)
+	}
+	var heard []models.Service
+	for _, svc := range svcs {
+		if channel.Hears(svc) {
+			heard = append(heard, svc)
+		}
+	}
+	return heard, len(heard) > 0
+}
+
+// logUnheard notes services that no channel hears about. The admin shows them
+// before there is an outage; this is for whoever looks afterwards.
+func logUnheard(channels []models.NotificationChannel, svcs []models.Service) {
+	if len(channels) == 0 {
+		return
+	}
+	for _, svc := range svcs {
+		if !slices.ContainsFunc(channels, func(c models.NotificationChannel) bool { return c.Hears(svc) }) {
+			log.Printf("⚠️  No alert channel hears about %q", svc.Name)
+		}
 	}
 }
 
-// NotifyAgentStatus alerts all enabled channels that an agent stopped
-// reporting (online=false) or came back (online=true). services is the number
-// of services that agent checks. These alerts are not stored as incidents, so
-// they never appear on the public status page.
-func (s *Service) NotifyAgentStatus(agentName string, online bool, services int64, silence time.Duration) {
-	s.NotifyOnce(agentStatusAlert(agentName, online, services, silence, time.Now()))
+// NotifyAgentStatus alerts people that an agent stopped reporting
+// (online=false) or came back (online=true). svcs are the services it checks,
+// and count says how many of some of them the alert is about. These alerts are
+// not stored as incidents, so they never appear on the public status page.
+func (s *Service) NotifyAgentStatus(agentName string, online bool, svcs []models.Service, count func([]models.Service) int, silence time.Duration) {
+	now := time.Now()
+	s.NotifyAbout(svcs, func(svcs []models.Service) *models.Incident {
+		return agentStatusAlert(agentName, online, count(svcs), silence, now)
+	})
 }
 
 // agentStatusAlert builds the alert sent when an agent goes offline or
 // comes back online
-func agentStatusAlert(agentName string, online bool, services int64, silence time.Duration, now time.Time) *models.Incident {
+func agentStatusAlert(agentName string, online bool, services int, silence time.Duration, now time.Time) *models.Incident {
 	if online {
 		return &models.Incident{
 			ID:          uuid.New(),
@@ -123,7 +168,8 @@ func agentStatusAlert(agentName string, online bool, services int64, silence tim
 // and with an empty problem that it can again. They would otherwise find out
 // when the server is down and the copy is old.
 func (s *Service) NotifyStatusCopy(problem string, since time.Time) {
-	s.NotifyOnce(statusCopyAlert(problem, since, time.Now()))
+	now := time.Now()
+	s.NotifyAbout(nil, func([]models.Service) *models.Incident { return statusCopyAlert(problem, since, now) })
 }
 
 func statusCopyAlert(problem string, since, now time.Time) *models.Incident {

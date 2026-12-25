@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -114,19 +115,34 @@ func (s *AgentHealthService) markSilentAgentsOffline(now time.Time) {
 			agent.Name, lastSeen(agent).Format(time.RFC3339), services)
 
 		if s.notifier != nil {
-			s.notifier.NotifyAgentStatus(agent.Name, false, services, now.Sub(lastSeen(agent)))
+			unknown := func(svcs []models.Service) (n int) {
+				for _, svc := range svcs {
+					if slices.Contains(alone, svc.ID) {
+						n++
+					}
+				}
+				return n
+			}
+			s.notifier.NotifyAgentStatus(agent.Name, false, s.services(agent), unknown, now.Sub(lastSeen(agent)))
 		}
 	}
 }
 
 // AgentBackOnline sends a recovery alert for an agent that was offline
 func (s *AgentHealthService) AgentBackOnline(agent *models.Agent) {
-	var services int64
-	s.db.Model(&models.Service{}).Where("agent_id = ?", agent.ID).Count(&services)
 	log.Printf("📶 Agent %s is reporting again", agent.Name)
 	if s.notifier != nil {
-		s.notifier.NotifyAgentStatus(agent.Name, true, services, 0)
+		s.notifier.NotifyAgentStatus(agent.Name, true, s.services(*agent), func(svcs []models.Service) int { return len(svcs) }, 0)
 	}
+}
+
+// services returns everything that an agent checks, alone or with others
+func (s *AgentHealthService) services(agent models.Agent) []models.Service {
+	var svcs []models.Service
+	if err := checkedBy(s.db, agent.ID).Find(&svcs).Error; err != nil {
+		log.Printf("⚠️  Looking up the services of agent %s failed: %v", agent.Name, err)
+	}
+	return svcs
 }
 
 func lastSeen(agent models.Agent) time.Time {

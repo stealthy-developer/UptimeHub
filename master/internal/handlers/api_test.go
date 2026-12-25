@@ -124,7 +124,9 @@ func newAPI(t *testing.T, dbName string) *api {
 	a.DELETE("/services/:id", adminH.DeleteService)
 
 	out := &api{t: t, db: db, router: r}
-	adminH.TellTeam(func(message *models.Incident) { out.told = append(out.told, message.Title) })
+	adminH.TellTeam(func(svcs []models.Service, write func([]models.Service) *models.Incident) {
+		out.told = append(out.told, write(svcs).Title)
+	})
 	return out
 }
 

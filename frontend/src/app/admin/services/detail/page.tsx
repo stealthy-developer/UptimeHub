@@ -4,14 +4,15 @@ import { Suspense, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Eye, EyeOff, Globe, Lock } from 'lucide-react';
-import { apiErrorMessage, getAdminService } from '@/lib/api';
+import { ArrowLeft, Bell, BellOff, Eye, EyeOff, Globe, Lock } from 'lucide-react';
+import { apiErrorMessage, getAdminService, getNotificationChannels } from '@/lib/api';
 import { formatMs } from '@/lib/chart';
 import { certificateText, changeBefore, changeText, domainText } from '@/lib/outages';
 import { badgeMarkdown } from '@/lib/site';
-import { placeName, placesText } from '@/lib/places';
+import { listText, placeName, placesText } from '@/lib/places';
+import { hears } from '@/lib/scope';
 import { crontabLine, isJob, lateText, spanText } from '@/lib/jobs';
-import type { CheckDetail, ServiceDetail } from '@/types';
+import type { CheckDetail, NotificationChannel, Service, ServiceDetail } from '@/types';
 import CopyField from '@/components/CopyField';
 import ResponseTimeChart from '@/components/ResponseTimeChart';
 import TakeIncident from '@/components/TakeIncident';
@@ -134,6 +135,7 @@ function ServiceView() {
                 {expects.length > 0 && <p className="text-sm text-slate-400 mt-1 break-words">The answer: {expects.join(' · ')}</p>}
                 {service.source === 'file' && <p className="text-sm text-slate-400 mt-1">Set up in the file, so change it there.</p>}
                 {service.version && <p className="text-sm text-slate-400 mt-1 break-all">Runs {service.version}</p>}
+                <AlertsGoTo service={service} />
                 {domain && (
                     <p
                         className={`flex items-center gap-1.5 text-sm mt-1 ${domain.soon ? 'text-amber-400' : 'text-slate-400'}`}
@@ -309,6 +311,19 @@ function ServiceView() {
                 </div>
             )}
         </div>
+    );
+}
+
+// AlertsGoTo says who hears when the service goes down
+function AlertsGoTo({ service }: { service: Service }) {
+    const { data: channels } = useQuery<NotificationChannel[]>({ queryKey: ['admin-channels'], queryFn: () => getNotificationChannels().then((r) => r.data) });
+    if (!channels) return null;
+    const names = channels.filter((c) => c.enabled && hears(c, service)).map((c) => c.name);
+    return (
+        <p className={`flex items-center gap-1.5 text-sm mt-1 ${names.length > 0 ? 'text-slate-400' : 'text-amber-400'}`}>
+            {names.length > 0 ? <Bell className="w-3.5 h-3.5 shrink-0" aria-hidden /> : <BellOff className="w-3.5 h-3.5 shrink-0" aria-hidden />}
+            {names.length > 0 ? `Alerts go to ${listText(names)}` : 'No alert channel hears about it'}
+        </p>
     );
 }
 

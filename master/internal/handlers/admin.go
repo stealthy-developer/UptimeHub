@@ -34,7 +34,7 @@ type AdminHandler struct {
 	version string
 
 	// tellTeam sends a message to people, not to webhooks; it may be nil
-	tellTeam func(*models.Incident)
+	tellTeam func([]models.Service, func([]models.Service) *models.Incident)
 
 	// noPasswords leaves single sign-on as the only way in
 	noPasswords bool
@@ -64,7 +64,9 @@ func NewAdminHandler(db *gorm.DB, jwtSecret string) *AdminHandler {
 func (h *AdminHandler) SetVersion(version string) { h.version = version }
 
 // TellTeam sets what tells the team that somebody looks after an incident
-func (h *AdminHandler) TellTeam(tell func(*models.Incident)) { h.tellTeam = tell }
+func (h *AdminHandler) TellTeam(tell func([]models.Service, func([]models.Service) *models.Incident)) {
+	h.tellTeam = tell
+}
 
 // TurnPasswordsOff leaves single sign-on as the only way to sign in
 func (h *AdminHandler) TurnPasswordsOff() { h.noPasswords = true }

@@ -223,6 +223,8 @@ type ConfigFileResponse struct {
 // SubscribeRequest is somebody who wants news by email
 type SubscribeRequest struct {
 	Email string `json:"email" binding:"required,max=300"`
+	// Language of the page they are on, such as de
+	Language string `json:"language" binding:"max=20"`
 }
 
 // SubscriberToken is what the links in those emails carry
@@ -392,6 +394,9 @@ type CreateChannelRequest struct {
 	Type    string                 `json:"type"`
 	Config  map[string]interface{} `json:"config"`
 	Enabled *bool                  `json:"enabled"` // defaults to true
+	// Groups and services that the channel hears about; everything without any
+	OnlyGroups   []string    `json:"only_groups" binding:"max=1000"`
+	OnlyServices []uuid.UUID `json:"only_services" binding:"max=1000"`
 }
 
 type UpdateChannelRequest struct {
@@ -400,6 +405,9 @@ type UpdateChannelRequest struct {
 	// Config replaces all of it. A secret that is sent back masked is kept.
 	Config  map[string]interface{} `json:"config"`
 	Enabled *bool                  `json:"enabled"`
+	// These replace the whole list. With both empty it hears about everything.
+	OnlyGroups   *[]string    `json:"only_groups" binding:"omitempty,max=1000"`
+	OnlyServices *[]uuid.UUID `json:"only_services" binding:"omitempty,max=1000"`
 }
 
 // DrillRequest picks the service whose outage is played

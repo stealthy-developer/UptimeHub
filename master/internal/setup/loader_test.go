@@ -285,3 +285,79 @@ services:
 		t.Errorf("problems %q", problems)
 	}
 }
+
+// Channels that only hear about some services
+func TestFileWithTeams(t *testing.T) {
+	f := newFileTest(t, "uptimehub_setup_teams")
+	f.agent(services.BuiltinAgentName, true)
+	channel := func(name string) models.NotificationChannel {
+		t.Helper()
+		var channel models.NotificationChannel
+		if err := f.db.First(&channel, "name = ?", name).Error; err != nil {
+			t.Fatal(err)
+		}
+		return channel
+	}
+	const services = `
+services:
+  - {name: Shop, tcp: "shop:80", group: Store}
+  - {id: db, name: Database, tcp: "db:5432"}
+alerts:
+  - {name: Everything, type: discord, config: {webhook_url: "https://discord.example"}}
+`
+	f.write(services + `  - {name: Store, type: discord, config: {webhook_url: "https://discord.example"}, only_groups: [Store], only_services: [db]}
+  - {name: Later, type: discord, config: {webhook_url: "https://discord.example"}, only_services: [Wiki]}
+`)
+	shop, database := f.service("Shop"), f.service("Database")
+	if got := channel("Everything"); !got.HearsEverything() {
+		t.Errorf("not limited: %+v", got)
+	}
+	if got := channel("Store"); !got.Hears(shop) || !got.Hears(database) || got.Hears(models.Service{Name: "Wiki"}) {
+		t.Errorf("limited: %+v", got)
+	}
+	// Not everything because the one it is for isn't there
+	if got := channel("Later"); got.HearsEverything() || got.Hears(shop) || got.Hears(database) {
+		t.Errorf("limited to a service that isn't there: %+v", got)
+	}
+	if warnings := f.loader.State().Warnings; len(warnings) != 1 || !strings.Contains(warnings[0], `alert "Later", only_services: there is no service "Wiki"`) {
+		t.Errorf("warnings %q", warnings)
+	}
+
+	// It hears about the service as soon as an agent has found it
+	wiki := models.Service{Name: "Wiki", Type: "tcp", URL: "wiki:80", Source: models.SourceDiscovered, DiscoveryKey: "svc/a/wiki"}
+	if err := f.db.Create(&wiki).Error; err != nil {
+		t.Fatal(err)
+	}
+	f.now = f.now.Add(2 * time.Minute)
+	if err := f.loader.Look(f.now); err != nil {
+		t.Fatal(err)
+	}
+	if got := channel("Later"); !got.Hears(wiki) || got.Hears(shop) || len(f.loader.State().Warnings) != 0 {
+		t.Errorf("found later: %+v, %q", got, f.loader.State().Warnings)
+	}
+
+	data, err := Export(f.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, problems := Read(data, false)
+	if len(problems) > 0 || len(plan.Channels) != 3 {
+		t.Fatalf("%q in\n%s", problems, data)
+	}
+	for _, c := range plan.Channels {
+		want := map[string]string{"Everything": "/", "Store": "Store/Database", "Later": "/Wiki"}[c.Name]
+		if got := strings.Join(c.OnlyGroups, ",") + "/" + strings.Join(c.services, ","); got != want {
+			t.Errorf("%s in the export: %q, want %q", c.Name, got, want)
+		}
+	}
+
+	f.write(services)
+	f.write(services + "  - {name: Store, type: discord, config: {webhook_url: \"https://discord.example\"}}\n")
+	if got := channel("Store"); !got.HearsEverything() {
+		t.Errorf("no longer limited: %+v", got)
+	}
+	f.write(services + "  - {name: Store, type: discord, config: {webhook_url: \"https://discord.example\"}, only_groups: [\"\"], only_services: [\" \"]}\n")
+	if problems := f.loader.State().Problems; len(problems) != 2 || !strings.Contains(problems[0], "only_groups") || !strings.Contains(problems[1], "only_services") {
+		t.Errorf("problems %q", problems)
+	}
+}

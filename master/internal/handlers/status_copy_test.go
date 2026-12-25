@@ -75,7 +75,7 @@ func TestStatusCopy(t *testing.T) {
 		return string(page)
 	}
 	page := read()
-	for _, want := range []string{"Shop", "Sales", "95.00% uptime", "Service Outage Detected", "We are on it", "Our provider had an outage", "New disks"} {
+	for _, want := range []string{"Shop", "Sales", ">95.00%</bdi> uptime", "<h2 class=\"now down\"><span data-t=outage>", "We are on it", "Our provider had an outage", "New disks"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the copy lacks %q", want)
 		}
@@ -89,7 +89,7 @@ func TestStatusCopy(t *testing.T) {
 	// Made private: gone with the next copy
 	a.db.Model(&models.Service{}).Where("id = ?", shop.ID).Update("is_public", false)
 	a.do("POST", "/on", "", nil, nil)
-	if page := read(); strings.Contains(page, "Shop") || !strings.Contains(page, "No services here yet") {
+	if page := read(); strings.Contains(page, "Shop") || !strings.Contains(page, "<span data-t=empty>") {
 		t.Error("the copy still shows a service that is private now")
 	}
 

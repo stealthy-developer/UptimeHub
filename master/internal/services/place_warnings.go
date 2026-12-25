@@ -56,7 +56,7 @@ func (w *PlaceWarnings) Start(ctx context.Context) {
 type placeNews struct {
 	agent models.Agent
 	svcs  []models.Service
-	rows  []models.ServicePlace // of the services
+	rows  map[uuid.UUID]models.ServicePlace // by service
 }
 
 func (w *PlaceWarnings) look(now time.Time) error {
@@ -99,26 +99,27 @@ func (w *PlaceWarnings) look(now time.Time) error {
 				list = failing
 			}
 			if list[agent.ID] == nil {
-				list[agent.ID] = &placeNews{agent: agent}
+				list[agent.ID] = &placeNews{agent: agent, rows: map[uuid.UUID]models.ServicePlace{}}
 			}
-			list[agent.ID].svcs, list[agent.ID].rows = append(list[agent.ID].svcs, svc), append(list[agent.ID].rows, row)
+			list[agent.ID].svcs = append(list[agent.ID].svcs, svc)
+			list[agent.ID].rows[svc.ID] = row
 		}
 	}
 	for _, news := range byName(failing) {
 		if err := w.mark(news, now); err != nil {
 			return err
 		}
-		alert, err := w.failingAlert(news, now)
+		alone, err := w.cutOff(news)
 		if err != nil {
 			return err
 		}
-		w.alerts.NotifyOnce(alert)
+		w.alerts.NotifyAbout(news.svcs, func(svcs []models.Service) *models.Incident { return failingAlert(news.about(svcs), alone, now) })
 	}
 	for _, news := range byName(back) {
 		if err := w.mark(news, nil); err != nil {
 			return err
 		}
-		w.alerts.NotifyOnce(backFromAlert(news, now))
+		w.alerts.NotifyAbout(news.svcs, func(svcs []models.Service) *models.Incident { return backFromAlert(news.about(svcs), now) })
 	}
 	return nil
 }
@@ -142,16 +143,31 @@ func (w *PlaceWarnings) mark(news *placeNews, at interface{}) error {
 		UpdateColumn("warned_at", at).Error
 }
 
-func (w *PlaceWarnings) failingAlert(news *placeNews, now time.Time) (*models.Incident, error) {
-	reason := func(i int) string {
-		row := news.rows[i]
+// about is the news about some of the services
+func (n *placeNews) about(svcs []models.Service) *placeNews {
+	return &placeNews{agent: n.agent, svcs: svcs, rows: n.rows}
+}
+
+// cutOff reports whether a place can't reach anything that others check too
+func (w *PlaceWarnings) cutOff(news *placeNews) (bool, error) {
+	if len(news.svcs) < 3 {
+		return false, nil
+	}
+	var working int64
+	err := w.db.Model(&models.ServicePlace{}).Where("agent_id = ? AND is_up = true", news.agent.ID).Count(&working).Error
+	return working == 0, err
+}
+
+func failingAlert(news *placeNews, cutOff bool, now time.Time) *models.Incident {
+	reason := func(svc models.Service) string {
+		row := news.rows[svc.ID]
 		return FailureReason(models.CheckResult{StatusCode: row.StatusCode, ErrorMessage: row.ErrorMessage})
 	}
 	alert := placeAlert(news, "can't be reached from "+placeName(news.agent), now)
 	alert.Status = "investigating"
 	if len(news.svcs) == 1 {
-		alert.Description = "Reason: " + reason(0) + "\nIt works from other places, so this doesn't count as downtime."
-		return alert, nil
+		alert.Description = "Reason: " + reason(news.svcs[0]) + "\nIt works from other places, so this doesn't count as downtime."
+		return alert
 	}
 	var lines []string
 	for i, svc := range news.svcs {
@@ -159,20 +175,14 @@ func (w *PlaceWarnings) failingAlert(news *placeNews, now time.Time) (*models.In
 			lines = append(lines, fmt.Sprintf("and %d more", len(news.svcs)-i))
 			break
 		}
-		lines = append(lines, "• "+svc.Name+": "+reason(i))
+		lines = append(lines, "• "+svc.Name+": "+reason(svc))
 	}
 	lines = append(lines, "They work from other places, so this doesn't count as downtime.")
-	if len(news.svcs) >= 3 {
-		var working int64
-		if err := w.db.Model(&models.ServicePlace{}).Where("agent_id = ? AND is_up = true", news.agent.ID).Count(&working).Error; err != nil {
-			return nil, err
-		}
-		if working == 0 {
-			lines = append(lines, "Nothing that is checked from several places can be reached from there, so its own network may be the problem.")
-		}
+	if cutOff {
+		lines = append(lines, "Nothing that is checked from several places can be reached from there, so its own network may be the problem.")
 	}
 	alert.Description = strings.Join(lines, "\n")
-	return alert, nil
+	return alert
 }
 
 func backFromAlert(news *placeNews, now time.Time) *models.Incident {

@@ -115,7 +115,10 @@ func TestNotifyTriesAgainAndSplitsForWebhooks(t *testing.T) {
 	}
 	alert := *one
 	alert.Title, alert.Service = "2 services are down", nil
-	s.Notify(&alert, []*models.Incident{one, two})
+	svcs := []models.Service{{ID: uuid.New(), Name: "Shop"}}
+	s.Notify(svcs, func([]models.Service) (*models.Incident, []*models.Incident) {
+		return &alert, []*models.Incident{one, two}
+	})
 
 	var logs []models.AlertLog
 	for i := 0; i < 200 && len(logs) < 3; i++ {

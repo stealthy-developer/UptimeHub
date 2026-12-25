@@ -161,7 +161,7 @@ func TestSubscribers(t *testing.T) {
 	if code, _ := send("POST", "/api/subscribers", "1", asJSON, `{"email":"ana@example.org, ben@example.org"}`); code != http.StatusBadRequest {
 		t.Errorf("two addresses: %d, want 400", code)
 	}
-	code, first := send("POST", "/api/subscribers", "1", asJSON, `{"email":"Ana@Example.org"}`)
+	code, first := send("POST", "/api/subscribers", "1", asJSON, `{"email":"Ana@Example.org","language":"de"}`)
 	if code != http.StatusAccepted {
 		t.Fatalf("subscribe: %d %s", code, first)
 	}
@@ -176,7 +176,7 @@ func TestSubscribers(t *testing.T) {
 		t.Errorf("confirm: %d %s", code, text)
 	}
 
-	if _, text := send("GET", "/list", "", "", ""); !strings.Contains(text, `"confirmed":1`) || !strings.Contains(text, "ana@example.org") || strings.Contains(text, link[1]) {
+	if _, text := send("GET", "/list", "", "", ""); !strings.Contains(text, `"confirmed":1`) || !strings.Contains(text, "ana@example.org") || !strings.Contains(text, `"language":"de"`) || strings.Contains(text, link[1]) {
 		t.Errorf("for an admin: %s", text)
 	}
 	role = "viewer"

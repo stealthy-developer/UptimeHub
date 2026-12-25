@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -298,6 +299,9 @@ type Subscriber struct {
 	// Failures counts emails in a row that the mail server refused
 	Failures  int       `gorm:"not null;default:0" json:"failures"`
 	CreatedAt time.Time `json:"created_at"`
+	// Language is the one of the page where they signed up, such as de. Empty
+	// is English, as for everybody who signed up before 1.3.
+	Language string `gorm:"type:text;not null" json:"language"`
 }
 
 // VisitorMail is one email to all confirmed subscribers
@@ -307,6 +311,10 @@ type VisitorMail struct {
 	Body      string     `gorm:"type:text;not null"`
 	CreatedAt time.Time  `gorm:"not null"`
 	DoneAt    *time.Time // when everybody had it
+	// Subjects and Bodies are the same email in other languages, by their code.
+	// They only have those that somebody reads.
+	Subjects StringMap `gorm:"type:jsonb;not null"`
+	Bodies   StringMap `gorm:"type:jsonb;not null"`
 }
 
 // AdminUser represents an admin dashboard user
@@ -382,6 +390,24 @@ type NotificationChannel struct {
 	CreatedAt time.Time      `json:"created_at"`
 	UpdatedAt time.Time      `json:"updated_at"`
 	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
+
+	// OnlyGroups and OnlyServices are what the channel hears about: services in
+	// these groups, and these services. With neither it hears about everything.
+	// A service that is deleted stays in the list, because a channel must not
+	// start to hear about everything when its last one goes.
+	OnlyGroups   StringList `gorm:"type:jsonb;not null" json:"only_groups"`
+	OnlyServices UUIDArray  `gorm:"type:uuid[];not null" json:"only_services"`
+}
+
+// HearsEverything reports whether the channel isn't limited to some services
+func (c NotificationChannel) HearsEverything() bool {
+	return len(c.OnlyGroups) == 0 && len(c.OnlyServices) == 0
+}
+
+// Hears reports whether the channel hears about a service
+func (c NotificationChannel) Hears(svc Service) bool {
+	return c.HearsEverything() || slices.Contains(c.OnlyServices, svc.ID) ||
+		(svc.GroupName != "" && slices.Contains(c.OnlyGroups, svc.GroupName))
 }
 
 // AlertLog tracks sent alerts
