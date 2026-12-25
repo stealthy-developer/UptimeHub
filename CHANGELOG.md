@@ -17,7 +17,7 @@ All notable changes to UptimeHub are listed here. The format follows
 - **With the alert rules for Prometheus:** there is a new one, `UptimeHubPlaceFailing`, for services that are checked from several places.
 - **Going back to 1.1.0** works. A language in [the file](docs/config-file.md) has to be taken out first.
 
-**Not tried yet:** most of the translations haven't been read by somebody who grew up with the language ([you can
+**Not tried yet:** the translations haven't been read by anybody who grew up with the languages ([you can
 help](docs/languages.md#does-a-sentence-sound-wrong)); and reminders with real accounts of the chat apps. If something doesn't work for you, please
 [tell us](https://github.com/stealthy-developer/UptimeHub/issues).
 

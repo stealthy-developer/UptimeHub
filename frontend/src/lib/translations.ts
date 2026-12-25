@@ -4,8 +4,8 @@ import type { Language, Texts } from './languages';
 // {braces} stays as it is. The first texts about a service (serviceUp to
 // uptime) have room for about 12 letters.
 //
-// Not all of these have been read by somebody who grew up with the language.
-// If a sentence sounds wrong to you, please change it here: that is all it takes.
+// These haven't been read by anybody who grew up with the languages yet. If a
+// sentence sounds wrong to you, please change it here: that is all it takes.
 
 const de: Texts = {
     status: 'Status',

@@ -29,7 +29,7 @@ status_page:
 
 ## Does a sentence sound wrong?
 
-Most of the translations haven't been read by somebody who grew up with the language. If you did, you can help with one line:
+The translations haven't been read by anybody who grew up with the languages. If you did, you can help with one line:
 all of them are in [`frontend/src/lib/translations.ts`](../frontend/src/lib/translations.ts). Change it there and open a pull request, or
 tell us in an [issue](https://github.com/stealthy-developer/UptimeHub/issues) what it should say.
 
