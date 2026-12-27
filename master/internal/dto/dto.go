@@ -503,7 +503,9 @@ type PublicIncident struct {
 	StartedAt   time.Time              `json:"started_at"`
 	ResolvedAt  *time.Time             `json:"resolved_at"`
 	Updates     []PublicIncidentUpdate `json:"updates"`
-	Service     *PublicServiceRef      `json:"service,omitempty"`
+	// FailingSince is when the checks began to fail, before StartedAt
+	FailingSince *time.Time        `json:"failing_since,omitempty"`
+	Service      *PublicServiceRef `json:"service,omitempty"`
 }
 
 type PublicIncidentUpdate struct {

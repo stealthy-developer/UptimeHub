@@ -28,6 +28,7 @@ export interface Incident {
     severity: 'minor' | 'major' | 'critical';
     cause?: string; // why the service was seen as down; admin API only
     started_at: string;
+    failing_since?: string; // when the checks began to fail, before started_at
     resolved_at: string | null;
     is_manual: boolean;
     created_at: string;

@@ -216,6 +216,8 @@ func toPublicIncident(inc models.Incident) dto.PublicIncident {
 		StartedAt:   inc.StartedAt,
 		ResolvedAt:  inc.ResolvedAt,
 		Updates:     make([]dto.PublicIncidentUpdate, 0, len(inc.Updates)),
+
+		FailingSince: inc.FailingSince,
 	}
 
 	if inc.Service != nil {

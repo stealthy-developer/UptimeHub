@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +36,13 @@ func TestAlertText(t *testing.T) {
 	}
 	if got, want := s.alertText(&up), "Checkout API is not responding\nWas down for: 1h12m\nReason it was down: HTTP 503 Service Unavailable"+link; got != want {
 		t.Errorf("up: %q, want %q", got, want)
+	}
+
+	// It was down before the incident was opened
+	began := start.Add(-90 * time.Second)
+	up.FailingSince = &began
+	if got := s.alertText(&up); !strings.Contains(got, "Was down for: 1h14m\n") {
+		t.Errorf("with its first failed check: %q", got)
 	}
 
 	// Alerts about an agent have no service, cause or page

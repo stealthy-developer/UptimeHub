@@ -465,7 +465,13 @@ func backAlert(back, all, still []*models.Incident) *models.Incident {
 	}
 	alert.ResolvedAt = &end
 	if len(still) == 0 {
-		lines = append(lines, "The outage took: "+notifier.HumanDuration(end.Sub(all[0].StartedAt)))
+		began := all[0].Began()
+		for _, i := range all {
+			if i.Began().Before(began) {
+				began = i.Began()
+			}
+		}
+		lines = append(lines, "The outage took: "+notifier.HumanDuration(end.Sub(began)))
 	}
 	alert.Description = strings.Join(lines, "\n")
 	return alert

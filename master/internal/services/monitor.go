@@ -401,6 +401,10 @@ func (s *MonitorService) createAutoIncident(tx *gorm.DB, service *models.Service
 	if err != nil {
 		return false, err
 	}
+	since, err := failingSince(tx, service, now)
+	if err != nil {
+		return false, err
+	}
 	incident := models.Incident{
 		ServiceID:   &service.ID,
 		OutageID:    &outage,
@@ -413,6 +417,8 @@ func (s *MonitorService) createAutoIncident(tx *gorm.DB, service *models.Service
 		IsManual:    false,
 		TakenBy:     taken.TakenBy,
 		TakenAt:     taken.TakenAt,
+
+		FailingSince: &since,
 	}
 	if err := tx.Create(&incident).Error; err != nil {
 		return false, err

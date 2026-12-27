@@ -167,7 +167,7 @@ func reminder(down []models.Incident, last bool, now time.Time) *models.Incident
 		StartedAt: now,
 		Link:      "/admin/incidents",
 	}
-	lasts := func(i models.Incident) string { return notifier.HumanDuration(now.Sub(i.StartedAt)) }
+	lasts := func(i models.Incident) string { return notifier.HumanDuration(now.Sub(i.Began())) }
 	var lines []string
 	if len(down) == 1 {
 		line := "Down for " + lasts(down[0])

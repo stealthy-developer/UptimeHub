@@ -26,7 +26,7 @@ func alertDetails(incident *models.Incident) []string {
 		}
 	}
 	if incident.Status == "resolved" && incident.ResolvedAt != nil && incident.Service != nil {
-		if d := incident.ResolvedAt.Sub(incident.StartedAt); d > 0 {
+		if d := incident.ResolvedAt.Sub(incident.Began()); d > 0 {
 			lines = append(lines, "Was down for: "+HumanDuration(d))
 			if incident.Cause != "" {
 				lines = append(lines, "Reason it was down: "+incident.Cause)

@@ -271,7 +271,7 @@ function ServiceView() {
                                     </div>
                                     <p className="text-xs text-slate-400 mt-0.5">
                                         {i.cause && `${i.cause}. `}
-                                        Started {formatTime(i.started_at)}
+                                        Started {formatTime(i.failing_since ?? i.started_at)}
                                         {i.resolved_at && `, resolved ${formatTime(i.resolved_at)}`}
                                     </p>
                                     {i.changes?.map((c) => (

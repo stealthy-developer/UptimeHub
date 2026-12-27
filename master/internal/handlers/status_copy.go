@@ -54,6 +54,9 @@ func StatusPage(db *gorm.DB) func(context.Context) (statuscopy.Page, error) {
 			shown := statuscopy.Incident{
 				Title: inc.Title, Severity: inc.Severity, StartedAt: inc.StartedAt, ResolvedAt: inc.ResolvedAt,
 			}
+			if inc.FailingSince != nil {
+				shown.StartedAt = *inc.FailingSince
+			}
 			if inc.Status == "resolved" {
 				if len(page.Past) < pastIncidents {
 					page.Past = append(page.Past, shown)

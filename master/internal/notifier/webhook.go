@@ -19,10 +19,12 @@ type WebhookPayload struct {
 	// Cause says why the service was seen as down; empty if unknown
 	Cause string `json:"cause,omitempty"`
 	// URL is the service's page in the admin UI, when PUBLIC_URL is set
-	URL        string          `json:"url,omitempty"`
-	StartedAt  time.Time       `json:"started_at"`
-	ResolvedAt *time.Time      `json:"resolved_at"`
-	Service    *WebhookService `json:"service,omitempty"`
+	URL        string     `json:"url,omitempty"`
+	StartedAt  time.Time  `json:"started_at"`
+	ResolvedAt *time.Time `json:"resolved_at"`
+	// FailingSince is when the checks began to fail, before StartedAt
+	FailingSince *time.Time      `json:"failing_since,omitempty"`
+	Service      *WebhookService `json:"service,omitempty"`
 	// OutageID is the same for incidents that belong to one outage
 	OutageID string `json:"outage_id,omitempty"`
 	// Changes are what happened to the service just before, newest first
@@ -55,6 +57,8 @@ func newWebhookPayload(incident *models.Incident) WebhookPayload {
 		StartedAt:   incident.StartedAt,
 		ResolvedAt:  incident.ResolvedAt,
 		Drill:       incident.Drill,
+
+		FailingSince: incident.FailingSince,
 	}
 	if incident.OutageID != nil {
 		p.OutageID = incident.OutageID.String()
