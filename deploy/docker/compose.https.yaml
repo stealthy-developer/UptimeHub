@@ -1,0 +1,44 @@
+# UptimeHub on one server that people open at their own address, with HTTPS.
+# Its data is in one file, and Caddy gets the certificate and renews it.
+#
+# You need a name that leads to this server, such as status.example.com, and
+# the ports 80 and 443 open.
+#
+#   echo "DOMAIN=status.example.com" > .env
+#   docker compose -f compose.https.yaml up -d
+#   docker compose -f compose.https.yaml logs uptimehub | grep -i "admin password"
+#
+# Then open https://status.example.com/admin/login. All other settings go into
+# .env too: https://github.com/stealthy-developer/UptimeHub/blob/main/.env.example
+services:
+  uptimehub:
+    # "latest" follows the newest code. Put UPTIMEHUB_VERSION=X.Y.Z in .env to
+    # stay on one release.
+    image: ghcr.io/stealthy-developer/uptimehub-master:${UPTIMEHUB_VERSION:-latest}
+    restart: unless-stopped
+    # No port is open here: people come through Caddy
+    env_file: .env
+    environment:
+      PUBLIC_URL: https://${DOMAIN:?put DOMAIN in .env, see the top of this file}
+    volumes:
+      # `docker compose down` keeps the data, `down -v` deletes it
+      - data:/data
+      # For a setup from a file: put uptimehub.yaml into the folder config, and
+      # CONFIG_FILE=/etc/uptimehub/uptimehub.yaml into .env
+      - ./config:/etc/uptimehub:ro
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    command: caddy reverse-proxy --from ${DOMAIN} --to uptimehub:8080
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - certificates:/data
+    depends_on: [uptimehub]
+
+volumes:
+  data:
+  certificates:

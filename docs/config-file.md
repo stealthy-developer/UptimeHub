@@ -159,7 +159,7 @@ A name in `only_services` that fits no service is a warning under **Admin → Al
 ## Secrets
 
 Don't put them in the file. `${NAME}` takes the environment variable `NAME` of the server, in
-addresses, keys, headers, the texts of the status page and everywhere in `config`. A variable that isn't
+addresses, `text`, keys, headers, the texts of the status page and everywhere in `config`. A variable that isn't
 set is a mistake, so nothing is sent to half an address. `$${NAME}` stays `${NAME}`.
 
 UptimeHub's own secrets, such as `JWT_SECRET` and `SMTP_PASSWORD`, can't be used, because whoever

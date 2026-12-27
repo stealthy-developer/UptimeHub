@@ -25,6 +25,17 @@ The alert says what is wrong: "The expected text is not on the page".
 
 Agents need version 0.10 or newer for these settings. Older ones ignore them.
 
+**When scripts build the page in the browser,** the server goes on sending the same frame with "200 OK" while the API behind it
+is gone, and visitors look at an error. So add the API as a service of its own, with an address that needs no login, and
+a text that is only in a good answer.
+
+## How often
+
+Every check is a visit, and every 30 seconds is about 86,000 of them a month from each place. That is nothing for your own server.
+Some providers count requests and traffic, though, and stop a site on a free plan that has used them up. An **interval** of one
+minute halves that, and you hear about an outage 30 seconds later at most, because a service that fails is checked again after
+10 seconds.
+
 ## Slow services
 
 **Slow from** is a time in milliseconds, for websites and TCP ports. When as many answers in a row
