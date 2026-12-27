@@ -7,6 +7,19 @@ All notable changes to UptimeHub are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **One server with HTTPS** ([how](README.md#run-it-on-one-server)): `deploy/docker/compose.https.yaml` starts UptimeHub together
+  with Caddy, which gets the certificate by itself. Until now, the shortest way to a server on the internet had no HTTPS.
+
+### Changed
+
+- **"Shop is down" can't arrive after "Shop is back up" any more.** An alert that doesn't get through is sent again after 10 seconds, a
+  minute and 5 minutes. When the service was back by then, the late alert came last. Now it is left out, because the newer one says
+  how long the service was down and why. Webhooks still get everything.
+- The docs say how to keep port 8080 closed next to a proxy, what to check when scripts build a page in the browser, how many
+  visits an interval makes, and that `text` in the file takes variables.
+
 ## [1.3.0] - 2026-12-25
 
 ### Upgrade notes

@@ -40,7 +40,7 @@ Fields without a value are left out, except `resolved_at`. New ones can come wit
 That somebody [is on it](operations.md#who-looks-after-an-outage), or that nobody is, is news for people, and isn't sent to webhooks.
 
 **Your answer:** any status from 200 to 299 means that the message arrived. Otherwise UptimeHub sends it again after
-10 seconds, 1 minute and 5 minutes. The last alerts and what became of them are under **Admin → Alerts**.
+10 seconds, 1 minute and 5 minutes. One that comes late can arrive after a newer one, so go by the times in it. The last alerts and what became of them are under **Admin → Alerts**.
 
 **Is it really UptimeHub?** Give the channel a header that nobody else knows, and check it on your side. The form doesn't ask
 for headers yet; the [file](config-file.md#alerts) and the API take them:

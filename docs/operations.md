@@ -161,7 +161,9 @@ address: see the next part.
 ## Behind a proxy
 
 Put a proxy with HTTPS in front of UptimeHub before other people use it, such as
-Caddy, Traefik, nginx or an ingress controller. It only has to pass requests on:
+Caddy, Traefik, nginx or an ingress controller. If the server has none yet,
+[`compose.https.yaml`](../deploy/docker/compose.https.yaml) starts Caddy together with UptimeHub
+([how](../README.md#run-it-on-one-server)). A proxy that you already have only has to pass requests on:
 
 ```
 status.example.com {
@@ -169,6 +171,8 @@ status.example.com {
 }
 ```
 
+- **Close the way around it:** `-p 8080:8080` opens the port to everybody, without HTTPS, and Docker does that past
+  firewalls such as `ufw`. When the proxy runs on the same server, start UptimeHub with `-p 127.0.0.1:8080:8080`.
 - **Set `PUBLIC_URL`** to the address that people open. Alerts link to it, and
   single sign-on and emails to visitors need it.
 - **Who is asking:** the limits on signing in, and on signing up for news by email, use the visitor's address from

@@ -165,6 +165,19 @@ proxy is in [docs/operations.md](docs/operations.md).
 
 <img src="docs/images/admin-add-service.png" alt="Form to add a service: type, name, address, and who checks it" width="800">
 
+**On a server on the internet,** give it HTTPS before you sign in. With a name that leads to the
+server and the ports 80 and 443 open, this starts UptimeHub together with
+[Caddy](https://caddyserver.com), which gets the certificate by itself:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/stealthy-developer/UptimeHub/main/deploy/docker/compose.https.yaml
+echo "DOMAIN=status.example.com" > .env
+docker compose -f compose.https.yaml up -d
+docker compose -f compose.https.yaml logs uptimehub | grep -i "admin password"
+```
+
+Then open `https://status.example.com/admin/login`. Other settings, such as `CONFIG_FILE`, go into `.env` as well.
+
 ### Watch the server's containers
 
 To let UptimeHub see your Docker containers, start it with this Compose file

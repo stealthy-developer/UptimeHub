@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -20,11 +21,25 @@ type Service struct {
 	publicURL string
 	// retries are the pauses before an alert that failed is sent again
 	retries []time.Duration
+
+	telling sync.Mutex
+	told    uint64 // how many outage alerts there were
+	turned  map[topic]turn
+}
+
+// topic is what one channel hears about one service
+type topic struct{ channel, service uuid.UUID }
+
+// turn is the last time the news about a topic changed from down to back, or
+// the other way
+type turn struct {
+	at   uint64 // the number of the alert that said so
+	back bool
 }
 
 // NewService creates a new notification service
 func NewService(db *gorm.DB) *Service {
-	return &Service{db: db, retries: []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute}}
+	return &Service{db: db, retries: []time.Duration{10 * time.Second, time.Minute, 5 * time.Minute}, turned: map[topic]turn{}}
 }
 
 // SetPublicURL makes alerts link to the service's page in the admin UI at
@@ -52,7 +67,8 @@ func (s *Service) Notify(svcs []models.Service, write func([]models.Service) (*m
 		if channel.Type != "webhook" {
 			if alert != nil {
 				log.Printf("📢 Alerting %s: %s (%s)", channel.Name, alert.Title, alert.Status)
-				go s.sendToChannel(channel, alert)
+				outdated := s.outdated(channel, alert, heard)
+				go s.send(channel, alert, s.retries, outdated)
 			}
 			continue
 		}
@@ -85,7 +101,7 @@ func (s *Service) NotifyTeam(svcs []models.Service, write func([]models.Service)
 // NotifyNow is NotifyAbout for an alert that is wrong a few minutes later: it is
 // sent once, and not again when that fails
 func (s *Service) NotifyNow(svcs []models.Service, write func([]models.Service) *models.Incident) {
-	s.each(svcs, write, func(channel models.NotificationChannel, alert *models.Incident) { go s.send(channel, alert, nil) })
+	s.each(svcs, write, func(channel models.NotificationChannel, alert *models.Incident) { go s.send(channel, alert, nil, nil) })
 }
 
 func (s *Service) each(svcs []models.Service, write func([]models.Service) *models.Incident, send func(models.NotificationChannel, *models.Incident)) {
@@ -203,10 +219,36 @@ func (s *Service) enabledChannels() []models.NotificationChannel {
 // sendToChannel delivers an alert, again after a pause when that fails, and
 // records how that went
 func (s *Service) sendToChannel(channel models.NotificationChannel, alert *models.Incident) {
-	s.send(channel, alert, s.retries)
+	s.send(channel, alert, s.retries, nil)
 }
 
-func (s *Service) send(channel models.NotificationChannel, alert *models.Incident, retries []time.Duration) {
+// outdated notes what an alert tells a channel about these services, and
+// returns a function that says whether the channel was meant to hear the
+// opposite about all of them since then. Such an alert must not be sent again:
+// "Shop is down" would arrive after "Shop is back up".
+func (s *Service) outdated(channel models.NotificationChannel, alert *models.Incident, svcs []models.Service) func() bool {
+	s.telling.Lock()
+	defer s.telling.Unlock()
+	s.told++
+	number, back := s.told, alert.Status == "resolved"
+	topics := make([]topic, 0, len(svcs))
+	for _, svc := range svcs {
+		t := topic{channel.ID, svc.ID}
+		if last, ok := s.turned[t]; !ok || last.back != back {
+			s.turned[t] = turn{at: number, back: back}
+		}
+		topics = append(topics, t)
+	}
+	return func() bool {
+		s.telling.Lock()
+		defer s.telling.Unlock()
+		return len(topics) > 0 && !slices.ContainsFunc(topics, func(t topic) bool { return s.turned[t].at <= number })
+	}
+}
+
+// send delivers an alert, and again after each of the pauses while that fails
+// and the alert isn't outdated. outdated may be nil.
+func (s *Service) send(channel models.NotificationChannel, alert *models.Incident, retries []time.Duration, outdated func() bool) {
 	err := s.deliver(channel, alert)
 	for _, pause := range retries {
 		if err == nil {
@@ -214,6 +256,10 @@ func (s *Service) send(channel models.NotificationChannel, alert *models.Inciden
 		}
 		log.Printf("⚠️  Alert to channel %s failed, trying again in %s: %v", channel.Name, pause, err)
 		time.Sleep(pause)
+		if outdated != nil && outdated() {
+			err = fmt.Errorf("not sent again, because there is newer news: %w", err)
+			break
+		}
 		err = s.deliver(channel, alert)
 	}
 
