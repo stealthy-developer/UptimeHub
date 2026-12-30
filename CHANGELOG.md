@@ -7,7 +7,7 @@ All notable changes to UptimeHub are listed here. The format follows
 
 ## [Unreleased]
 
-## [1.4.0] - 2026-12-27
+## [1.4.0] - 2026-12-30
 
 ### Upgrade notes
 
