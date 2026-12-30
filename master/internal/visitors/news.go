@@ -312,7 +312,7 @@ func (s speech) title(i models.Incident) string {
 }
 
 func (s speech) incident(n incidentNews) string {
-	lines := []string{s.title(n.incident), s.say("mailBegan", "time", s.clock(n.incident.StartedAt))}
+	lines := []string{s.title(n.incident), s.say("mailBegan", "time", s.clock(n.incident.Began()))}
 	if n.incident.ResolvedAt != nil {
 		lines = append(lines, s.say("mailEnded", "time", s.clock(*n.incident.ResolvedAt)))
 	}

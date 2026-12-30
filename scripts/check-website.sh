@@ -133,6 +133,9 @@ heard 1 "The expected text is not on the page"
 echo good > "$work/site/mode"
 turns up "With its text again"
 heard 2 "back up"
+# It was down from the first failed check on, and not only from the alert on.
+# 1.3.0 and older told less, so this isn't for the last release
+[ "${1:-}" = release ] || sed -n 2p "$work/site/inbox" | grep -qE 'Was down for: ((1[5-9]|[2-9][0-9])s|[0-9]+m)' || fail "the alert says that the website was down for too short a time"
 echo "── The page gets slow"
 echo slow > "$work/site/mode"
 turns degraded "With answers after 4 s"

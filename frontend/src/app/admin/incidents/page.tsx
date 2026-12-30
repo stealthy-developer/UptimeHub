@@ -111,7 +111,7 @@ export default function IncidentsPage() {
             </div>
 
             <div className="text-xs text-slate-500 font-mono mb-3">
-                Started: {new Date(incident.started_at).toLocaleString()}
+                Started: {new Date(incident.failing_since ?? incident.started_at).toLocaleString()}
                 {incident.resolved_at && ` — Resolved: ${new Date(incident.resolved_at).toLocaleString()}`}
             </div>
 

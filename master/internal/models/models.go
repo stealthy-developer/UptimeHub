@@ -222,6 +222,11 @@ type Incident struct {
 	Updates     []IncidentUpdate `gorm:"foreignKey:IncidentID" json:"updates,omitempty"`
 	Service     *Service         `gorm:"foreignKey:ServiceID" json:"service,omitempty"`
 
+	// FailingSince is when the checks of the service began to fail. StartedAt
+	// is later: when enough of them had failed to open the incident. Empty for
+	// incidents opened by hand or by a version before 1.4.
+	FailingSince *time.Time `json:"failing_since,omitempty"`
+
 	// OutageID is the same for incidents that belong to one outage, which
 	// people get one alert about. Empty for incidents opened by hand.
 	OutageID *uuid.UUID `gorm:"type:uuid" json:"outage_id"`
@@ -245,6 +250,14 @@ type Incident struct {
 	Link string `gorm:"-" json:"-"`
 	// Drill marks the alerts of a fire drill
 	Drill bool `gorm:"-" json:"-"`
+}
+
+// Began is when it began, as far as that is known
+func (i Incident) Began() time.Time {
+	if i.FailingSince != nil && i.FailingSince.Before(i.StartedAt) {
+		return *i.FailingSince
+	}
+	return i.StartedAt
 }
 
 // IncidentUpdate represents a status update on an incident

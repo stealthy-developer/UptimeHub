@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 1.3.0
+  version: 1.4.0
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
@@ -1837,7 +1837,8 @@ components:
           type: string
           description: Why the check failed when the incident opened; empty if unknown
           examples: ["HTTP 503 Service Unavailable"]
-        started_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time, description: When the incident was opened. For a service that is down, that is after several failed checks }
+        failing_since: { type: string, format: date-time, description: When the checks of the service began to fail. Missing for incidents opened by hand or before 1.4 }
         resolved_at: { type: [string, "null"], format: date-time }
         is_manual: { type: boolean }
         outage_id:
@@ -1877,7 +1878,8 @@ components:
         description: { type: string }
         status: { $ref: "#/components/schemas/IncidentStatus" }
         severity: { $ref: "#/components/schemas/IncidentSeverity" }
-        started_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time, description: When the incident was opened. For a service that is down, that is after several failed checks }
+        failing_since: { type: string, format: date-time, description: When the checks of the service began to fail. Missing for incidents opened by hand or before 1.4 }
         resolved_at: { type: [string, "null"], format: date-time }
         updates:
           type: array

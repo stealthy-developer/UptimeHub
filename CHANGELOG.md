@@ -7,13 +7,28 @@ All notable changes to UptimeHub are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-30
+
+### Upgrade notes
+
+- Nothing has to be changed. The database gets one column. Outages from before the upgrade keep the length that people were told.
+- **Going back to 1.3.0** works.
+
+**Not tried yet:** `compose.https.yaml` with a certificate from Let's Encrypt for a real name. The test uses a certificate that Caddy makes
+itself.
+
 ### Added
 
 - **One server with HTTPS** ([how](README.md#run-it-on-one-server)): `deploy/docker/compose.https.yaml` starts UptimeHub together
   with Caddy, which gets the certificate by itself. Until now, the shortest way to a server on the internet had no HTTPS.
+- In the API and webhooks: `failing_since` of an incident, for when the checks began to fail. `started_at` still is when the incident was
+  opened.
 
 ### Changed
 
+- **"Was down for" counts from the first failed check.** It counted from the alert, which only comes after several failed checks, so with a check every minute an
+  outage of 99 seconds was told as 10. The new way holds for alerts, reminders, emails to visitors, the admin and the copy of the status
+  page. What went wrong before that check can't be known, and planned maintenance doesn't count.
 - **"Shop is down" can't arrive after "Shop is back up" any more.** An alert that doesn't get through is sent again after 10 seconds, a
   minute and 5 minutes. When the service was back by then, the late alert came last. Now it is left out, because the newer one says
   how long the service was down and why. Webhooks still get everything.
@@ -700,7 +715,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.0.0...v1.1.0

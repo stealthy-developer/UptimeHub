@@ -13,6 +13,7 @@ UptimeHub has no channel for. Add it under **Admin → Alerts** or [in the file]
   "cause": "HTTP 503 Service Unavailable",
   "url": "https://status.example.com/admin/services/detail?id=...",
   "started_at": "2026-12-24T15:04:05Z",
+  "failing_since": "2026-12-24T15:03:12Z",
   "resolved_at": null,
   "service": { "id": "...", "name": "Shop", "status": "down", "group": "Customers" },
   "outage_id": "5f0c1a52-6f0e-4b7c-9f35-0d9b1f1f0a11",
@@ -29,6 +30,8 @@ UptimeHub has no channel for. Add it under **Admin → Alerts** or [in the file]
 | `severity` | `minor`, `major` or `critical` |
 | `cause` | Why the check failed, when that is known |
 | `url` | The page about it in the admin, with `PUBLIC_URL` |
+| `started_at` | When the incident was opened, which is after several failed checks |
+| `failing_since` | When the checks began to fail. The alerts for people count from here how long it was down |
 | `resolved_at` | `null` until it is over |
 | `service` | Left out when the alert isn't about one service, such as an agent that stopped reporting |
 | `outage_id` | The same for services that failed together. People get one message about those, and a webhook one for each |
