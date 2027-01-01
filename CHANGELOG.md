@@ -7,6 +7,14 @@ All notable changes to UptimeHub are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.4.2] - 2027-01-01
+
+### Upgrade notes
+
+- Nothing has to be changed. If a program of yours reads the `description` of webhooks, let it read `cause` or `status`, because there are
+  more sentences now.
+- **Going back to 1.4.1** works.
+
 ### Fixed
 
 - **Alerts say what is really wrong.** They said "Shop is not responding" for every failure, also when the page opened and only its text was
@@ -29,6 +37,15 @@ All notable changes to UptimeHub are listed here. The format follows
 - **"Shop is back up" no longer says "Shop is not responding" below it,** but that it has recovered. Webhooks keep the incident's own
   `description`.
 - An answer that breaks off in the middle has the reason "The answer broke off", and not "Connection closed without an answer".
+
+## [1.4.1] - 2027-01-01
+
+Use this version in place of 1.4.0. The program is the same.
+
+### Fixed
+
+- **1.4.0 has no container images**, so its Helm charts can't start anything. A check in its build looked for the image before it was
+  built, and stopped the build. The checks now take the newest release that has an image.
 
 ## [1.4.0] - 2026-12-30
 
@@ -738,7 +755,9 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/stealthy-developer/UptimeHub/compare/v1.4.1...v1.4.2
+[1.4.1]: https://github.com/stealthy-developer/UptimeHub/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.1.0...v1.2.0

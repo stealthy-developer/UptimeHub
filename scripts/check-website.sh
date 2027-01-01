@@ -5,7 +5,7 @@
 # goes away. Needs Docker, curl and jq, and the ports 80 and 443.
 #
 #   ./scripts/check-website.sh            this code
-#   ./scripts/check-website.sh release    the last release, from the registry
+#   ./scripts/check-website.sh release    the last release with an image, from the registry
 #
 # INTERVAL=1m checks as often as a real setup would and also waits for the
 # alert about slow answers, which takes about 25 minutes.
@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 interval=${INTERVAL:-5s}
 version=website-check
 if [ "${1:-}" = release ]; then
-  version=$(git ls-remote --tags --refs https://github.com/stealthy-developer/UptimeHub 'v*' | sed 's|.*/v||' | grep -v -- - | sort -V | tail -1)
+  version=$(./scripts/last-release.sh)
 fi
 work=$(mktemp -d)
 site=uh-website-site
@@ -130,7 +130,7 @@ echo "── The page loses its text, and still says 200 OK"
 echo blank > "$work/site/mode"
 turns down "Without its text"
 heard 1 "The expected text is not on the page"
-# 1.4.0 and older said that it isn't responding, so this isn't for the last release
+# 1.4.1 and older said that it isn't responding, so this isn't for the last release
 [ "${1:-}" = release ] || sed -n 1p "$work/site/inbox" | grep -q "responding, but does not show the expected content" || fail "the alert doesn't say that the website answers"
 echo good > "$work/site/mode"
 turns up "With its text again"
