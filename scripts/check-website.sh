@@ -5,7 +5,7 @@
 # goes away. Needs Docker, curl and jq, and the ports 80 and 443.
 #
 #   ./scripts/check-website.sh            this code
-#   ./scripts/check-website.sh release    the last release, from the registry
+#   ./scripts/check-website.sh release    the last release with an image, from the registry
 #
 # INTERVAL=1m checks as often as a real setup would and also waits for the
 # alert about slow answers, which takes about 25 minutes.
@@ -14,7 +14,7 @@ cd "$(dirname "$0")/.."
 interval=${INTERVAL:-5s}
 version=website-check
 if [ "${1:-}" = release ]; then
-  version=$(git ls-remote --tags --refs https://github.com/stealthy-developer/UptimeHub 'v*' | sed 's|.*/v||' | grep -v -- - | sort -V | tail -1)
+  version=$(./scripts/last-release.sh)
 fi
 work=$(mktemp -d)
 site=uh-website-site

@@ -167,7 +167,7 @@ docker rm -f uh-one > /dev/null
 docker volume rm uh-one-data > /dev/null
 
 echo "── Upgrade from the last release, and back"
-last=$(git ls-remote --tags --refs https://github.com/stealthy-developer/UptimeHub 'v*' | sed 's|.*/v||' | grep -vx "$(sed -n 's/^version: //p' deploy/helm/uptimehub/Chart.yaml)" | sort -V | tail -1)
+last=$(./scripts/last-release.sh "$(sed -n 's/^version: //p' deploy/helm/uptimehub/Chart.yaml)")
 with_version() { # image
   docker rm -f uh-one > /dev/null 2>&1 || true
   docker run -d --name uh-one -v uh-one-data:/data -e ADMIN_PASSWORD=correct-horse-1 -p 18082:8080 "$1" > /dev/null
