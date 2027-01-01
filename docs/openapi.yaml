@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: UptimeHub API
-  version: 1.4.0
+  version: 1.4.1
   summary: Status page, agent and admin API of the UptimeHub master server.
   description: |
     Three groups of endpoints:
