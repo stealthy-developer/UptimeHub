@@ -21,7 +21,8 @@ The values of headers are kept like the secrets of alert channels: the admin and
 again. They are sent only to the server in the address, and not to another one that a
 redirect leads to. When you change the address to another server, enter them again.
 
-The alert says what is wrong: "The expected text is not on the page".
+The alert says that the website answers, and what is wrong: "Shop is responding, but does not show the expected content" and "The
+expected text is not on the page". The [status page](languages.md) only has the first sentence.
 
 Agents need version 0.10 or newer for these settings. Older ones ignore them.
 

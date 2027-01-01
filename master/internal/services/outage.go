@@ -373,7 +373,11 @@ func backNews(incidents, all, still []*models.Incident) (*models.Incident, []*mo
 	case len(news) == 0:
 		return nil, incidents
 	case len(all) == 1:
-		return news[0], incidents
+		// The incident goes on saying what was wrong, and people read that it
+		// is over
+		alert := *news[0]
+		alert.Description = autoIncidentUpdate(alert.Service, "resolved")
+		return &alert, incidents
 	default:
 		return backAlert(news, all, still), incidents
 	}

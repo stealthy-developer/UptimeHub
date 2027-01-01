@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
 	"github.com/stealthy-developer/UptimeHub/master/internal/database/dbtest"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/notifier"
@@ -145,6 +146,39 @@ func TestOneServiceDown(t *testing.T) {
 	o.want(o.after(time.Second), "")
 	o.want(o.after(10*time.Second), "shop is experiencing issues [resolved]")
 	o.want(o.after(time.Hour), "")
+}
+
+// The alert says what was really found, and the one that it is over no longer
+// says that something is wrong. The incident keeps what it was.
+func TestAlertSaysWhatIsWrong(t *testing.T) {
+	o := newOutageTest(t, "uptimehub_services_outage_words", true)
+	shop := o.services(o.agent("eu"), "shop")[0]
+	if err := o.db.Create(&models.CheckResult{ServiceID: shop.ID, AgentID: *shop.AgentID, StatusCode: 200,
+		ErrorMessage: checker.TextMissing + `: "Welcome"`, CheckedAt: time.Now()}).Error; err != nil {
+		t.Fatal(err)
+	}
+	o.monitor.updateServiceStatus(shop.ID)
+	tell := func(d time.Duration) models.Incident {
+		t.Helper()
+		if _, err := o.alerts.process(context.Background(), time.Now().Add(d)); err != nil || len(o.sent.alerts) != 1 {
+			t.Fatalf("%d alerts, %v", len(o.sent.alerts), err)
+		}
+		alert := o.sent.alerts[0]
+		o.sent.titles() // forgets it
+		return alert
+	}
+	const wrong = "Automated incident: shop is responding, but does not show the expected content"
+	if alert := tell(0); alert.Description != wrong || alert.Cause != "The expected text is not on the page" {
+		t.Errorf("down: %q, %q", alert.Description, alert.Cause)
+	}
+	o.check(true, shop)
+	if alert := tell(10 * time.Second); alert.Description != "Service shop has recovered and is operational." || alert.Status != "resolved" {
+		t.Errorf("back: %q, %s", alert.Description, alert.Status)
+	}
+	var kept models.Incident
+	if err := o.db.First(&kept, "service_id = ?", shop.ID).Error; err != nil || kept.Description != wrong {
+		t.Errorf("the incident says %q, %v", kept.Description, err)
+	}
 }
 
 func TestServicesFailTogether(t *testing.T) {

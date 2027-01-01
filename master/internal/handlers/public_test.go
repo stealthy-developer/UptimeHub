@@ -34,8 +34,8 @@ func TestToPublicIncidentHidesInternalDetails(t *testing.T) {
 
 	out := toPublicIncident(inc)
 
-	if strings.Contains(out.Description, "cluster.local") {
-		t.Errorf("public description leaks the service URL: %q", out.Description)
+	if out.Description != "Automated incident: payments is not responding" {
+		t.Errorf("public description = %q, want it without the service URL", out.Description)
 	}
 	if out.Service == nil || out.Service.Name != "payments" || out.Service.Status != "down" {
 		t.Errorf("public service ref = %+v, want name and status of the service", out.Service)

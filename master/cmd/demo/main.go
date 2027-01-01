@@ -507,12 +507,13 @@ func (d *demo) seedIncidents() error {
 		status  string
 		message string
 	}
+	refused := models.CheckResult{ErrorMessage: "TCP connection failed: connect: connection refused"}
 	incidents := []struct {
 		service  string
 		title    string
 		desc     string
 		severity string
-		cause    string
+		check    models.CheckResult // the one that failed
 		manual   bool
 		started  time.Duration // ago
 		duration time.Duration // 0 = still open
@@ -531,7 +532,7 @@ func (d *demo) seedIncidents() error {
 			},
 		},
 		{
-			service: "Checkout API", title: "Checkout API is experiencing issues", cause: "Connection refused", outage: 1,
+			service: "Checkout API", title: "Checkout API is experiencing issues", check: refused, outage: 1,
 			severity: "major", started: 6*24*time.Hour + 3*time.Hour, duration: 31 * time.Minute, status: "resolved",
 			updates: []update{
 				{6*24*time.Hour + 3*time.Hour, "investigating", "Service Checkout API was detected as down. Investigating the issue."},
@@ -539,7 +540,7 @@ func (d *demo) seedIncidents() error {
 			},
 		},
 		{
-			service: "Session Cache", title: "Session Cache is experiencing issues", cause: "Connection refused", outage: 1,
+			service: "Session Cache", title: "Session Cache is experiencing issues", check: refused, outage: 1,
 			severity: "major", started: 6*24*time.Hour + 3*time.Hour - 20*time.Second, duration: 5 * time.Minute, status: "resolved",
 			updates: []update{
 				{6*24*time.Hour + 3*time.Hour - 20*time.Second, "investigating", "Service Session Cache was detected as down. Investigating the issue."},
@@ -547,7 +548,7 @@ func (d *demo) seedIncidents() error {
 			},
 		},
 		{
-			service: "Product Search", title: "Product Search is experiencing issues", cause: "HTTP 503 Service Unavailable",
+			service: "Product Search", title: "Product Search is experiencing issues", check: models.CheckResult{StatusCode: 503},
 			severity: "major", started: 23*24*time.Hour + 9*time.Hour, duration: 48 * time.Minute, status: "resolved",
 			updates: []update{
 				{23*24*time.Hour + 9*time.Hour, "investigating", "Service Product Search was detected as down. Investigating the issue."},
@@ -570,13 +571,14 @@ func (d *demo) seedIncidents() error {
 	for _, inc := range incidents {
 		serviceID := d.services[inc.service]
 		started := d.now.Add(-inc.started)
-		desc := inc.desc
+		desc, cause := inc.desc, ""
 		if !inc.manual {
-			desc = services.AutoIncidentDescription(&models.Service{Name: inc.service})
+			cause = services.FailureReason(inc.check)
+			desc = services.AutoIncidentDescription(&models.Service{Name: inc.service}, inc.check)
 		}
 		row := models.Incident{
 			ID: uuid.New(), ServiceID: &serviceID, Title: inc.title, Description: desc,
-			Status: inc.status, Severity: inc.severity, Cause: inc.cause, StartedAt: started, IsManual: inc.manual,
+			Status: inc.status, Severity: inc.severity, Cause: cause, StartedAt: started, IsManual: inc.manual,
 			CreatedAt: started,
 		}
 		if inc.takenBy != "" {

@@ -7,7 +7,7 @@ UptimeHub has no channel for. Add it under **Admin → Alerts** or [in the file]
 {
   "id": "5f0c1a52-6f0e-4b7c-9f35-0d9b1f1f0a11",
   "title": "Shop is experiencing issues",
-  "description": "Automated incident: Shop is not responding",
+  "description": "Automated incident: Shop is responding with an error",
   "status": "investigating",
   "severity": "major",
   "cause": "HTTP 503 Service Unavailable",
@@ -26,6 +26,7 @@ UptimeHub has no channel for. Add it under **Admin → Alerts** or [in the file]
 | Field | |
 |-------|---|
 | `id` | The incident. The message that it is over has the same one. Warnings without an incident have an `id` of their own |
+| `description` | The kind of problem in one sentence, for people. Its words can change, so let programs read `cause` and `status` |
 | `status` | `resolved` when it is over; `investigating`, `identified` or `monitoring` before. Also in the header `X-UptimeHub-Event` |
 | `severity` | `minor`, `major` or `critical` |
 | `cause` | Why the check failed, when that is known |

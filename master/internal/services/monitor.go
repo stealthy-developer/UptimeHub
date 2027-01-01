@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 
+	"github.com/stealthy-developer/UptimeHub/master/internal/languages"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
@@ -390,11 +391,12 @@ func (s *MonitorService) createAutoIncident(tx *gorm.DB, service *models.Service
 	if err != nil {
 		return false, err
 	}
-	cause, err := lastFailureReason(tx, service.ID)
+	check, err := lastCheck(tx, service.ID)
 	if err != nil {
 		return false, err
 	}
-	if cause, err = causeFrom(tx, *service, cause, now); err != nil {
+	cause, err := causeFrom(tx, *service, FailureReason(check), now)
+	if err != nil {
 		return false, err
 	}
 	taken, err := takenOutage(tx, outage)
@@ -409,7 +411,7 @@ func (s *MonitorService) createAutoIncident(tx *gorm.DB, service *models.Service
 		ServiceID:   &service.ID,
 		OutageID:    &outage,
 		Title:       autoIncidentTitle(service),
-		Description: AutoIncidentDescription(service),
+		Description: AutoIncidentDescription(service, check),
 		Status:      "investigating",
 		Severity:    "major",
 		Cause:       cause,
@@ -442,14 +444,41 @@ func autoIncidentTitle(service *models.Service) string {
 	return service.Name + " is experiencing issues"
 }
 
-// AutoIncidentDescription is the description used for automatically created
-// incidents. It intentionally leaves out the service URL, which is often a
-// cluster-internal address, because incidents are shown on the public page.
-func AutoIncidentDescription(service *models.Service) string {
+// incidentDescriptions are what automatic incidents say about a service. They
+// are also on the public page, so they only tell the kind of trouble. What was
+// found exactly is the incident's cause, and only the team gets to see that.
+var incidentDescriptions = map[trouble]string{
+	checkFailed:    "Automated incident: the check of %s failed",
+	noAnswer:       "Automated incident: %s is not responding",
+	errorAnswer:    "Automated incident: %s is responding with an error",
+	otherContent:   "Automated incident: %s is responding, but does not show the expected content",
+	oddAnswer:      "Automated incident: %s is responding, but not as expected",
+	badCertificate: "Automated incident: %s has a problem with its security certificate",
+	badDNS:         "Automated incident: %s has a DNS problem",
+	badContainer:   "Automated incident: %s is not running as it should",
+}
+
+// AutoIncidentDescription is the description used for incidents that are
+// created automatically because of a failed check. It intentionally leaves out
+// the service URL, which is often a cluster-internal address, because incidents
+// are shown on the public page.
+func AutoIncidentDescription(service *models.Service, check models.CheckResult) string {
 	if service.Type == Heartbeat {
 		return fmt.Sprintf("Automated incident: %s is late or has failed", service.Name)
 	}
-	return fmt.Sprintf("Automated incident: %s is not responding", service.Name)
+	_, what := explain(check)
+	return fmt.Sprintf(incidentDescriptions[what], service.Name)
+}
+
+// PublicDescription is what visitors read about an automatic incident: its
+// description with the service's name of today and nothing else. The oldest ones
+// have the service's URL next to the name.
+func PublicDescription(service *models.Service, description string) string {
+	key, _, ok := languages.Auto(description)
+	if !ok {
+		return AutoIncidentDescription(service, models.CheckResult{})
+	}
+	return languages.For(languages.English).Fill(key, "name", service.Name)
 }
 
 // autoIncidentUpdate is what the timeline of such an incident says

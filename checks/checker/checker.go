@@ -279,7 +279,7 @@ func (c *Checker) checkHTTP(ctx context.Context, target Target) CheckResult {
 	case target.Text != "":
 		problem, err := findText(resp.Body, target.Text)
 		if err != nil {
-			problem = fmt.Sprintf("reading the page failed: %v", err)
+			problem = fmt.Sprintf("%s: %v", BrokenOff, err)
 			result.StatusCode = 0 // the answer didn't arrive whole
 			result.timedOut = isTimeout(err)
 		}

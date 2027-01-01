@@ -68,6 +68,8 @@ test('what UptimeHub writes by itself is translated, what people write is not', 
     const { de, ja } = translations;
     assert.equal(autoText('Checkout is experiencing issues', de), 'Checkout ist gestört');
     assert.equal(autoText('Service Checkout was detected as down. Investigating the issue.', de), 'Checkout ist ausgefallen. Wir suchen die Ursache.');
+    assert.equal(autoText('Automated incident: Checkout is responding, but does not show the expected content', de), 'Automatische Meldung: Checkout antwortet, zeigt aber nicht den erwarteten Inhalt');
+    assert.equal(autoText('Automated incident: the check of Checkout failed', de), 'Automatische Meldung: Die Prüfung von Checkout ist fehlgeschlagen');
     assert.equal(autoText('Automated incident: Backup is late or has failed', ja), '自動検知: Backupが遅れているか、失敗しました');
     assert.equal(autoText('Checkout is experiencing issues', english), 'Checkout is experiencing issues');
     for (const own of ['We are looking into slow search responses.', ' is experiencing issues', '']) assert.equal(autoText(own, de), own);

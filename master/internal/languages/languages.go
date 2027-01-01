@@ -86,14 +86,18 @@ func (t Texts) Fill(key string, values ...string) string {
 	return strings.NewReplacer(pairs...).Replace(t[key])
 }
 
-// autoKeys are what UptimeHub writes about an incident by itself, in the words
-// of services/monitor.go
-var autoKeys = []string{"autoDown", "autoLate", "autoDownText", "autoLateText", "autoDownUpdate", "autoLateUpdate", "autoBackUpdate", "autoRanUpdate"}
+// AutoKeys are what UptimeHub writes about an incident by itself, in the words
+// of services/monitor.go: its title, its description and its updates
+var AutoKeys = []string{
+	"autoDown", "autoLate",
+	"autoDownText", "autoErrorText", "autoContentText", "autoOddText", "autoCertText", "autoDNSText", "autoRunText", "autoCheckText", "autoLateText",
+	"autoDownUpdate", "autoLateUpdate", "autoBackUpdate", "autoRanUpdate",
+}
 
 // Auto recognizes a text that UptimeHub wrote about an incident, and returns
 // which one it is and the service in it. What people wrote is none.
 func Auto(text string) (key, service string, ok bool) {
-	for _, key := range autoKeys {
+	for _, key := range AutoKeys {
 		before, after, _ := strings.Cut(all()[English][key], "{name}")
 		if len(text) > len(before)+len(after) && strings.HasPrefix(text, before) && strings.HasSuffix(text, after) {
 			return key, text[len(before) : len(text)-len(after)], true

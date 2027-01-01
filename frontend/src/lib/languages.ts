@@ -97,6 +97,13 @@ export const english = {
     autoDown: '{name} is experiencing issues',
     autoLate: '{name} did not run as planned',
     autoDownText: 'Automated incident: {name} is not responding',
+    autoErrorText: 'Automated incident: {name} is responding with an error',
+    autoContentText: 'Automated incident: {name} is responding, but does not show the expected content',
+    autoOddText: 'Automated incident: {name} is responding, but not as expected',
+    autoCertText: 'Automated incident: {name} has a problem with its security certificate',
+    autoDNSText: 'Automated incident: {name} has a DNS problem',
+    autoRunText: 'Automated incident: {name} is not running as it should',
+    autoCheckText: 'Automated incident: the check of {name} failed',
     autoLateText: 'Automated incident: {name} is late or has failed',
     autoDownUpdate: 'Service {name} was detected as down. Investigating the issue.',
     autoLateUpdate: '{name} is late or has failed. Investigating the issue.',
@@ -138,7 +145,11 @@ export function around(text: string, key: string): [string, string] {
     return [before, after];
 }
 
-const autoKeys = ['autoDown', 'autoLate', 'autoDownText', 'autoLateText', 'autoDownUpdate', 'autoLateUpdate', 'autoBackUpdate', 'autoRanUpdate'] as const;
+const autoKeys = [
+    'autoDown', 'autoLate',
+    'autoDownText', 'autoErrorText', 'autoContentText', 'autoOddText', 'autoCertText', 'autoDNSText', 'autoRunText', 'autoCheckText', 'autoLateText',
+    'autoDownUpdate', 'autoLateUpdate', 'autoBackUpdate', 'autoRanUpdate',
+] as const;
 
 // autoText translates what UptimeHub wrote about an incident. What people wrote
 // stays as it is.

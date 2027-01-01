@@ -1,6 +1,7 @@
 package services
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -78,9 +79,33 @@ func TestUniqueServiceIDs(t *testing.T) {
 }
 
 func TestAutoIncidentDescriptionHasNoURL(t *testing.T) {
-	got := AutoIncidentDescription(&models.Service{Name: "payments"})
+	const url = "http://payments.prod.svc.cluster.local:8080/"
+	check := models.CheckResult{ErrorMessage: `request failed: Get "` + url + `": dial tcp 10.0.0.9:8080: connect: connection refused`}
+	got := AutoIncidentDescription(&models.Service{Name: "payments", URL: url}, check)
 	if got != "Automated incident: payments is not responding" {
 		t.Errorf("AutoIncidentDescription = %q", got)
+	}
+}
+
+// Visitors read the same kind of trouble, with the name of today and without
+// anything else that the description may have
+func TestPublicDescription(t *testing.T) {
+	svc, job := &models.Service{Name: "Shop"}, &models.Service{Name: "Backup", Type: Heartbeat}
+	for what, words := range incidentDescriptions {
+		want := fmt.Sprintf(words, "Shop")
+		for _, name := range []string{"Shop", "Old shop", "Shop (http://shop.prod.svc:8080/health)"} {
+			if got := PublicDescription(svc, fmt.Sprintf(words, name)); got != want {
+				t.Errorf("trouble %d of %q: %q, want %q", what, name, got, want)
+			}
+		}
+	}
+	for _, unknown := range []string{"", "http://shop.prod.svc:8080 is away"} {
+		if got := PublicDescription(svc, unknown); got != "Automated incident: the check of Shop failed" {
+			t.Errorf("%q: %q", unknown, got)
+		}
+		if got := PublicDescription(job, unknown); got != "Automated incident: Backup is late or has failed" {
+			t.Errorf("%q of a job: %q", unknown, got)
+		}
 	}
 }
 

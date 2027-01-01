@@ -18,6 +18,9 @@ const (
 	// NotAccepted begins the error of a status code that isn't one of
 	// Target.StatusCodes
 	NotAccepted = "status code not accepted"
+	// BrokenOff begins the error of a page that began to arrive and never
+	// ended
+	BrokenOff = "reading the page failed"
 
 	// maxPage is how much of a page is searched for the text
 	maxPage = 1 << 20
