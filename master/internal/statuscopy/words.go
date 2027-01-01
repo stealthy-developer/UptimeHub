@@ -3,6 +3,7 @@ package statuscopy
 import (
 	"encoding/json"
 	"html/template"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -120,13 +121,12 @@ func (w words) When(t time.Time) template.HTML {
 
 // pageTexts are the texts that the page can have. The script gets them in
 // every language when readers see their own.
-var pageTexts = []string{
+var pageTexts = slices.Concat([]string{
 	"status", "operational", "outage", "degraded", "incident", "unknown", "empty", "updated",
 	"activeIncidents", "pastIncidents", "resolved", "severityMinor", "severityMajor", "severityCritical", "maintenance",
 	"serviceUp", "serviceDegraded", "serviceDown", "serviceUnknown", "uptime", "noData", "services", "uptimeDays", "poweredBy",
-	"autoDown", "autoLate", "autoDownText", "autoLateText", "autoDownUpdate", "autoLateUpdate", "autoBackUpdate", "autoRanUpdate",
 	"copyOld", "copySince", "copyAge", "copyJustNow", "copyAbout",
-}
+}, languages.AutoKeys)
 
 // scriptTexts returns what page.js has to know, as JSON
 func scriptTexts(language string) template.JS {

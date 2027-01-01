@@ -130,6 +130,8 @@ echo "── The page loses its text, and still says 200 OK"
 echo blank > "$work/site/mode"
 turns down "Without its text"
 heard 1 "The expected text is not on the page"
+# 1.4.1 and older said that it isn't responding, so this isn't for the last release
+[ "${1:-}" = release ] || sed -n 1p "$work/site/inbox" | grep -q "responding, but does not show the expected content" || fail "the alert doesn't say that the website answers"
 echo good > "$work/site/mode"
 turns up "With its text again"
 heard 2 "back up"

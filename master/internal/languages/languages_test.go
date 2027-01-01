@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stealthy-developer/UptimeHub/checks/checker"
 	"github.com/stealthy-developer/UptimeHub/master/internal/languages"
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 	"github.com/stealthy-developer/UptimeHub/master/internal/services"
@@ -64,9 +65,19 @@ func TestFill(t *testing.T) {
 // The words of the monitor are the ones that are recognized
 func TestAuto(t *testing.T) {
 	shop, job := &models.Service{Name: "Shop & co", Type: "http"}, &models.Service{Name: "Backup", Type: services.Heartbeat}
+	failed := func(code int, problem string) string {
+		return services.AutoIncidentDescription(shop, models.CheckResult{StatusCode: code, ErrorMessage: problem})
+	}
 	for text, want := range map[string][2]string{
-		services.AutoIncidentDescription(shop):                             {"autoDownText", "Shop & co"},
-		services.AutoIncidentDescription(job):                              {"autoLateText", "Backup"},
+		failed(0, "connection refused"):                                    {"autoDownText", "Shop & co"},
+		failed(503, "unhealthy status code: 503"):                          {"autoErrorText", "Shop & co"},
+		failed(200, checker.TextMissing+`: "Welcome"`):                     {"autoContentText", "Shop & co"},
+		failed(200, checker.NotAccepted+": 200"):                           {"autoOddText", "Shop & co"},
+		failed(0, "x509: certificate has expired"):                         {"autoCertText", "Shop & co"},
+		failed(0, checker.RecordMissing+": no A record"):                   {"autoDNSText", "Shop & co"},
+		failed(0, "Container stopped (exit code 1)"):                       {"autoRunText", "Shop & co"},
+		failed(0, "something new"):                                         {"autoCheckText", "Shop & co"},
+		services.AutoIncidentDescription(job, models.CheckResult{}):        {"autoLateText", "Backup"},
 		"Shop & co is experiencing issues":                                 {"autoDown", "Shop & co"},
 		"Service Shop & co was detected as down. Investigating the issue.": {"autoDownUpdate", "Shop & co"},
 		"Service Shop & co has recovered and is operational.":              {"autoBackUpdate", "Shop & co"},

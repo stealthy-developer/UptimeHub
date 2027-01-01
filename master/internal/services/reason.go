@@ -13,24 +13,40 @@ import (
 	"github.com/stealthy-developer/UptimeHub/master/internal/models"
 )
 
+// trouble is the kind of thing that is wrong with a service. It decides what
+// the description of an incident says, see incidentDescriptions.
+type trouble int
+
+const (
+	checkFailed  trouble = iota // nobody knows more
+	noAnswer                    // nothing came back
+	errorAnswer                 // it answers, with a status code for an error
+	otherContent                // it answers, without the text that has to be there
+	oddAnswer                   // it answers, and it isn't what a working service says
+	badCertificate
+	badDNS
+	badContainer
+)
+
 // failureReasons turns the agent's error text into a short reason. The first
 // entry with a matching text wins, so the more specific ones come first.
 var failureReasons = []struct {
 	texts  []string
 	reason string
+	what   trouble
 }{
-	{[]string{"no such host", "server misbehaving", "dial tcp: lookup", "dns lookup failed"}, "DNS lookup failed"},
-	{[]string{"certificate has expired"}, "TLS certificate expired"},
-	{[]string{"x509:", "tls: failed to verify certificate"}, "TLS certificate not trusted"},
-	{[]string{"server gave http response to https client"}, "Expected HTTPS, got plain HTTP"},
-	{[]string{"connection refused"}, "Connection refused"},
-	{[]string{"connection reset"}, "Connection reset"},
-	{[]string{"no route to host", "network is unreachable", "host is down"}, "Host unreachable"},
-	{[]string{"timeout", "deadline exceeded", "timed out"}, "Timed out"},
-	{[]string{"too many redirects"}, "Too many redirects"},
-	{[]string{"malformed http"}, "Not an HTTP answer"},
-	{[]string{"tls:"}, "TLS connection failed"},
-	{[]string{"eof"}, "Connection closed without an answer"},
+	{[]string{"no such host", "server misbehaving", "dial tcp: lookup", "dns lookup failed"}, "DNS lookup failed", badDNS},
+	{[]string{"certificate has expired"}, "TLS certificate expired", badCertificate},
+	{[]string{"x509:", "tls: failed to verify certificate"}, "TLS certificate not trusted", badCertificate},
+	{[]string{"server gave http response to https client"}, "Expected HTTPS, got plain HTTP", oddAnswer},
+	{[]string{"connection refused"}, "Connection refused", noAnswer},
+	{[]string{"connection reset"}, "Connection reset", noAnswer},
+	{[]string{"no route to host", "network is unreachable", "host is down"}, "Host unreachable", noAnswer},
+	{[]string{"timeout", "deadline exceeded", "timed out"}, "Timed out", noAnswer},
+	{[]string{"too many redirects"}, "Too many redirects", oddAnswer},
+	{[]string{"malformed http"}, "Not an HTTP answer", oddAnswer},
+	{[]string{"tls:"}, "TLS connection failed", oddAnswer},
+	{[]string{"eof"}, "Connection closed without an answer", noAnswer},
 }
 
 var quoted = regexp.MustCompile(`"[^"]*"`)
@@ -39,58 +55,67 @@ var quoted = regexp.MustCompile(`"[^"]*"`)
 // the address that was checked, which is often internal to the cluster, so
 // it can be used in alerts. The full error text stays in the admin UI.
 func FailureReason(check models.CheckResult) string {
+	reason, _ := explain(check)
+	return reason
+}
+
+// explain returns why a check failed, and what kind of trouble that is
+func explain(check models.CheckResult) (reason string, what trouble) {
 	if check.IsUp {
-		return ""
+		return "", checkFailed
 	}
-	if strings.HasPrefix(check.ErrorMessage, checker.TextMissing) {
-		return "The expected text is not on the page"
-	}
-	if strings.HasPrefix(check.ErrorMessage, checker.RecordMissing) {
-		return "The DNS record is gone"
-	}
-	if strings.HasPrefix(check.ErrorMessage, checker.RecordOther) {
-		return "The DNS record says something else"
-	}
-	if strings.HasPrefix(check.ErrorMessage, checker.PingNotAllowed) {
-		return "No pings can be sent from here"
-	}
-	if strings.HasPrefix(check.ErrorMessage, checker.NotAccepted) {
-		return strings.TrimSpace(fmt.Sprintf("HTTP %d %s", check.StatusCode, http.StatusText(check.StatusCode))) + ", which is not accepted"
-	}
-	if check.StatusCode >= 100 {
-		return strings.TrimSpace(fmt.Sprintf("HTTP %d %s", check.StatusCode, http.StatusText(check.StatusCode)))
-	}
+	begins := func(text string) bool { return strings.HasPrefix(check.ErrorMessage, text) }
+	code := strings.TrimSpace(fmt.Sprintf("HTTP %d %s", check.StatusCode, http.StatusText(check.StatusCode)))
+	switch {
+	case begins(checker.TextMissing):
+		return "The expected text is not on the page", otherContent
+	case begins(checker.RecordMissing):
+		return "The DNS record is gone", badDNS
+	case begins(checker.RecordOther):
+		return "The DNS record says something else", badDNS
+	case begins(checker.PingNotAllowed):
+		return "No pings can be sent from here", checkFailed
+	case begins(checker.NotAccepted):
+		return code + ", which is not accepted", oddAnswer
+	case check.StatusCode >= 400:
+		return code, errorAnswer
+	case check.StatusCode >= 100:
+		return code, oddAnswer
 	// Container checks already say it in a few words
-	if strings.HasPrefix(check.ErrorMessage, "Container ") {
-		return check.ErrorMessage
-	}
+	case begins("Container "):
+		return check.ErrorMessage, badContainer
 	// So do scheduled jobs, in the first line
-	if strings.HasPrefix(check.ErrorMessage, jobLate) || strings.HasPrefix(check.ErrorMessage, jobFailed) {
+	case begins(jobLate), begins(jobFailed):
 		reason, _, _ := strings.Cut(check.ErrorMessage, "\n")
-		return reason
+		return reason, checkFailed // their incidents have words of their own
 	}
 	if reason, _, ok := strings.Cut(check.ErrorMessage, ":"); ok && strings.HasPrefix(reason, "Docker ") {
-		return reason
+		return reason, checkFailed
 	}
+	reason, what = "Check failed", checkFailed
 	// Leave out the quoted URL: a host name could look like one of the texts
 	msg := strings.ToLower(quoted.ReplaceAllString(check.ErrorMessage, ""))
+search:
 	for _, r := range failureReasons {
 		for _, text := range r.texts {
 			if strings.Contains(msg, text) {
-				return r.reason
+				reason, what = r.reason, r.what
+				break search
 			}
 		}
 	}
-	return "Check failed"
+	if begins(checker.BrokenOff) {
+		// It did answer, only not to the end
+		if what = oddAnswer; reason != "Timed out" {
+			reason = "The answer broke off"
+		}
+	}
+	return reason, what
 }
 
-// lastFailureReason returns why the service's newest check failed, or "" when
-// it passed or there is none
-func lastFailureReason(db *gorm.DB, serviceID uuid.UUID) (string, error) {
+// lastCheck returns the service's newest check, an empty one when there is none
+func lastCheck(db *gorm.DB, serviceID uuid.UUID) (models.CheckResult, error) {
 	var check models.CheckResult
-	if err := db.Where("service_id = ?", serviceID).
-		Order("checked_at DESC").Limit(1).Find(&check).Error; err != nil || check.ID == uuid.Nil {
-		return "", err
-	}
-	return FailureReason(check), nil
+	err := db.Where("service_id = ?", serviceID).Order("checked_at DESC").Limit(1).Find(&check).Error
+	return check, err
 }

@@ -208,7 +208,8 @@ With a mail server, incident updates and maintenance that nobody has been told a
 (`mailed_at` is empty) become one email every few minutes, and that email goes to each confirmed
 subscriber. Both are stored first, so a restart loses nothing and repeats
 nothing but the one email that was under way. What goes in it follows the status page:
-public services only, without the cause. See
+public services only, without the cause. The status page and its feed say what kind of trouble it is, such as "Shop is
+responding with an error", and not more. See
 [News by email](visitor-emails.md#what-visitors-get) for the limits.
 
 ## Setup from a file

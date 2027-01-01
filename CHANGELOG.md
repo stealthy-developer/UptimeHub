@@ -7,6 +7,37 @@ All notable changes to UptimeHub are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.4.2] - 2027-01-01
+
+### Upgrade notes
+
+- Nothing has to be changed. If a program of yours reads the `description` of webhooks, let it read `cause` or `status`, because there are
+  more sentences now.
+- **Going back to 1.4.1** works.
+
+### Fixed
+
+- **Alerts say what is really wrong.** They said "Shop is not responding" for every failure, also when the page opened and only its text was
+  missing. People then looked for a server that is down. Now that sentence is only there when nothing comes back, and otherwise it is
+  one of these. The reason, such as "HTTP 503 Service Unavailable", is still below it:
+
+  | What the check found | The alert |
+  |---|---|
+  | A status code from 400 on | Shop is responding with an error |
+  | The expected text is missing | Shop is responding, but does not show the expected content |
+  | Another status code that you don't accept, too many redirects, or an answer that breaks off | Shop is responding, but not as expected |
+  | A certificate that ran out or isn't trusted | Shop has a problem with its security certificate |
+  | The name isn't found, or its DNS record is gone or another one | Shop has a DNS problem |
+  | The container stopped or isn't healthy | Shop is not running as it should |
+  | Nobody knows more, for example because Docker didn't answer | the check of Shop failed |
+
+  The status page, its copy and its feed say the same, the page and its copy in nine languages. They don't tell the reason, as before.
+  Incidents from before the upgrade keep their words. The new translations haven't been read by anybody who grew up with the languages
+  ([you can help](docs/languages.md#does-a-sentence-sound-wrong)).
+- **"Shop is back up" no longer says "Shop is not responding" below it,** but that it has recovered. Webhooks keep the incident's own
+  `description`.
+- An answer that breaks off in the middle has the reason "The answer broke off", and not "Connection closed without an answer".
+
 ## [1.4.1] - 2027-01-01
 
 Use this version in place of 1.4.0. The program is the same.
@@ -724,7 +755,8 @@ First public release.
 - Frontend dependencies upgraded past known critical vulnerabilities (Next.js 15.5.31, axios 1.22).
 - Container images run as non-root on distroless bases.
 
-[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/stealthy-developer/UptimeHub/compare/v1.4.2...HEAD
+[1.4.2]: https://github.com/stealthy-developer/UptimeHub/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/stealthy-developer/UptimeHub/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/stealthy-developer/UptimeHub/compare/v1.2.0...v1.3.0
